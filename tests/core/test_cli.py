@@ -17,9 +17,11 @@ Two conventions here are load-bearing rather than stylistic:
   It is the path AC-10 promises the user; computing it with the same helper the
   writer uses would make the assertion agree with the code by construction.
 
-A note on what these tests do NOT constrain: whether `main` refreshes the
-project from the source folder on reopen, which stream the progress lines go to,
-and what `main(None)` reads out of `sys.argv`. Those are the implementer's.
+A note on what these tests do NOT constrain: which stream the progress lines go
+to, and what `main(None)` reads out of `sys.argv`. Those are the implementer's.
+(Whether `main` refreshes the project from the source folder on reopen was on
+this list until MT-163: the user answered EPIC-11 Q-3 "Yes, re-read", and the
+MT-163 section below pins it.)
 
 -- MT-036 -------------------------------------------------------------------
 
@@ -523,6 +525,204 @@ def test_a_second_invocation_skips_the_pages_the_first_one_finished(
     counted = {name: len(_lines_naming(lines, name)) for name in _FILENAMES}
     assert counted == dict.fromkeys(_FILENAMES, 1)
     assert _contents(_output_dir_for(source_dir)) == sorted(_FILENAMES)
+
+
+# -- MT-163: a re-run re-reads the folder, so a replaced scan is redone --------
+#
+# EPIC-02's done-when, "replacing one input scan invalidates only that page",
+# through the entry point: the user answered EPIC-11 Q-3 "Yes, re-read" for
+# `mangatl-run`. `p3.png` (ordinal 2) is the page replaced throughout - a
+# middle page, so the first and the last are both among the pages that must be
+# left alone.
+
+#: The page every MT-163 case replaces, and its ordinal.
+_REPLACED = "p3.png"
+_REPLACED_ORDINAL = 2
+
+
+def _derived_rgb(scan: bytes, invocation: int) -> tuple[int, int, int]:
+    """The solid colour `_DerivingStage` paints for `scan` on its
+    `invocation`-th `run` (0-based): a function of the scan's bytes AND of how
+    many times the stage has run. Computed here, not read back from the stage,
+    so the expected output is the fake's specification rather than its log."""
+    digest = hashlib.sha256(scan + invocation.to_bytes(4, "big")).digest()
+    return (digest[0], digest[1], digest[2])
+
+
+class _DerivingStage:
+    """A `Stage` whose stored work is derived from the scan, as a real stage's
+    is (MT-163 C-4) - the thing `_CountingStage` cannot be for AC-2.
+
+    `_CountingStage` writes nothing, so the bake copies each scan straight to
+    the output and the replaced page's output already equals the new scan on
+    code that never re-reads the folder: an assertion that cannot fail. This
+    stage writes one region (without one the bake ignores the cleaned image)
+    and a solid cleaned image at the page's stored size, coloured by
+    `_derived_rgb(scan, invocation)`.
+
+    The invocation count is what makes "every other page is byte-identical to
+    the first run's" able to fail: a page re-processed on the second run is
+    repainted in a different colour. A fake that depended on the scan alone
+    would make that half of AC-2 true however many pages were redone.
+
+    `is_done` asks the store the question `_CountingStage` asks, so the resume
+    behaviour under test is the runner's and the store's, not this fake's.
+    """
+
+    def __init__(self, png_bytes: Callable[..., bytes], one_bit_png: Callable[..., bytes]) -> None:
+        self.name = "deriving"
+        self.ran: list[int] = []
+        self._png_bytes = png_bytes
+        self._one_bit_png = one_bit_png
+
+    def run(self, ctx: PageContext) -> None:
+        from mangatl.domain.region import RawRegion
+
+        invocation = len(self.ran)
+        self.ran.append(ctx.page.ordinal)
+        scan = (ctx.project.chapter.source_dir / ctx.page.filename).read_bytes()
+        width, height = ctx.page.width, ctx.page.height
+        square = ((0, 0), (1, 0), (1, 1), (0, 1), (0, 0))
+        mask = self._one_bit_png(width, height, [(0, 0, 1, 1)])
+        ctx.project.write_regions(
+            ctx.page.ordinal,
+            [RawRegion(polygon=square, mask=mask, confidence=1.0, kind="bubble")],
+        )
+        cleaned = self._png_bytes(width, height, _derived_rgb(scan, invocation))
+        ctx.project.write_cleaned(ctx.page.ordinal, cleaned, erased=(0,))
+
+    def is_done(self, ctx: PageContext) -> bool:
+        return ctx.project.page_status(ctx.page.ordinal) == PAGE_DONE
+
+
+def _decoded(path: Path) -> tuple[tuple[int, int], set[tuple[int, int, int]]]:
+    """An image file's `(width, height)` and the set of RGB colours in it.
+
+    Decoded rather than hashed because the bake re-encodes (`bake.py`'s
+    `_bake`), so "derived from the new scan" is a statement about size and
+    pixels, not about one encoder's bytes."""
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(path) as image:
+        rgb = image.convert("RGB")
+        pixels = np.asarray(rgb).reshape(-1, 3)
+        return rgb.size, {(int(r), int(g), int(b)) for r, g, b in pixels}
+
+
+def _first_run_with_deriving_stage(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> tuple[Path, _DerivingStage, dict[str, str]]:
+    """Build the chapter, run `main` once with `_DerivingStage` installed, and
+    check the preconditions AC-2 and AC-3 stand on: every page ran once, in
+    order, and every page's output is the cleaned image the stage wrote for it
+    - so the bake is shown to carry the stage's work into the output before
+    anything is replaced. Returns the folder, the stage and the first run's
+    per-file output hashes."""
+    stage = _DerivingStage(png_bytes, one_bit_png)
+    composition_root.reading = (stage,)
+    source_dir = _build_source(tmp_path, png_bytes)
+
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+
+    assert stage.ran == [0, 1, 2, 3]
+    output_dir = _output_dir_for(source_dir)
+    for invocation, (filename, width, height) in enumerate(_SOURCE_PAGES):
+        scan = (source_dir / filename).read_bytes()
+        assert _decoded(output_dir / filename) == (
+            (width, height),
+            {_derived_rgb(scan, invocation)},
+        ), f"the first run's {filename} is not the cleaned image the stage wrote for it"
+    return source_dir, stage, {name: _sha256_of(output_dir / name) for name in _FILENAMES}
+
+
+def test_a_rerun_after_one_scan_is_replaced_runs_the_stages_for_that_page_and_no_other(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> None:
+    # AC-1. One equality on the whole slice the second run appended: `[]` is a
+    # re-run that never re-read the folder (the replaced page skipped as done),
+    # and anything longer than `[2]` is a refresh that made an unchanged page
+    # look stale.
+    source_dir = _build_source(tmp_path, png_bytes)
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+    first = list(composition_root.stage.ran)
+    assert first == [0, 1, 2, 3]
+    (source_dir / _REPLACED).write_bytes(png_bytes(9, 6, (200, 10, 10)))
+
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+
+    assert composition_root.stage.ran[len(first) :] == [_REPLACED_ORDINAL]
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(9, 6), (5, 11)],
+    ids=["a-scan-of-a-different-size", "a-scan-of-the-same-size"],
+)
+def test_a_rerun_after_one_scan_is_replaced_derives_that_page_from_the_new_scan_and_leaves_the_rest(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    width: int,
+    height: int,
+) -> None:
+    # AC-2. The original `p3.png` is 5x11 black; both replacements differ from
+    # it in bytes, and the first in size too - the sharper case, since an old
+    # cleaned image then cannot even be the new page's size.
+    source_dir, stage, first_hashes = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    old_scan = (source_dir / _REPLACED).read_bytes()
+    new_scan = png_bytes(width, height, (200, 10, 10))
+    assert new_scan != old_scan
+    # The second run's first `run` is the stage's fifth (invocation 4).
+    expected = ((width, height), {_derived_rgb(new_scan, len(stage.ran))})
+    from_old = ((5, 11), {_derived_rgb(old_scan, len(stage.ran))})
+    assert expected != from_old, "the fake cannot tell the old scan from the new one"
+    (source_dir / _REPLACED).write_bytes(new_scan)
+
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+
+    output_dir = _output_dir_for(source_dir)
+    assert _decoded(output_dir / _REPLACED) == expected, (
+        f"{_REPLACED} in the output is not derived from the new scan"
+    )
+    others = [name for name in _FILENAMES if name != _REPLACED]
+    assert {name: _sha256_of(output_dir / name) for name in others} == {
+        name: first_hashes[name] for name in others
+    }, "a page whose scan did not change was re-processed"
+
+
+def test_a_rerun_of_an_unchanged_chapter_runs_nothing_and_changes_no_output(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> None:
+    # AC-3. The refresh must not make an unchanged chapter look stale. With the
+    # deriving stage, a page redone would also be repainted, so the snapshot
+    # half fails independently of the ordinal half. Passes on arrival (nothing
+    # re-reads the folder before MT-163's GREEN); earned by DV-2.
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    output_dir = _output_dir_for(source_dir)
+    before = _snapshot(output_dir)
+
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+
+    assert stage.ran[len(_SOURCE_PAGES) :] == []
+    assert _snapshot(output_dir) == before
 
 
 # -- PO-1's second extra branch: nothing to do, said plainly ------------------
