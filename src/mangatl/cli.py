@@ -255,15 +255,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ProviderError as error:
         return _fail(str(error))
 
+    resuming = False
     try:
         project = create_project(chapter, project_dir_for(source_dir))
     except ProjectExists:
         # The resume path: a project already there may hold hours of work, and
         # `create_project` refuses to clobber it rather than asking.
         project = open_project(project_dir_for(source_dir))
+        resuming = True
 
     output_dir = source_dir.with_name(source_dir.name + _OUTPUT_SUFFIX)
     with project:
+        if resuming:
+            # MT-163 C-1: a scan replaced since the last run is marked stale and
+            # its work dropped, so the run below redoes that page and only it.
+            # Inside `with`, so a raise here still closes the connection.
+            project.refresh_from_source()
         filenames = {page.ordinal: page.filename for page in project.pages()}
         outcome = run_chapter(
             project,
