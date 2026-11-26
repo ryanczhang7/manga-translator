@@ -77,6 +77,10 @@ The pipeline half exists; this epic is the window half, which `architecture.md`
   (`refresh_from_source`), so a replaced scan is re-detected? `mangatl-run`
   does not. **Recommended default: not in MT-125**; one line to add later, and
   it changes which pages the preview counts.
+  **Answered for `mangatl-run`, 2026-11-26 (via MT-163):** the user chose "Yes,
+  re-read" - a re-run of `mangatl-run` after a scan in the folder is replaced
+  calls `refresh_from_source` and redoes only that page. MT-163 builds it. The
+  window's "Run again" (MT-125) is not covered by that answer and stays open.
 - **Q-4** - A page the model answered for **partly** (some regions got no
   proposal) is "done" to `TranslateStage.is_done` (any proposal, MT-011 PO-10)
   and is not re-translated by a re-run. **Recommended default: accepted and
