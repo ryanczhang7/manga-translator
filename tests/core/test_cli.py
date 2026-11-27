@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import shutil
 import sqlite3
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -769,6 +770,78 @@ def test_a_rerun_with_a_scan_missing_from_the_folder_refuses_names_it_and_keeps_
         f"{_REPLACED}'s regions or cleaned image were lost on a refused re-run"
     )
     assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_of_a_copied_chapter_whose_recorded_folder_lost_a_scan_refuses_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # AC-4 (R-2, C-10 amended). The project records the folder it was created
+    # from, and the refresh re-reads THAT folder. A chapter copied together with
+    # its `.mtproj` still points at the original; a scan deleted from the
+    # original is missing from "its folder" even though the copy still has it.
+    # A check that reads the folder on the command line passes here, and the
+    # refresh then wipes the copy's page.
+    original_parent = tmp_path / "a"
+    original_parent.mkdir()
+    original, stage, _ = _first_run_with_deriving_stage(
+        original_parent, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    copy_parent = tmp_path / "b"
+    copy_parent.mkdir()
+    copy = copy_parent / original.name
+    shutil.copytree(original, copy)
+    shutil.copytree(project_dir_for(original), project_dir_for(copy))
+    before = _stored_work(copy, _REPLACED_ORDINAL)
+    # Non-vacuous: the copy carries the first run's work on the page.
+    assert before[0] > 0, f"the copied project holds no region for {_REPLACED}"
+    assert before[1] is not None, f"the copied project holds no cleaned image for {_REPLACED}"
+    assert (copy / _REPLACED).is_file(), "the copy must still hold the scan"
+    capsys.readouterr()
+    (original / _REPLACED).unlink()
+
+    code = main([str(copy), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run of a copy whose recorded folder lost {_REPLACED} exited 0"
+    assert _REPLACED in err, f"the refusal does not name the missing scan: {err!r}"
+    assert _stored_work(copy, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were lost from the copied project"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_after_a_scan_is_added_to_the_folder_ignores_it_and_runs_nothing(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> None:
+    # C-10 / R-3: the missing-scan check compares stored names against the
+    # folder, never the other way, so a file the project does not know is
+    # neither a refusal nor a new page. A check that refused whenever the
+    # folder and the project disagree in count fails the exit status here.
+    source_dir, stage, first_hashes = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    added = "p9.png"
+    assert added not in _FILENAMES
+    (source_dir / added).write_bytes(png_bytes(8, 8, (10, 200, 10)))
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code == 0, f"a re-run with an added {added} in the folder exited {code}"
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran after a scan was only added"
+    output_dir = _output_dir_for(source_dir)
+    assert _contents(output_dir) == sorted(_FILENAMES), (
+        f"the output folder does not hold exactly the four known pages: {_contents(output_dir)}"
+    )
+    assert {name: _sha256_of(output_dir / name) for name in _FILENAMES} == first_hashes
 
 
 # -- PO-1's second extra branch: nothing to do, said plainly ------------------
