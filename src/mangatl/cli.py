@@ -267,6 +267,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     output_dir = source_dir.with_name(source_dir.name + _OUTPUT_SUFFIX)
     with project:
         if resuming:
+            # MT-163 C-10: a stored scan gone from the folder is refused before
+            # the refresh, so that page's work is kept. Added scans stay ignored.
+            present = {page.filename for page in chapter.pages}
+            missing = [p.filename for p in project.pages() if p.filename not in present]
+            if missing:
+                return _fail(
+                    f"{', '.join(missing)} missing from {source_dir}; put it back and run again"
+                )
             # MT-163 C-1: a scan replaced since the last run is marked stale and
             # its work dropped, so the run below redoes that page and only it.
             # Inside `with`, so a raise here still closes the connection.
