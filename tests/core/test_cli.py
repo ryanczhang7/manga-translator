@@ -725,6 +725,52 @@ def test_a_rerun_of_an_unchanged_chapter_runs_nothing_and_changes_no_output(
     assert _snapshot(output_dir) == before
 
 
+def _stored_work(source_dir: Path, ordinal: int) -> tuple[int, bytes | None]:
+    """The page's stored work as the project holds it: its region count and
+    its cleaned image's bytes (None when there is none). Opened and closed
+    here, so no connection is held across a `main` call."""
+    from mangatl.store.project import open_project
+
+    with open_project(project_dir_for(source_dir)) as project:
+        return len(project.read_regions(ordinal)), project.read_cleaned(ordinal)
+
+
+def test_a_rerun_with_a_scan_missing_from_the_folder_refuses_names_it_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # AC-4 (AM-1, C-10). Pages are matched by filename, so a deleted scan and a
+    # renamed one are the same case to `main`: a stored filename the folder no
+    # longer has. The refresh would treat it as stale and drop the page's
+    # regions and cleaned image; the user chose "refuse, keep work".
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    before = _stored_work(source_dir, _REPLACED_ORDINAL)
+    # Non-vacuous: the first run left work on the page for the refusal to keep.
+    assert before[0] > 0, f"the first run stored no region for {_REPLACED}"
+    assert before[1] is not None, f"the first run stored no cleaned image for {_REPLACED}"
+    capsys.readouterr()
+    (source_dir / _REPLACED).unlink()
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run with {_REPLACED} missing exited 0"
+    assert _REPLACED in err, f"the refusal does not name the missing scan: {err!r}"
+    # The stored work before the stage list: losing it is the defect AC-4
+    # exists to remove, so it is the assertion a run that refreshes first
+    # (today's code, and DV-3's mutant) reports.
+    assert _stored_work(source_dir, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were lost on a refused re-run"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
 # -- PO-1's second extra branch: nothing to do, said plainly ------------------
 
 
