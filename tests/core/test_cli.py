@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import re
 import shutil
 import sqlite3
 from collections.abc import Callable, Sequence
@@ -809,6 +810,58 @@ def test_a_rerun_of_a_copied_chapter_whose_recorded_folder_lost_a_scan_refuses_a
     err = capsys.readouterr().err
     assert code != 0, f"a re-run of a copy whose recorded folder lost {_REPLACED} exited 0"
     assert _REPLACED in err, f"the refusal does not name the missing scan: {err!r}"
+    assert _stored_work(copy, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were lost from the copied project"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_of_a_copy_whose_recorded_folder_is_gone_refuses_names_it_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # C-10 amended at the return for R-4. The copy's `.mtproj` records the
+    # original folder; with that folder gone altogether, the refresh has
+    # nothing to read and would wipe every page. The refusal names the
+    # recorded folder, not the copy on the command line.
+    from mangatl.store.project import open_project
+
+    original_parent = tmp_path / "a"
+    original_parent.mkdir()
+    original, stage, _ = _first_run_with_deriving_stage(
+        original_parent, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    copy_parent = tmp_path / "b"
+    copy_parent.mkdir()
+    copy = copy_parent / original.name
+    shutil.copytree(original, copy)
+    shutil.copytree(project_dir_for(original), project_dir_for(copy))
+    before = _stored_work(copy, _REPLACED_ORDINAL)
+    # Non-vacuous: the copy carries the first run's work, still holds every
+    # scan, and its project records the original folder - the one removed.
+    assert before[0] > 0, f"the copied project holds no region for {_REPLACED}"
+    assert before[1] is not None, f"the copied project holds no cleaned image for {_REPLACED}"
+    assert all((copy / name).is_file() for name in _FILENAMES), "the copy must hold every scan"
+    with open_project(project_dir_for(copy)) as copied:
+        assert copied.chapter.source_dir == original, "the copy must record the original folder"
+    capsys.readouterr()
+    shutil.rmtree(original)
+    assert not original.exists()
+
+    code = main([str(copy), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run of a copy whose recorded folder {original} is gone exited 0"
+    # Anchored on the right: `str(original)` is also a prefix of its own
+    # `.mtproj` path, and must not be followed by more path. The copy's path
+    # (`b\scans`) differs from it in the parent, so it cannot match.
+    assert re.search(re.escape(str(original)) + r"(?![\w.\\/-])", err), (
+        f"the refusal does not name the recorded folder {original}: {err!r}"
+    )
     assert _stored_work(copy, _REPLACED_ORDINAL) == before, (
         f"{_REPLACED}'s regions or cleaned image were lost from the copied project"
     )
