@@ -269,11 +269,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if resuming:
             # MT-163 C-10: a stored scan gone from the folder is refused before
             # the refresh, so that page's work is kept. Added scans stay ignored.
-            present = {page.filename for page in chapter.pages}
+            # The folder the refresh reads is the one the project recorded, not
+            # the one on the command line (they differ for a copied chapter), and
+            # the names are exact, so a case-only rename counts as missing.
+            recorded = project.chapter.source_dir
+            try:
+                present = set(os.listdir(recorded))
+            except OSError:
+                return _fail(f"{recorded} not found; put it back and run again")
             missing = [p.filename for p in project.pages() if p.filename not in present]
             if missing:
                 return _fail(
-                    f"{', '.join(missing)} missing from {source_dir}; put it back and run again"
+                    f"{', '.join(missing)} missing from {recorded}; put it back and run again"
                 )
             # MT-163 C-1: a scan replaced since the last run is marked stale and
             # its work dropped, so the run below redoes that page and only it.
