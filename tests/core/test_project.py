@@ -36,6 +36,7 @@ post-fix form on purpose and must not be reflowed.
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -46,6 +47,7 @@ from typing import NamedTuple
 import pytest
 
 from mangatl.domain.page import Chapter
+from mangatl.store import project as project_module
 from mangatl.store.intake import NoPagesFound, read_chapter
 from mangatl.store.project import (
     PAGE_PENDING,
@@ -684,6 +686,65 @@ def test_opening_a_file_whose_schema_version_is_newer_raises_naming_both_numbers
     assert str(SCHEMA_VERSION) in message, message
 
 
+def test_a_refused_newer_file_is_released_so_it_can_be_renamed_while_the_error_is_held(
+    built: _Built,
+) -> None:
+    """MT-164 AC-2, as written: the refusal does not leave the file locked.
+
+    No connection recorder here, deliberately. A recording list would hold a
+    second reference to the connection; without one, the held exception's
+    traceback is the only thing that could keep it alive, which is the case a
+    caller that keeps the error (a log handler, a dialog) is in. On Windows an
+    unclosed handle makes the rename fail (audit EPIC-02-2026-11-25, mutant S2).
+    """
+    with create_project(built.chapter, built.project_dir):
+        pass
+    _set_raw_user_version(built.db_path, SCHEMA_VERSION + 1)
+
+    with pytest.raises(SchemaTooNew) as excinfo:
+        open_project(built.project_dir)
+
+    moved = built.db_path.with_name("moved.db")
+    try:
+        os.rename(built.db_path, moved)
+    except PermissionError as error:
+        pytest.fail(f"{built.db_path} is still held open after SchemaTooNew: {error}")
+    assert moved.is_file()
+    del excinfo
+
+
+def test_a_refused_newer_file_leaves_its_connection_closed(
+    built: _Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MT-164 AC-2, platform-independent: the refused open's connection is closed.
+
+    A rename of an open file succeeds on POSIX, so the test above pins the
+    close only on Windows. This one pins it everywhere.
+    """
+    with create_project(built.chapter, built.project_dir):
+        pass
+    _set_raw_user_version(built.db_path, SCHEMA_VERSION + 1)
+
+    # Installed only now, after create_project has closed, so the list holds
+    # the refused open's connection and nothing else.
+    connections: list[sqlite3.Connection] = []
+    real = project_module._connect
+
+    def recording(db_path: Path) -> sqlite3.Connection:
+        connection = real(db_path)
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(project_module, "_connect", recording)
+
+    with pytest.raises(SchemaTooNew):
+        open_project(built.project_dir)
+
+    assert len(connections) == 1, f"open_project connected {len(connections)} times"
+    with pytest.raises(sqlite3.ProgrammingError):
+        connections[0].execute("SELECT 1")
+
+
 def test_a_version_one_file_opened_by_version_one_code_opens_normally(built: _Built) -> None:
     # The only case this story handles (`## Contract` PO-7). Without it, a store
     # that raised SchemaTooNew unconditionally would pass the test above.
@@ -809,6 +870,41 @@ def test_replacing_one_scan_invalidates_that_page_only_and_leaves_the_others_int
     assert counts_after["region"] == 6
     assert counts_after["line"] == 6
     assert counts_after["page"] == counts_before["page"]
+
+
+def test_after_a_refresh_the_projects_chapter_describes_the_replaced_scan(
+    built: _Built, png_bytes: Callable[..., bytes]
+) -> None:
+    """MT-164 AC-3: `refresh_from_source` re-derives `project.chapter`.
+
+    The refresh and every read happen on ONE open project. A reopen re-derives
+    the chapter inside `open_project`, so a test that reopened would pass even
+    if the refresh left the chapter describing the old scan (audit
+    EPIC-02-2026-11-25, mutant S3).
+    """
+    with create_project(built.chapter, built.project_dir):
+        pass
+    replacement = png_bytes(*_REPLACEMENT_SIZE)
+    (built.source_dir / "p3.png").write_bytes(replacement)
+
+    with open_project(built.project_dir) as project:
+        # Non-vacuity: before the refresh the chapter describes the OLD scan.
+        old = project.chapter.pages[2]
+        assert (old.width, old.height) == (5, 11)
+        assert old.sha256 == built.chapter.pages[2].sha256
+        assert old.sha256 != hashlib.sha256(replacement).hexdigest()
+
+        stale = project.refresh_from_source()
+        assert stale == (2,)
+
+        # First, so it is the assertion a chapter left un-re-derived breaks.
+        assert project.chapter.pages == project.pages()
+
+        page = project.chapter.pages[2]
+        assert page.filename == "p3.png"
+        assert page.sha256 == hashlib.sha256(replacement).hexdigest()
+        assert (page.width, page.height) == _REPLACEMENT_SIZE
+        assert project.chapter.source_dir == built.source_dir
 
 
 def test_a_page_whose_file_has_gone_is_stale_with_its_stored_values_left_alone(
