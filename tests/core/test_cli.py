@@ -17,9 +17,11 @@ Two conventions here are load-bearing rather than stylistic:
   It is the path AC-10 promises the user; computing it with the same helper the
   writer uses would make the assertion agree with the code by construction.
 
-A note on what these tests do NOT constrain: whether `main` refreshes the
-project from the source folder on reopen, which stream the progress lines go to,
-and what `main(None)` reads out of `sys.argv`. Those are the implementer's.
+A note on what these tests do NOT constrain: which stream the progress lines go
+to, and what `main(None)` reads out of `sys.argv`. Those are the implementer's.
+(Whether `main` refreshes the project from the source folder on reopen was on
+this list until MT-163: the user answered EPIC-11 Q-3 "Yes, re-read", and the
+MT-163 section below pins it.)
 
 -- MT-036 -------------------------------------------------------------------
 
@@ -51,6 +53,8 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import re
+import shutil
 import sqlite3
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -523,6 +527,595 @@ def test_a_second_invocation_skips_the_pages_the_first_one_finished(
     counted = {name: len(_lines_naming(lines, name)) for name in _FILENAMES}
     assert counted == dict.fromkeys(_FILENAMES, 1)
     assert _contents(_output_dir_for(source_dir)) == sorted(_FILENAMES)
+
+
+# -- MT-163: a re-run re-reads the folder, so a replaced scan is redone --------
+#
+# EPIC-02's done-when, "replacing one input scan invalidates only that page",
+# through the entry point: the user answered EPIC-11 Q-3 "Yes, re-read" for
+# `mangatl-run`. `p3.png` (ordinal 2) is the page replaced throughout - a
+# middle page, so the first and the last are both among the pages that must be
+# left alone.
+
+#: The page every MT-163 case replaces, and its ordinal.
+_REPLACED = "p3.png"
+_REPLACED_ORDINAL = 2
+
+
+def _derived_rgb(scan: bytes, invocation: int) -> tuple[int, int, int]:
+    """The solid colour `_DerivingStage` paints for `scan` on its
+    `invocation`-th `run` (0-based): a function of the scan's bytes AND of how
+    many times the stage has run. Computed here, not read back from the stage,
+    so the expected output is the fake's specification rather than its log."""
+    digest = hashlib.sha256(scan + invocation.to_bytes(4, "big")).digest()
+    return (digest[0], digest[1], digest[2])
+
+
+class _DerivingStage:
+    """A `Stage` whose stored work is derived from the scan, as a real stage's
+    is (MT-163 C-4) - the thing `_CountingStage` cannot be for AC-2.
+
+    `_CountingStage` writes nothing, so the bake copies each scan straight to
+    the output and the replaced page's output already equals the new scan on
+    code that never re-reads the folder: an assertion that cannot fail. This
+    stage writes one region (without one the bake ignores the cleaned image)
+    and a solid cleaned image at the page's stored size, coloured by
+    `_derived_rgb(scan, invocation)`.
+
+    The invocation count is what makes "every other page is byte-identical to
+    the first run's" able to fail: a page re-processed on the second run is
+    repainted in a different colour. A fake that depended on the scan alone
+    would make that half of AC-2 true however many pages were redone.
+
+    `is_done` asks the store the question `_CountingStage` asks, so the resume
+    behaviour under test is the runner's and the store's, not this fake's.
+    """
+
+    def __init__(self, png_bytes: Callable[..., bytes], one_bit_png: Callable[..., bytes]) -> None:
+        self.name = "deriving"
+        self.ran: list[int] = []
+        self._png_bytes = png_bytes
+        self._one_bit_png = one_bit_png
+
+    def run(self, ctx: PageContext) -> None:
+        from mangatl.domain.region import RawRegion
+
+        invocation = len(self.ran)
+        self.ran.append(ctx.page.ordinal)
+        scan = (ctx.project.chapter.source_dir / ctx.page.filename).read_bytes()
+        width, height = ctx.page.width, ctx.page.height
+        square = ((0, 0), (1, 0), (1, 1), (0, 1), (0, 0))
+        mask = self._one_bit_png(width, height, [(0, 0, 1, 1)])
+        ctx.project.write_regions(
+            ctx.page.ordinal,
+            [RawRegion(polygon=square, mask=mask, confidence=1.0, kind="bubble")],
+        )
+        cleaned = self._png_bytes(width, height, _derived_rgb(scan, invocation))
+        ctx.project.write_cleaned(ctx.page.ordinal, cleaned, erased=(0,))
+
+    def is_done(self, ctx: PageContext) -> bool:
+        return ctx.project.page_status(ctx.page.ordinal) == PAGE_DONE
+
+
+def _decoded(path: Path) -> tuple[tuple[int, int], set[tuple[int, int, int]]]:
+    """An image file's `(width, height)` and the set of RGB colours in it.
+
+    Decoded rather than hashed because the bake re-encodes (`bake.py`'s
+    `_bake`), so "derived from the new scan" is a statement about size and
+    pixels, not about one encoder's bytes."""
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(path) as image:
+        rgb = image.convert("RGB")
+        pixels = np.asarray(rgb).reshape(-1, 3)
+        return rgb.size, {(int(r), int(g), int(b)) for r, g, b in pixels}
+
+
+def _first_run_with_deriving_stage(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> tuple[Path, _DerivingStage, dict[str, str]]:
+    """Build the chapter, run `main` once with `_DerivingStage` installed, and
+    check the preconditions AC-2 and AC-3 stand on: every page ran once, in
+    order, and every page's output is the cleaned image the stage wrote for it
+    - so the bake is shown to carry the stage's work into the output before
+    anything is replaced. Returns the folder, the stage and the first run's
+    per-file output hashes."""
+    stage = _DerivingStage(png_bytes, one_bit_png)
+    composition_root.reading = (stage,)
+    source_dir = _build_source(tmp_path, png_bytes)
+
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+
+    assert stage.ran == [0, 1, 2, 3]
+    output_dir = _output_dir_for(source_dir)
+    for invocation, (filename, width, height) in enumerate(_SOURCE_PAGES):
+        scan = (source_dir / filename).read_bytes()
+        assert _decoded(output_dir / filename) == (
+            (width, height),
+            {_derived_rgb(scan, invocation)},
+        ), f"the first run's {filename} is not the cleaned image the stage wrote for it"
+    return source_dir, stage, {name: _sha256_of(output_dir / name) for name in _FILENAMES}
+
+
+def test_a_rerun_after_one_scan_is_replaced_runs_the_stages_for_that_page_and_no_other(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> None:
+    # AC-1. One equality on the whole slice the second run appended: `[]` is a
+    # re-run that never re-read the folder (the replaced page skipped as done),
+    # and anything longer than `[2]` is a refresh that made an unchanged page
+    # look stale.
+    source_dir = _build_source(tmp_path, png_bytes)
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+    first = list(composition_root.stage.ran)
+    assert first == [0, 1, 2, 3]
+    (source_dir / _REPLACED).write_bytes(png_bytes(9, 6, (200, 10, 10)))
+
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+
+    assert composition_root.stage.ran[len(first) :] == [_REPLACED_ORDINAL]
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(9, 6), (5, 11)],
+    ids=["a-scan-of-a-different-size", "a-scan-of-the-same-size"],
+)
+def test_a_rerun_after_one_scan_is_replaced_derives_that_page_from_the_new_scan_and_leaves_the_rest(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    width: int,
+    height: int,
+) -> None:
+    # AC-2. The original `p3.png` is 5x11 black; both replacements differ from
+    # it in bytes, and the first in size too - the sharper case, since an old
+    # cleaned image then cannot even be the new page's size.
+    source_dir, stage, first_hashes = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    old_scan = (source_dir / _REPLACED).read_bytes()
+    new_scan = png_bytes(width, height, (200, 10, 10))
+    assert new_scan != old_scan
+    # The second run's first `run` is the stage's fifth (invocation 4).
+    expected = ((width, height), {_derived_rgb(new_scan, len(stage.ran))})
+    from_old = ((5, 11), {_derived_rgb(old_scan, len(stage.ran))})
+    assert expected != from_old, "the fake cannot tell the old scan from the new one"
+    (source_dir / _REPLACED).write_bytes(new_scan)
+
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+
+    output_dir = _output_dir_for(source_dir)
+    assert _decoded(output_dir / _REPLACED) == expected, (
+        f"{_REPLACED} in the output is not derived from the new scan"
+    )
+    others = [name for name in _FILENAMES if name != _REPLACED]
+    assert {name: _sha256_of(output_dir / name) for name in others} == {
+        name: first_hashes[name] for name in others
+    }, "a page whose scan did not change was re-processed"
+
+
+def test_a_rerun_of_an_unchanged_chapter_runs_nothing_and_changes_no_output(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> None:
+    # AC-3. The refresh must not make an unchanged chapter look stale. With the
+    # deriving stage, a page redone would also be repainted, so the snapshot
+    # half fails independently of the ordinal half. Passes on arrival (nothing
+    # re-reads the folder before MT-163's GREEN); earned by DV-2.
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    output_dir = _output_dir_for(source_dir)
+    before = _snapshot(output_dir)
+
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+
+    assert stage.ran[len(_SOURCE_PAGES) :] == []
+    assert _snapshot(output_dir) == before
+
+
+def _stored_work(source_dir: Path, ordinal: int) -> tuple[int, bytes | None]:
+    """The page's stored work as the project holds it: its region count and
+    its cleaned image's bytes (None when there is none). Opened and closed
+    here, so no connection is held across a `main` call."""
+    from mangatl.store.project import open_project
+
+    with open_project(project_dir_for(source_dir)) as project:
+        return len(project.read_regions(ordinal)), project.read_cleaned(ordinal)
+
+
+def test_a_rerun_with_a_scan_missing_from_the_folder_refuses_names_it_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # AC-4 (AM-1, C-10). Pages are matched by filename, so a deleted scan and a
+    # renamed one are the same case to `main`: a stored filename the folder no
+    # longer has. The refresh would treat it as stale and drop the page's
+    # regions and cleaned image; the user chose "refuse, keep work".
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    before = _stored_work(source_dir, _REPLACED_ORDINAL)
+    # Non-vacuous: the first run left work on the page for the refusal to keep.
+    assert before[0] > 0, f"the first run stored no region for {_REPLACED}"
+    assert before[1] is not None, f"the first run stored no cleaned image for {_REPLACED}"
+    capsys.readouterr()
+    (source_dir / _REPLACED).unlink()
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run with {_REPLACED} missing exited 0"
+    assert _REPLACED in err, f"the refusal does not name the missing scan: {err!r}"
+    # The stored work before the stage list: losing it is the defect AC-4
+    # exists to remove, so it is the assertion a run that refreshes first
+    # (today's code, and DV-3's mutant) reports.
+    assert _stored_work(source_dir, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were lost on a refused re-run"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_of_a_copied_chapter_whose_recorded_folder_lost_a_scan_refuses_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # AC-4 (R-2, C-10 amended). The project records the folder it was created
+    # from, and the refresh re-reads THAT folder. A chapter copied together with
+    # its `.mtproj` still points at the original; a scan deleted from the
+    # original is missing from "its folder" even though the copy still has it.
+    # A check that reads the folder on the command line passes here, and the
+    # refresh then wipes the copy's page.
+    original_parent = tmp_path / "a"
+    original_parent.mkdir()
+    original, stage, _ = _first_run_with_deriving_stage(
+        original_parent, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    copy_parent = tmp_path / "b"
+    copy_parent.mkdir()
+    copy = copy_parent / original.name
+    shutil.copytree(original, copy)
+    shutil.copytree(project_dir_for(original), project_dir_for(copy))
+    before = _stored_work(copy, _REPLACED_ORDINAL)
+    # Non-vacuous: the copy carries the first run's work on the page.
+    assert before[0] > 0, f"the copied project holds no region for {_REPLACED}"
+    assert before[1] is not None, f"the copied project holds no cleaned image for {_REPLACED}"
+    assert (copy / _REPLACED).is_file(), "the copy must still hold the scan"
+    capsys.readouterr()
+    (original / _REPLACED).unlink()
+
+    code = main([str(copy), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run of a copy whose recorded folder lost {_REPLACED} exited 0"
+    # R-8 (C-10 amended, diff review round 4): the copy is now refused by the
+    # folder check before the listing, so the refusal names folders, not the
+    # missing scan. Anchored on the right, as R-4's test is: `str(original)` is
+    # also a prefix of its own `.mtproj` path. The copy (`b\scans`) differs in
+    # the parent, so naming only the folder on the command line cannot match.
+    assert re.search(re.escape(str(original)) + r"(?![\w.\\/-])", err), (
+        f"the refusal does not name the recorded folder {original}: {err!r}"
+    )
+    assert _stored_work(copy, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were lost from the copied project"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_of_a_copy_whose_recorded_folder_is_gone_refuses_names_it_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # C-10 amended at the return for R-4. The copy's `.mtproj` records the
+    # original folder; with that folder gone altogether, the refresh has
+    # nothing to read and would wipe every page. The refusal names the
+    # recorded folder, not the copy on the command line.
+    from mangatl.store.project import open_project
+
+    original_parent = tmp_path / "a"
+    original_parent.mkdir()
+    original, stage, _ = _first_run_with_deriving_stage(
+        original_parent, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    copy_parent = tmp_path / "b"
+    copy_parent.mkdir()
+    copy = copy_parent / original.name
+    shutil.copytree(original, copy)
+    shutil.copytree(project_dir_for(original), project_dir_for(copy))
+    before = _stored_work(copy, _REPLACED_ORDINAL)
+    # Non-vacuous: the copy carries the first run's work, still holds every
+    # scan, and its project records the original folder - the one removed.
+    assert before[0] > 0, f"the copied project holds no region for {_REPLACED}"
+    assert before[1] is not None, f"the copied project holds no cleaned image for {_REPLACED}"
+    assert all((copy / name).is_file() for name in _FILENAMES), "the copy must hold every scan"
+    with open_project(project_dir_for(copy)) as copied:
+        assert copied.chapter.source_dir == original, "the copy must record the original folder"
+    capsys.readouterr()
+    shutil.rmtree(original)
+    assert not original.exists()
+
+    code = main([str(copy), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run of a copy whose recorded folder {original} is gone exited 0"
+    # Anchored on the right: `str(original)` is also a prefix of its own
+    # `.mtproj` path, and must not be followed by more path. The copy's path
+    # (`b\scans`) differs from it in the parent, so it cannot match.
+    assert re.search(re.escape(str(original)) + r"(?![\w.\\/-])", err), (
+        f"the refusal does not name the recorded folder {original}: {err!r}"
+    )
+    assert _stored_work(copy, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were lost from the copied project"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_after_a_scan_is_added_to_the_folder_ignores_it_and_runs_nothing(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> None:
+    # C-10 / R-3: the missing-scan check compares stored names against the
+    # folder, never the other way, so a file the project does not know is
+    # neither a refusal nor a new page. A check that refused whenever the
+    # folder and the project disagree in count fails the exit status here.
+    source_dir, stage, first_hashes = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    added = "p9.png"
+    assert added not in _FILENAMES
+    (source_dir / added).write_bytes(png_bytes(8, 8, (10, 200, 10)))
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code == 0, f"a re-run with an added {added} in the folder exited {code}"
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran after a scan was only added"
+    output_dir = _output_dir_for(source_dir)
+    assert _contents(output_dir) == sorted(_FILENAMES), (
+        f"the output folder does not hold exactly the four known pages: {_contents(output_dir)}"
+    )
+    assert {name: _sha256_of(output_dir / name) for name in _FILENAMES} == first_hashes
+
+
+def test_a_rerun_from_elsewhere_of_a_project_recorded_by_relative_path_refuses_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # C-10 amended for R-5 (diff review round 3, finding 1). A project created
+    # by the relative path `scans` records that text. Re-run by full path from
+    # a directory holding ANOTHER `scans` with the same filenames, the recorded
+    # path resolves to the other chapter: the listing finds every name and the
+    # refresh redoes every page from the other chapter's scans, with exit 0.
+    # The refusal comes before the listing, so nothing runs and nothing is lost.
+    from mangatl.store.project import open_project
+
+    first_dir = tmp_path / "ch1"
+    first_dir.mkdir()
+    source_dir = _build_source(first_dir, png_bytes)
+    stage = _DerivingStage(png_bytes, one_bit_png)
+    composition_root.reading = (stage,)
+    monkeypatch.chdir(first_dir)
+    assert main(["scans", "--models", str(models_dir)]) == 0
+    assert stage.ran == [0, 1, 2, 3]
+    with open_project(project_dir_for(source_dir)) as project:
+        # Non-vacuous: the project recorded the relative text, not a full path.
+        assert project.chapter.source_dir == Path("scans"), (
+            f"the project recorded {project.chapter.source_dir!r}, not the relative path"
+        )
+    before = _stored_work(source_dir, _REPLACED_ORDINAL)
+    assert before[0] > 0, f"the first run stored no region for {_REPLACED}"
+    assert before[1] is not None, f"the first run stored no cleaned image for {_REPLACED}"
+
+    other_dir = tmp_path / "ch2"
+    other_dir.mkdir()
+    other_scans = other_dir / "scans"
+    other_scans.mkdir()
+    for filename, width, height in _SOURCE_PAGES:
+        other = png_bytes(width, height, (200, 10, 10))
+        assert other != (source_dir / filename).read_bytes()
+        (other_scans / filename).write_bytes(other)
+    monkeypatch.chdir(other_dir)
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code != 0, (
+        f"a re-run of {source_dir} from {other_dir}, whose project recorded the relative "
+        f"path 'scans', exited 0"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+    assert _stored_work(source_dir, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were replaced from another chapter's scans"
+    )
+
+
+def test_a_rerun_where_a_directory_took_a_stored_scans_name_refuses_names_it_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # AC-4 (C-10 amended for R-6, diff review round 3, finding 2). The refresh
+    # reads files only, so a directory named `p3.png` is a missing scan to it
+    # and the page's work is dropped. The check must agree: a directory with a
+    # stored scan's name is not the scan.
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    before = _stored_work(source_dir, _REPLACED_ORDINAL)
+    assert before[0] > 0, f"the first run stored no region for {_REPLACED}"
+    assert before[1] is not None, f"the first run stored no cleaned image for {_REPLACED}"
+    capsys.readouterr()
+    (source_dir / _REPLACED).unlink()
+    (source_dir / _REPLACED).mkdir()
+    assert (source_dir / _REPLACED).is_dir()
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run with a directory named {_REPLACED} in place of the scan exited 0"
+    assert _REPLACED in err, f"the refusal does not name the missing scan: {err!r}"
+    assert _stored_work(source_dir, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were lost when a directory took its name"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_of_a_copy_whose_recorded_folder_has_a_corrupt_scan_fails_in_one_line_no_traceback(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # C-3 amended for R-7 (diff review round 3, finding 3). `main` turns an
+    # undecodable scan into one line for the folder on the command line; the
+    # refresh reads the folder the copy's project recorded and must do the
+    # same. `main` is called plainly: an exception out of it is the defect.
+    original_parent = tmp_path / "a"
+    original_parent.mkdir()
+    original, stage, _ = _first_run_with_deriving_stage(
+        original_parent, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    copy_parent = tmp_path / "b"
+    copy_parent.mkdir()
+    copy = copy_parent / original.name
+    shutil.copytree(original, copy)
+    shutil.copytree(project_dir_for(original), project_dir_for(copy))
+    assert all((copy / name).is_file() for name in _FILENAMES), "the copy must hold every scan"
+    capsys.readouterr()
+    (original / _REPLACED).write_bytes(b"not an image at all")
+
+    code = main([str(copy), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run of a copy whose recorded {_REPLACED} is corrupt exited 0"
+    assert "Traceback" not in err, f"the corrupt scan ended the run with a traceback: {err!r}"
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_of_a_moved_chapter_whose_old_folder_was_refilled_refuses_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> None:
+    # C-10 amended for R-8 (diff review round 4, finding 1). A project created
+    # by a full path records that path. Moved, with its `.mtproj`, to another
+    # folder, it still points at the old location; refilled there with another
+    # chapter's same-named scans, the listing finds every name and the refresh
+    # redoes every page from the wrong scans, with exit 0. The folder check
+    # applies to absolute recorded paths too, so the re-run is refused.
+    from mangatl.store.project import open_project
+
+    work = tmp_path / "work"
+    work.mkdir()
+    original, stage, _ = _first_run_with_deriving_stage(
+        work, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    done = tmp_path / "done" / "ch1"
+    done.mkdir(parents=True)
+    moved = done / original.name
+    shutil.move(original, moved)
+    shutil.move(project_dir_for(original), project_dir_for(moved))
+    assert not original.exists()
+    with open_project(project_dir_for(moved)) as project:
+        # Non-vacuous: the moved project records the old absolute folder.
+        assert project.chapter.source_dir == original, (
+            f"the moved project recorded {project.chapter.source_dir!r}, not {original}"
+        )
+        assert project.chapter.source_dir.is_absolute()
+    before = _stored_work(moved, _REPLACED_ORDINAL)
+    assert before[0] > 0, f"the moved project holds no region for {_REPLACED}"
+    assert before[1] is not None, f"the moved project holds no cleaned image for {_REPLACED}"
+
+    original.mkdir()
+    for filename, width, height in _SOURCE_PAGES:
+        other = png_bytes(width, height, (200, 10, 10))
+        assert other != (moved / filename).read_bytes()
+        (original / filename).write_bytes(other)
+
+    code = main([str(moved), "--models", str(models_dir)])
+
+    assert code != 0, (
+        f"a re-run of {moved}, whose project recorded {original} (since refilled), exited 0"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+    assert _stored_work(moved, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were replaced from another chapter's scans"
+    )
+
+
+def test_a_rerun_of_a_relative_path_project_from_its_own_directory_redoes_only_the_replaced_page(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # C-10 amended for R-9 (diff review round 4, finding 2). The folder check
+    # refuses a recorded folder that is not the named one; a relative-path
+    # project re-run from the directory it was created in names that same
+    # folder, by the same relative path or by full path, and is not refused.
+    from mangatl.store.project import open_project
+
+    source_dir = _build_source(tmp_path, png_bytes)
+    stage = _DerivingStage(png_bytes, one_bit_png)
+    composition_root.reading = (stage,)
+    monkeypatch.chdir(tmp_path)
+    assert main(["scans", "--models", str(models_dir)]) == 0
+    assert stage.ran == [0, 1, 2, 3]
+    with open_project(project_dir_for(source_dir)) as project:
+        # Non-vacuous: the project recorded the relative text, not a full path.
+        assert project.chapter.source_dir == Path("scans"), (
+            f"the project recorded {project.chapter.source_dir!r}, not the relative path"
+        )
+    (source_dir / _REPLACED).write_bytes(png_bytes(9, 6, (200, 10, 10)))
+
+    code = main(["scans", "--models", str(models_dir)])
+
+    assert code == 0, f"a re-run as 'scans' from {tmp_path}, where it was created, exited {code}"
+    assert stage.ran == [0, 1, 2, 3, _REPLACED_ORDINAL]
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code == 0, f"a re-run by full path {source_dir} from {tmp_path} exited {code}"
+    assert stage.ran == [0, 1, 2, 3, _REPLACED_ORDINAL], "a full-path re-run redid a page"
 
 
 # -- PO-1's second extra branch: nothing to do, said plainly ------------------

@@ -255,15 +255,49 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ProviderError as error:
         return _fail(str(error))
 
+    resuming = False
     try:
         project = create_project(chapter, project_dir_for(source_dir))
     except ProjectExists:
         # The resume path: a project already there may hold hours of work, and
         # `create_project` refuses to clobber it rather than asking.
         project = open_project(project_dir_for(source_dir))
+        resuming = True
 
     output_dir = source_dir.with_name(source_dir.name + _OUTPUT_SUFFIX)
     with project:
+        if resuming:
+            # MT-163 C-10: a stored scan gone from the folder is refused before
+            # the refresh, so that page's work is kept. Added scans stay ignored.
+            # The refresh reads the folder the project recorded, which by then is
+            # the folder on the command line, since any other is refused first;
+            # the names are exact, so a case-only rename counts as missing.
+            # A recorded folder, relative or absolute, that is not the folder on
+            # the command line is refused, and only files count as present.
+            recorded = project.chapter.source_dir
+            if recorded.resolve() != source_dir.resolve():
+                return _fail(
+                    f"this project was made for {recorded}, not {source_dir};"
+                    " run it from the folder the project was made for"
+                )
+            try:
+                with os.scandir(recorded) as entries:
+                    present = {entry.name for entry in entries if entry.is_file()}
+            except OSError:
+                return _fail(f"{recorded} not found; put it back and run again")
+            missing = [p.filename for p in project.pages() if p.filename not in present]
+            if missing:
+                return _fail(
+                    f"{', '.join(missing)} missing from {recorded}; put it back and run again"
+                )
+            # MT-163 C-1: a scan replaced since the last run is marked stale and
+            # its work dropped, so the run below redoes that page and only it.
+            # Inside `with`, so a raise here still closes the connection; a
+            # recorded scan that cannot be read is one line, as at intake.
+            try:
+                project.refresh_from_source()
+            except (NoPagesFound, UnreadablePage) as error:
+                return _fail(str(error))
         filenames = {page.ordinal: page.filename for page in project.pages()}
         outcome = run_chapter(
             project,
