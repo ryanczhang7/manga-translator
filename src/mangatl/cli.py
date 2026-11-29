@@ -272,9 +272,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             # The folder the refresh reads is the one the project recorded, not
             # the one on the command line (they differ for a copied chapter), and
             # the names are exact, so a case-only rename counts as missing.
+            # A relative recorded path is refused when it no longer means the
+            # folder on the command line, and only files count as present.
             recorded = project.chapter.source_dir
+            if not recorded.is_absolute() and recorded.resolve() != source_dir.resolve():
+                return _fail(
+                    f"{recorded} was recorded relative to another folder, not {source_dir};"
+                    " run again from where the project was created"
+                )
             try:
-                present = set(os.listdir(recorded))
+                with os.scandir(recorded) as entries:
+                    present = {entry.name for entry in entries if entry.is_file()}
             except OSError:
                 return _fail(f"{recorded} not found; put it back and run again")
             missing = [p.filename for p in project.pages() if p.filename not in present]
@@ -284,8 +292,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             # MT-163 C-1: a scan replaced since the last run is marked stale and
             # its work dropped, so the run below redoes that page and only it.
-            # Inside `with`, so a raise here still closes the connection.
-            project.refresh_from_source()
+            # Inside `with`, so a raise here still closes the connection; a
+            # recorded scan that cannot be read is one line, as at intake.
+            try:
+                project.refresh_from_source()
+            except (NoPagesFound, UnreadablePage) as error:
+                return _fail(str(error))
         filenames = {page.ordinal: page.filename for page in project.pages()}
         outcome = run_chapter(
             project,
