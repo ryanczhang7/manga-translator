@@ -809,7 +809,14 @@ def test_a_rerun_of_a_copied_chapter_whose_recorded_folder_lost_a_scan_refuses_a
 
     err = capsys.readouterr().err
     assert code != 0, f"a re-run of a copy whose recorded folder lost {_REPLACED} exited 0"
-    assert _REPLACED in err, f"the refusal does not name the missing scan: {err!r}"
+    # R-8 (C-10 amended, diff review round 4): the copy is now refused by the
+    # folder check before the listing, so the refusal names folders, not the
+    # missing scan. Anchored on the right, as R-4's test is: `str(original)` is
+    # also a prefix of its own `.mtproj` path. The copy (`b\scans`) differs in
+    # the parent, so naming only the folder on the command line cannot match.
+    assert re.search(re.escape(str(original)) + r"(?![\w.\\/-])", err), (
+        f"the refusal does not name the recorded folder {original}: {err!r}"
+    )
     assert _stored_work(copy, _REPLACED_ORDINAL) == before, (
         f"{_REPLACED}'s regions or cleaned image were lost from the copied project"
     )
@@ -1018,6 +1025,97 @@ def test_a_rerun_of_a_copy_whose_recorded_folder_has_a_corrupt_scan_fails_in_one
     assert code != 0, f"a re-run of a copy whose recorded {_REPLACED} is corrupt exited 0"
     assert "Traceback" not in err, f"the corrupt scan ended the run with a traceback: {err!r}"
     assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_of_a_moved_chapter_whose_old_folder_was_refilled_refuses_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> None:
+    # C-10 amended for R-8 (diff review round 4, finding 1). A project created
+    # by a full path records that path. Moved, with its `.mtproj`, to another
+    # folder, it still points at the old location; refilled there with another
+    # chapter's same-named scans, the listing finds every name and the refresh
+    # redoes every page from the wrong scans, with exit 0. The folder check
+    # applies to absolute recorded paths too, so the re-run is refused.
+    from mangatl.store.project import open_project
+
+    work = tmp_path / "work"
+    work.mkdir()
+    original, stage, _ = _first_run_with_deriving_stage(
+        work, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    done = tmp_path / "done" / "ch1"
+    done.mkdir(parents=True)
+    moved = done / original.name
+    shutil.move(original, moved)
+    shutil.move(project_dir_for(original), project_dir_for(moved))
+    assert not original.exists()
+    with open_project(project_dir_for(moved)) as project:
+        # Non-vacuous: the moved project records the old absolute folder.
+        assert project.chapter.source_dir == original, (
+            f"the moved project recorded {project.chapter.source_dir!r}, not {original}"
+        )
+        assert project.chapter.source_dir.is_absolute()
+    before = _stored_work(moved, _REPLACED_ORDINAL)
+    assert before[0] > 0, f"the moved project holds no region for {_REPLACED}"
+    assert before[1] is not None, f"the moved project holds no cleaned image for {_REPLACED}"
+
+    original.mkdir()
+    for filename, width, height in _SOURCE_PAGES:
+        other = png_bytes(width, height, (200, 10, 10))
+        assert other != (moved / filename).read_bytes()
+        (original / filename).write_bytes(other)
+
+    code = main([str(moved), "--models", str(models_dir)])
+
+    assert code != 0, (
+        f"a re-run of {moved}, whose project recorded {original} (since refilled), exited 0"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+    assert _stored_work(moved, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were replaced from another chapter's scans"
+    )
+
+
+def test_a_rerun_of_a_relative_path_project_from_its_own_directory_redoes_only_the_replaced_page(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # C-10 amended for R-9 (diff review round 4, finding 2). The folder check
+    # refuses a recorded folder that is not the named one; a relative-path
+    # project re-run from the directory it was created in names that same
+    # folder, by the same relative path or by full path, and is not refused.
+    from mangatl.store.project import open_project
+
+    source_dir = _build_source(tmp_path, png_bytes)
+    stage = _DerivingStage(png_bytes, one_bit_png)
+    composition_root.reading = (stage,)
+    monkeypatch.chdir(tmp_path)
+    assert main(["scans", "--models", str(models_dir)]) == 0
+    assert stage.ran == [0, 1, 2, 3]
+    with open_project(project_dir_for(source_dir)) as project:
+        # Non-vacuous: the project recorded the relative text, not a full path.
+        assert project.chapter.source_dir == Path("scans"), (
+            f"the project recorded {project.chapter.source_dir!r}, not the relative path"
+        )
+    (source_dir / _REPLACED).write_bytes(png_bytes(9, 6, (200, 10, 10)))
+
+    code = main(["scans", "--models", str(models_dir)])
+
+    assert code == 0, f"a re-run as 'scans' from {tmp_path}, where it was created, exited {code}"
+    assert stage.ran == [0, 1, 2, 3, _REPLACED_ORDINAL]
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code == 0, f"a re-run by full path {source_dir} from {tmp_path} exited {code}"
+    assert stage.ran == [0, 1, 2, 3, _REPLACED_ORDINAL], "a full-path re-run redid a page"
 
 
 # -- PO-1's second extra branch: nothing to do, said plainly ------------------
