@@ -897,6 +897,129 @@ def test_a_rerun_after_a_scan_is_added_to_the_folder_ignores_it_and_runs_nothing
     assert {name: _sha256_of(output_dir / name) for name in _FILENAMES} == first_hashes
 
 
+def test_a_rerun_from_elsewhere_of_a_project_recorded_by_relative_path_refuses_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # C-10 amended for R-5 (diff review round 3, finding 1). A project created
+    # by the relative path `scans` records that text. Re-run by full path from
+    # a directory holding ANOTHER `scans` with the same filenames, the recorded
+    # path resolves to the other chapter: the listing finds every name and the
+    # refresh redoes every page from the other chapter's scans, with exit 0.
+    # The refusal comes before the listing, so nothing runs and nothing is lost.
+    from mangatl.store.project import open_project
+
+    first_dir = tmp_path / "ch1"
+    first_dir.mkdir()
+    source_dir = _build_source(first_dir, png_bytes)
+    stage = _DerivingStage(png_bytes, one_bit_png)
+    composition_root.reading = (stage,)
+    monkeypatch.chdir(first_dir)
+    assert main(["scans", "--models", str(models_dir)]) == 0
+    assert stage.ran == [0, 1, 2, 3]
+    with open_project(project_dir_for(source_dir)) as project:
+        # Non-vacuous: the project recorded the relative text, not a full path.
+        assert project.chapter.source_dir == Path("scans"), (
+            f"the project recorded {project.chapter.source_dir!r}, not the relative path"
+        )
+    before = _stored_work(source_dir, _REPLACED_ORDINAL)
+    assert before[0] > 0, f"the first run stored no region for {_REPLACED}"
+    assert before[1] is not None, f"the first run stored no cleaned image for {_REPLACED}"
+
+    other_dir = tmp_path / "ch2"
+    other_dir.mkdir()
+    other_scans = other_dir / "scans"
+    other_scans.mkdir()
+    for filename, width, height in _SOURCE_PAGES:
+        other = png_bytes(width, height, (200, 10, 10))
+        assert other != (source_dir / filename).read_bytes()
+        (other_scans / filename).write_bytes(other)
+    monkeypatch.chdir(other_dir)
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code != 0, (
+        f"a re-run of {source_dir} from {other_dir}, whose project recorded the relative "
+        f"path 'scans', exited 0"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+    assert _stored_work(source_dir, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were replaced from another chapter's scans"
+    )
+
+
+def test_a_rerun_where_a_directory_took_a_stored_scans_name_refuses_names_it_and_keeps_its_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # AC-4 (C-10 amended for R-6, diff review round 3, finding 2). The refresh
+    # reads files only, so a directory named `p3.png` is a missing scan to it
+    # and the page's work is dropped. The check must agree: a directory with a
+    # stored scan's name is not the scan.
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    before = _stored_work(source_dir, _REPLACED_ORDINAL)
+    assert before[0] > 0, f"the first run stored no region for {_REPLACED}"
+    assert before[1] is not None, f"the first run stored no cleaned image for {_REPLACED}"
+    capsys.readouterr()
+    (source_dir / _REPLACED).unlink()
+    (source_dir / _REPLACED).mkdir()
+    assert (source_dir / _REPLACED).is_dir()
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run with a directory named {_REPLACED} in place of the scan exited 0"
+    assert _REPLACED in err, f"the refusal does not name the missing scan: {err!r}"
+    assert _stored_work(source_dir, _REPLACED_ORDINAL) == before, (
+        f"{_REPLACED}'s regions or cleaned image were lost when a directory took its name"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
+def test_a_rerun_of_a_copy_whose_recorded_folder_has_a_corrupt_scan_fails_in_one_line_no_traceback(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # C-3 amended for R-7 (diff review round 3, finding 3). `main` turns an
+    # undecodable scan into one line for the folder on the command line; the
+    # refresh reads the folder the copy's project recorded and must do the
+    # same. `main` is called plainly: an exception out of it is the defect.
+    original_parent = tmp_path / "a"
+    original_parent.mkdir()
+    original, stage, _ = _first_run_with_deriving_stage(
+        original_parent, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    copy_parent = tmp_path / "b"
+    copy_parent.mkdir()
+    copy = copy_parent / original.name
+    shutil.copytree(original, copy)
+    shutil.copytree(project_dir_for(original), project_dir_for(copy))
+    assert all((copy / name).is_file() for name in _FILENAMES), "the copy must hold every scan"
+    capsys.readouterr()
+    (original / _REPLACED).write_bytes(b"not an image at all")
+
+    code = main([str(copy), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run of a copy whose recorded {_REPLACED} is corrupt exited 0"
+    assert "Traceback" not in err, f"the corrupt scan ended the run with a traceback: {err!r}"
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+
+
 # -- PO-1's second extra branch: nothing to do, said plainly ------------------
 
 
