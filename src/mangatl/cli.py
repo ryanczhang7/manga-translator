@@ -272,13 +272,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             # The folder the refresh reads is the one the project recorded, not
             # the one on the command line (they differ for a copied chapter), and
             # the names are exact, so a case-only rename counts as missing.
-            # A relative recorded path is refused when it no longer means the
-            # folder on the command line, and only files count as present.
+            # A recorded folder, relative or absolute, that is not the folder on
+            # the command line is refused, and only files count as present.
             recorded = project.chapter.source_dir
-            if not recorded.is_absolute() and recorded.resolve() != source_dir.resolve():
+            if recorded.resolve() != source_dir.resolve():
                 return _fail(
-                    f"{recorded} was recorded relative to another folder, not {source_dir};"
-                    " run again from where the project was created"
+                    f"this project was made for {recorded}, not {source_dir};"
+                    " run it from the folder the project was made for"
                 )
             try:
                 with os.scandir(recorded) as entries:
