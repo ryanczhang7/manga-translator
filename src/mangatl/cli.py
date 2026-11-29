@@ -269,8 +269,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if resuming:
             # MT-163 C-10: a stored scan gone from the folder is refused before
             # the refresh, so that page's work is kept. Added scans stay ignored.
-            # The folder the refresh reads is the one the project recorded, not
-            # the one on the command line (they differ for a copied chapter), and
+            # The refresh reads the folder the project recorded, which by then is
+            # the folder on the command line, since any other is refused first;
             # the names are exact, so a case-only rename counts as missing.
             # A recorded folder, relative or absolute, that is not the folder on
             # the command line is refused, and only files count as present.
