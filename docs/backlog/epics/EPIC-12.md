@@ -140,6 +140,25 @@ Mirrored as **O7** in `product-brief.md`.
   is wanted on the benchmark chapter, is taken once, after tuning, never
   during it.
 
+## Examples the user wants captured (2026-11-30)
+
+Recorded from the user while confirming the rebuilt development-set truth for
+MT-166 (`D:\bench\blackjack-v1-ep02-03.truth.json`, sha256
+`de46544a7a09cf57e1f86b9270fe27d9ebfcc2ec63057316ba4eaebe64baa1ae`). That
+truth leaves all of these out, as v1's rules require; the user wants them in
+v2 ("its helpful to have that data"):
+
+- writing on paper: the postcard on p097, and the partly hidden one on p104;
+- signs drawn into the scene: the road sign on p067, the signs on p090 and
+  p107 (p107's nameplate);
+- sound effects, which the user expects to be harder to translate, but wants
+  too. Examples left out of the truth: p061 プルルル, p087 コツ, p095 トン,
+  p096 カチャ, p097 チカ/ピッ, p098 カタ.
+
+Page numbers are of `D:\bench\all-jp`, all outside the held-out pages 3-58
+(Q-5). The user's wording answers Q-1 as "both, eventually"; it settles
+nothing else above.
+
 ## Done when (v2)
 
 Decided at un-parking, from the answers above. At minimum: the user can read,
