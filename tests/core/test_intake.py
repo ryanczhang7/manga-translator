@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from mangatl.store.intake import NoPagesFound, UnreadablePage, read_chapter
+from mangatl.store.intake import PAGE_SUFFIXES, NoPagesFound, UnreadablePage, read_chapter
 
 
 def _snapshot(root: Path) -> dict[str, str | None]:
@@ -75,6 +75,33 @@ def test_only_recognised_suffixes_become_pages_and_nothing_else_does(
 
     # The full list, not just membership: "nothing else is" is half of AC-2.
     assert [page.filename for page in chapter.pages] == ["a.png", "b.JPG", "c.jpeg"]
+
+
+def test_a_subdirectory_named_like_a_page_is_not_a_page(
+    tmp_path: Path, png_bytes: Callable[..., bytes]
+) -> None:
+    """MT-164 AC-1: only a FILE with a page suffix is a page.
+
+    The test above has a subdirectory too, but `sub` has no suffix, so the
+    suffix check excludes it and `is_file()` is never exercised. A directory
+    called `extra.png` passes the suffix check, and only `is_file()` keeps it
+    out (audit EPIC-02-2026-11-25, mutant S1).
+    """
+    (tmp_path / "a.png").write_bytes(png_bytes(7, 3))
+    extra = tmp_path / "extra.png"
+    extra.mkdir()
+    # A valid image of a different size inside it, so a read that descended
+    # into the directory, or took its image in place of a.png, is not 7x3.
+    (extra / "inner.png").write_bytes(png_bytes(13, 29))
+
+    # Non-vacuity: the directory really is one the suffix check alone admits.
+    assert extra.is_dir()
+    assert extra.suffix.lower() in PAGE_SUFFIXES
+
+    chapter = read_chapter(tmp_path)
+
+    assert [page.filename for page in chapter.pages] == ["a.png"]
+    assert (chapter.pages[0].width, chapter.pages[0].height) == (7, 3)
 
 
 # -- AC-3: an empty folder is a named error, not an empty chapter --------------

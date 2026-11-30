@@ -2,7 +2,7 @@
 id: EPIC-02
 title: A chapter goes in and a chapter comes out
 status: todo
-stories: [MT-004, MT-005, MT-006, MT-064, MT-157]
+stories: [MT-004, MT-005, MT-006, MT-064, MT-157, MT-163, MT-164, MT-165]
 ---
 
 ## Goal
@@ -49,6 +49,14 @@ and replacing one input scan invalidates only that page.
 - **MT-157** — an upgrade of an older project file that fails part way leaves
   the file at its old version and openable: the whole migration chain is one
   transaction. Filed 2026-11-10 from MT-146's diff review.
+- **MT-163** — re-running `mangatl-run` after a scan is replaced re-processes
+  that page and only that page: the CLI's resume path calls
+  `refresh_from_source`. Filed 2026-11-25 by the EPIC-02 mutation audit
+  (`docs/wiki/audits/EPIC-02-2026-11-25.md`, Decided 5).
+- **MT-164** — three store and intake guards that are correct today and that
+  no test pins (the audit's survivors S1, S2, S3). Tests only.
+- **MT-165** — a second `mangatl-run` on a finished chapter runs no stage
+  again, and the CLI test can see it. Filed by the same audit.
 
 ## Amendment, 2026-09-15 — the done-when had no entry point
 
