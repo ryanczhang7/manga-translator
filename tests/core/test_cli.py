@@ -517,9 +517,18 @@ def test_a_second_invocation_skips_the_pages_the_first_one_finished(
     # rather than restarting. Progress is still one line per page - a skipped
     # page is progress the user wants to see - and the output folder still holds
     # exactly the chapter.
+    #
+    # MT-165 AC-1: and no stage the composition root built runs for any page
+    # the second time. One line of progress per page and the exact output
+    # folder are both produced by a page that is re-processed too, so without
+    # the `stage.ran` tail this test passed with resume switched off. The first
+    # invocation must have run every page, or an empty tail would also come
+    # from a stage that never runs at all. Passes on arrival; earned by DV-1.
+    stage = composition_root.stage
     source_dir = _build_source(tmp_path, png_bytes)
     assert main([str(source_dir), "--models", str(models_dir)]) == 0
     capsys.readouterr()
+    assert stage.ran == [0, 1, 2, 3]
 
     assert main([str(source_dir), "--models", str(models_dir)]) == 0
 
@@ -527,6 +536,37 @@ def test_a_second_invocation_skips_the_pages_the_first_one_finished(
     counted = {name: len(_lines_naming(lines, name)) for name in _FILENAMES}
     assert counted == dict.fromkeys(_FILENAMES, 1)
     assert _contents(_output_dir_for(source_dir)) == sorted(_FILENAMES)
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "the second invocation re-ran a finished page"
+
+
+def test_a_second_invocation_tells_the_user_every_page_was_already_done(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    capsys: pytest.CaptureFixture[str],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+) -> None:
+    # MT-165 AC-2: a user who re-runs a finished chapter is told that nothing
+    # was redone. Whole-line equality on every line that names a page file: a
+    # started line (`[1/4] p1.png`) is a different line, not a shorter match.
+    # The text is spelled out rather than imported from `ALREADY_DONE` - it is
+    # a promise to the person reading the terminal, and an imported constant
+    # would follow a wrong rename. The one other line, `4 pages written to
+    # ...`, names no page file. Passes on arrival; earned by DV-1.
+    source_dir = _build_source(tmp_path, png_bytes)
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+    capsys.readouterr()
+
+    assert main([str(source_dir), "--models", str(models_dir)]) == 0
+
+    lines = _lines(capsys.readouterr().out)
+    page_lines = [line for line in lines if any(name in line for name in _FILENAMES)]
+    assert page_lines == [
+        "[1/4] p1.png (already done)",
+        "[2/4] p2.png (already done)",
+        "[3/4] p3.png (already done)",
+        "[4/4] p4.png (already done)",
+    ]
 
 
 # -- MT-163: a re-run re-reads the folder, so a replaced scan is redone --------
