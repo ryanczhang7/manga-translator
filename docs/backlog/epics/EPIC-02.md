@@ -2,7 +2,7 @@
 id: EPIC-02
 title: A chapter goes in and a chapter comes out
 status: todo
-stories: [MT-004, MT-005, MT-006, MT-064, MT-157, MT-163, MT-164, MT-165]
+stories: [MT-004, MT-005, MT-006, MT-064, MT-157, MT-163, MT-164, MT-165, MT-169, MT-170, MT-171]
 ---
 
 ## Goal
@@ -57,6 +57,16 @@ and replacing one input scan invalidates only that page.
   no test pins (the audit's survivors S1, S2, S3). Tests only.
 - **MT-165** — a second `mangatl-run` on a finished chapter runs no stage
   again, and the CLI test can see it. Filed by the same audit.
+- **MT-169** — a change anywhere in a full-size scan changes the hash intake
+  records for it: no test hashed a file larger than a few hundred bytes, so a
+  prefix-only hash survived. Filed 2026-11-30 by the EPIC-02 mutation audit
+  (`docs/wiki/audits/EPIC-02-2026-11-30.md`, Decided 3). Tests only.
+- **MT-170** — two project-file guards that no test pins: opening a current
+  project writes nothing to it, and creating one reuses an empty `.mtproj`
+  folder. Same audit, Decided 4 and 5. Tests only.
+- **MT-171** — the two race-only refusals on `mangatl-run`'s resume path are
+  each reached by a test, which carries out the user's MT-163 PO-7 decision.
+  Same audit, Decided 6. Tests only.
 
 ## Amendment, 2026-09-15 — the done-when had no entry point
 
