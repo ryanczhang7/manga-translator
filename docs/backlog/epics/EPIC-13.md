@@ -189,6 +189,13 @@ On the development set, before and after the epic:
 - S2 `spurious` falls by at least the fragment pieces and art regions MT-143
   counts.
 - `recall` rises by the fragmented balloons MT-143 counts.
+
+  *Reading of the two lines above, decided by the user on 2026-11-30 ("Yes,
+  absolute"): the truth MT-143 counted against is gone, and the development
+  set was rebuilt that day (truth sha256 `de46544a7a09cf57…`, 253 regions;
+  MT-166 `## Notes`). The two lines are now judged on the rebuilt truth as
+  absolute figures: S2 `spurious` is 0, and `matched` is at least 250 of 253.
+  The wording above stands unchanged.*
 - The worst residual ink is at or under `RESIDUAL_INK_MAX`, or each region over
   it is named with its cause in an audit.
 - The bench's slip count is zero.
