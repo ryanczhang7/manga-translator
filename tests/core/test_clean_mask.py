@@ -1421,6 +1421,62 @@ def test_a_mask_one_row_short_of_the_tip_does_not_cover_that_end(
     assert np.array_equal(result, expected), _differs(result, expected)
 
 
+@pytest.mark.parametrize("orientation", ["tall", "wide"])
+def test_an_end_is_covered_only_by_the_strokes_own_ink_never_by_paper_inside_its_box(
+    orientation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**C-2, covered at both ends, on its own ink** (R-1): a stroke 2 px wide and
+    173 long whose last 7 rows step 2 px sideways, so its box (4 x 173) is wider
+    than its ink and the box's last row holds paper at x 60..61 beside the ink at
+    x 62..63. The top mask covers the top on ink. The bottom mask holds the
+    stroke's ink higher up (so it is touched) and the PAPER pixels of the box's
+    last row, but none of that row's ink: the last end is not covered, nothing is
+    added. The control: the same bottom mask widened over the step's ink covers
+    the end, and the stroke is added whole - so the ring (white paper), the length
+    and the thinness all pass, and only the end check keeps it out."""
+    _dash_constants(monkeypatch, dash=8)
+    size = _size(orientation)
+    shaft: Rect = _turn((60, 30, 62, 196), orientation)
+    step: Rect = _turn((62, 196, 64, 203), orientation)
+    top: Rect = _turn((57, 27, 65, 50), orientation)
+    on_paper: Rect = _turn((57, 183, 62, 206), orientation)  # x 57..61: no step ink
+    on_ink: Rect = _turn((57, 183, 67, 206), orientation)  # the control: over the step
+    page = _paper(size)
+    _ink(page, shaft)
+    _ink(page, step)
+    stroke = _box(size, shaft, step)
+    ys, xs = np.nonzero(stroke)
+    last = (ys == ys.max()) if orientation == "tall" else (xs == xs.max())
+    box_last = _blank(size)
+    if orientation == "tall":
+        box_last[ys.max(), xs.min() : xs.max() + 1] = True
+    else:
+        box_last[ys.min() : ys.max() + 1, xs.max()] = True
+    assert int(last.sum()) == 2 and int((box_last & ~stroke).sum()) == 2, (
+        "the Given: the box's last line holds 2 ink and 2 paper pixels"
+    )
+
+    for bottom, covers in ((on_paper, False), (on_ink, True)):
+        union = _box(size, top, bottom)
+        assert _ends_covered(stroke, union) == (True, covers), "the Given: which ends are on ink"
+        assert bool((union & box_last & ~stroke).any()), (
+            "the Given: the union holds paper in the box's last line"
+        )
+        assert bool((union & stroke & ~box_last).any()), "the Given: the stroke is touched"
+        regions = [_region(_box(size, top)), _region(_box(size, bottom))]
+
+        result = _grown(regions, size, page)
+
+        expected = _dilate(union | stroke, 2) if covers else erase_mask(regions, size)
+        assert np.array_equal(result, expected), (
+            f"{orientation}, bottom mask {'over the step ink' if covers else 'on paper only'}:"
+            f" {_differs(result, expected)}; C-2 counts an end covered only through the"
+            " component's own ink in the box's last line, never a paper pixel inside its box"
+        )
+        if not covers:
+            assert np.array_equal(expected, _dilate(union, 2))
+
+
 def test_together_the_two_regions_add_the_stroke_and_apart_neither_does(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
