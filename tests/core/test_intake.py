@@ -5,7 +5,8 @@ membership, no descent into subdirectories), AC-3 (`NoPagesFound`), AC-4 (the
 `Page` fields, from real bytes), AC-5 (`UnreadablePage`, both PO-3 fixtures)
 and AC-6 (the input folder is never written to). MT-057 C-1 adds
 `UnreadablePage.filename`, asserted beside AC-5's message tests. AC-7 is a `domain` test and
-lives in `test_page.py` (`## Contract` PO-4).
+lives in `test_page.py` (`## Contract` PO-4). MT-169 adds two tests at the
+end that pin `sha256` over the whole file, on files where a prefix differs.
 
 Every fixture byte string used here is a plain `bytes` value from `conftest.py`
 or written inline; nothing here imports `PIL` -- Pillow is not a dependency
@@ -15,6 +16,9 @@ during RED (`## Contract` PO-1) and does not arrive until GREEN.
 from __future__ import annotations
 
 import hashlib
+import random
+import struct
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -331,3 +335,79 @@ def test_a_chapter_read_that_raises_still_leaves_the_input_folder_untouched(
 
     after = _snapshot(tmp_path)
     assert after == before
+
+
+# -- MT-169: the hash covers the whole file, not a prefix of it ----------------
+#
+# Every other fixture in this file is a few hundred bytes, so a hash of the
+# first 1024 bytes equals the full hash on all of them (audit
+# EPIC-02-2026-11-30, mutant I06). These two use files large enough that a
+# prefix and the whole file differ. Premises are asserted before `read_chapter`
+# and the hash assertion comes last, so a prefix mutant fails on the hash and
+# cannot be mistaken for a broken fixture (MT-169 `## Contract` C-2).
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(data))
+        + tag
+        + data
+        + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    )
+
+
+def _png_from_pixels(width: int, height: int, pixels: bytes, extra_chunks: bytes = b"") -> bytes:
+    """An 8-bit RGB PNG carrying exactly `pixels` (width * height * 3 bytes).
+
+    Shaped like `conftest._png_bytes`, but takes the pixel bytes so it can
+    carry noise, and places `extra_chunks` between `IHDR` and `IDAT`
+    (MT-169 `## Contract` C-3). Standard library only.
+    """
+    assert len(pixels) == width * height * 3
+    row_bytes = width * 3
+    raw = b"".join(
+        b"\x00" + pixels[row * row_bytes : (row + 1) * row_bytes] for row in range(height)
+    )
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + extra_chunks
+        + _png_chunk(b"IDAT", zlib.compress(raw, 9))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def test_a_scan_over_one_mebibyte_is_hashed_over_all_of_its_bytes(tmp_path: Path) -> None:
+    """MT-169 AC-1: `sha256` is the hash of the file's complete bytes."""
+    width, height = 640, 906
+    noise = random.Random(169).randbytes(width * height * 3)
+    data = _png_from_pixels(width, height, noise)
+    # Premise: noise does not compress, so the file is over 1 MiB and any
+    # prefix hash short of the whole file differs from the full one.
+    assert len(data) > 1_048_576, len(data)
+    (tmp_path / "p1.png").write_bytes(data)
+
+    chapter = read_chapter(tmp_path)
+    (page,) = chapter.pages
+
+    assert (page.width, page.height) == (width, height)
+    assert page.sha256 == hashlib.sha256(data).hexdigest()
+
+
+def test_two_scans_sharing_their_first_64_kib_get_different_hashes(tmp_path: Path) -> None:
+    """MT-169 AC-2: a scan replaced by one sharing a long prefix gets a new hash."""
+    shared_text = _png_chunk(b"tEXt", b"Comment\x00" + b"x" * 70_000)
+    first = _png_from_pixels(7, 3, bytes((10, 20, 30)) * 21, shared_text)
+    second = _png_from_pixels(7, 3, bytes((200, 100, 50)) * 21, shared_text)
+    # Premise: identical for the first 64 KiB, different after it. Without
+    # this, fixtures that differed early would pass under every prefix mutant.
+    assert first[:65536] == second[:65536]
+    assert first != second
+    (tmp_path / "p1.png").write_bytes(first)
+    (tmp_path / "p2.png").write_bytes(second)
+
+    chapter = read_chapter(tmp_path)
+    page_one, page_two = chapter.pages
+
+    assert [page.filename for page in chapter.pages] == ["p1.png", "p2.png"]
+    assert page_one.sha256 != page_two.sha256
