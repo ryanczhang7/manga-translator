@@ -17,9 +17,10 @@ for the line-length rule.)
 outside the bake area, it is not counted in `regions_empty`, and wherever the
 stored cleaned image erased it (the image's `erased` set says so - it was
 removed after the page was cleaned) the source's pixels are pasted back over
-its own erase mask (grown over the glyphs it cuts and dilated, MT-152), minus
-every included region's. A region excluded before the clean was never erased,
-so there is nothing to put back.
+the erase mask the cleaner used (grown over the glyphs and dashes it covers and
+dilated, MT-152, MT-168), minus the included regions' own: the baked page keeps
+erased exactly what the included regions alone would erase. A region excluded
+before the clean was never erased, so there is nothing to put back.
 
 English is fitted into the **bubble's interior** found on the cleaned page
 (`typeset.interior.bubble_interior`, MT-123), which is the region's polygon
@@ -316,30 +317,27 @@ def _restore_excluded(
     size: tuple[int, int],
 ) -> NDArray[np.uint8]:
     """A copy of `cleaned` with the source put back wherever an excluded region
-    was erased (MT-119 C-3): for each region with `excluded is not None` and
-    index in `erased`, its own grown `erase_mask([region], size, grey)` -
-    growth over the glyphs it cuts and dilation included (MT-152) - minus
+    was erased (MT-119 C-3, MT-168 C-4). When some region has `excluded is not
+    None` and its index in `erased`, the paste is the mask the cleaner used,
+    `erase_mask(<the regions in erased>, size, grey)`, minus
     `erase_mask(included(page_regions), size, grey)`, `grey` being
-    `source_grey(source)`, the page the cleaner grew by. An included region's
-    erased pixels are never restored (two bubbles 2 px apart share a band).
-    Nothing to do returns `cleaned` unchanged.
+    `source_grey(source)`, the page the cleaner grew by: the baked page keeps
+    erased exactly what the included regions alone would erase, and is the
+    source everywhere else the cleaner touched. An included region's erased
+    pixels are never restored (two bubbles 2 px apart share a band). Nothing to
+    do returns `cleaned` unchanged.
 
-    Growth and dilation distribute over union, so one region's mask is exactly its
-    contribution to the page's (MT-019 C-3); outside it the cleaner touched
-    nothing, so after the paste the region's whole polygon is the source."""
-    restore = [
-        region
-        for index, region in enumerate(page_regions)
-        if region.excluded is not None and index in erased
-    ]
-    if not restore:
+    The paste is taken from the cleaner's whole mask, not from each excluded
+    region's own, because a dash covered at both ends by two regions is grown
+    only by their union (MT-168 C-3): two per-region masks would put back its
+    two ends and leave its middle erased."""
+    if not any(
+        region.excluded is not None and index in erased for index, region in enumerate(page_regions)
+    ):
         return cleaned
-    width, height = size
     grey = source_grey(source)
-    paste = np.zeros((height, width), dtype=bool)
-    for region in restore:
-        paste |= erase_mask([region], size, grey)
-    paste &= ~erase_mask(included(page_regions), size, grey)
+    cleaned_by = [region for index, region in enumerate(page_regions) if index in erased]
+    paste = erase_mask(cleaned_by, size, grey) & ~erase_mask(included(page_regions), size, grey)
     restored = cleaned.copy()
     restored[paste] = source[paste]
     return restored
