@@ -756,6 +756,25 @@ def test_a_version_one_file_opened_by_version_one_code_opens_normally(built: _Bu
         assert reopened.pages() == built.chapter.pages
 
 
+def test_opening_a_current_project_and_closing_it_leaves_the_file_byte_identical(
+    built: _Built,
+) -> None:
+    # MT-170 AC-1. Only the whole file's bytes can see a needless migration of a
+    # current file: it rewrites the same values, so size, user_version and every
+    # row read back unchanged, and only two header bytes move (`## Context`).
+    with create_project(built.chapter, built.project_dir):
+        pass
+    # The premise: the file is current, so no migration is owed.
+    assert _raw_user_version(built.db_path) == SCHEMA_VERSION
+    before = hashlib.sha256(built.db_path.read_bytes()).hexdigest()
+
+    with open_project(built.project_dir):
+        pass
+
+    after = hashlib.sha256(built.db_path.read_bytes()).hexdigest()
+    assert after == before, "opening a current project and closing it rewrote project.db"
+
+
 def test_opening_a_directory_with_no_project_file_raises_filenotfounderror(
     tmp_path: Path,
 ) -> None:
@@ -793,6 +812,24 @@ def test_creating_a_project_where_one_already_exists_refuses_without_clobbering_
         assert reopened.pages() == built.chapter.pages
     assert counts_before["region"] == 8
     assert counts_before["line"] == 8
+
+
+def test_creating_a_project_into_an_existing_empty_project_folder_succeeds(
+    built: _Built,
+) -> None:
+    # MT-170 AC-2. `ProjectExists` is decided by the file, not the folder: a
+    # user who deleted project.db and left the folder behind can start over.
+    built.project_dir.mkdir()
+    assert built.project_dir.is_dir()
+    assert list(built.project_dir.iterdir()) == []
+    assert not built.db_path.exists()
+
+    with create_project(built.chapter, built.project_dir) as project:
+        pages = project.pages()
+
+    assert pages == built.chapter.pages
+    assert built.db_path.is_file()
+    assert _raw_user_version(built.db_path) == SCHEMA_VERSION
 
 
 # -- AC-4 / PO-4: the cascade is live, and it goes down only -------------------
