@@ -67,6 +67,9 @@ every hook here needs one too.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from io import BytesIO
@@ -80,7 +83,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 import mangatl.clean.mask as mask_module
 from mangatl.clean.inpaint import INPAINT_MAX_RESIDUAL, TONE_VARIANCE_TOLERANCE, clean_page
-from mangatl.clean.mask import erase_mask
+from mangatl.clean.mask import erase_mask, source_grey
+from mangatl.clean.page import clean_page_image
 from mangatl.clean.session import (
     MODEL_INPUT_SIDE,
     InpaintSession,
@@ -489,3 +493,109 @@ def test_the_untouched_scan_scores_within_the_tone_tolerance(
     assert abs(ratio - 1.0) <= TONE_VARIANCE_TOLERANCE, (
         f"{fixture.name}: the reference scores {ratio:.3f}"
     )
+
+
+# -- MT-168 AC-9: p082's dash is gone from the cleaned page -------------------------
+#
+# The inputs are C-8's: p082's scan, byte for byte, and its six stored regions in
+# reading order, copied once into the gitignored `spikes/MT-168/` from the
+# development set (never the benchmark). A missing file is a skip naming it; a
+# scan whose sha256 is not C-7's is a skip naming both hashes - a wrong input,
+# not a wrong cleaner. The page is cleaned in memory through production's
+# `clean_page_image` with the module's `inpainter`; nothing is written.
+#
+# **The figures are settled, read out of C-7, never derived here**: on today's
+# cleaner the box x 290..298, y 690..890 holds 505 px at or under
+# `GLYPH_INK_GREY` in one thin component `293 696 3x188` (the source holds 538);
+# with the whole stroke masked it holds 0 and no component. C-7 measured them
+# with `packaging/models/lama_fp32.onnx` on `CUDAExecutionProvider`.
+
+_MT168 = _SPIKES / "MT-168"
+_P082 = _MT168 / "p082.jpg"
+_P082_REGIONS = _MT168 / "p082.regions.json"
+_P082_SHA256 = "de2ab3ccb61d18d9f8fb4710b69bdc59a2cf050fd2da2e0b326fb262436aefae"
+
+#: AC-9's box, inclusive: x 290 to 298, y 690 to 890.
+_DASH_BOX = (slice(690, 891), slice(290, 299))
+#: AC-9's "at most 8 px wide": a test constant, the width the criterion names.
+_THIN_PX = 8
+#: C-7's figures for today's cleaner (the clause switched off).
+_TODAY_INK_PX = 505
+_TODAY_COMPONENT = (293, 696, 3, 188)  # x, y, width, height
+
+
+def _p082() -> tuple[bytes, list[RawRegion]]:
+    """C-8's scan bytes and regions, or a skip naming what is missing or wrong."""
+    _require(_P082)
+    _require(_P082_REGIONS)
+    scan = _P082.read_bytes()
+    digest = hashlib.sha256(scan).hexdigest()
+    if digest != _P082_SHA256:
+        pytest.skip(f"{_P082} has sha256 {digest}, not C-7's {_P082_SHA256}: a wrong input")
+    entries = json.loads(_P082_REGIONS.read_text(encoding="utf-8"))
+    regions = [
+        RawRegion(
+            polygon=tuple((int(x), int(y)) for x, y in entry["polygon"]),
+            mask=base64.b64decode(entry["mask_png_b64"]),
+            confidence=float(entry["confidence"]),
+            kind=entry["kind"],
+            merged_from=tuple(int(i) for i in entry["merged_from"]),
+            excluded=entry["excluded"],
+        )
+        for entry in entries
+    ]
+    return scan, regions
+
+
+def _dash_measure(inpainter: InpaintSession) -> tuple[int, list[tuple[int, int, int, int]]]:
+    """Clean p082 through `clean_page_image` and measure AC-9 on the result:
+    `(pixels in the box at or under GLYPH_INK_GREY, every 8-connected ink
+    component at most 8 px wide and over GLYPH_MAX_SIDE_PX tall that has a pixel
+    in the box, as (x, y, width, height))`. The limits are read at call time."""
+    scan, regions = _p082()
+    with Image.open(BytesIO(clean_page_image(inpainter, scan, regions))) as image:
+        grey = source_grey(np.asarray(image.convert("RGB"), dtype=np.uint8))
+    ink = grey <= mask_module.GLYPH_INK_GREY
+    count = int(ink[_DASH_BOX].sum())
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
+    found = []
+    for label in np.unique(labels[_DASH_BOX]):
+        if label == 0:
+            continue
+        x, y, w, h = (int(v) for v in stats[label, :4])
+        if w <= _THIN_PX and h > mask_module.GLYPH_MAX_SIDE_PX:
+            found.append((x, y, w, h))
+    return count, found
+
+
+def test_p082s_dash_is_gone_from_the_cleaned_page(inpainter: InpaintSession) -> None:
+    """**MT-168 AC-9**: p082 cleaned with the shipped constants holds no ink
+    component at most 8 px wide, over `GLYPH_MAX_SIDE_PX` tall, overlapping the
+    box x 290..298, y 690..890 - and the box holds no pixel at or under
+    `GLYPH_INK_GREY` at all, so a stroke left in pieces does not pass. Masked is
+    not the claim; gone is. Today: 505 px and `293 696 3x188` (C-7)."""
+    count, found = _dash_measure(inpainter)
+
+    assert found == [], (
+        f"the cleaned p082 still holds the thin component(s) {found} (x, y, w, h) over the box"
+    )
+    assert count == 0, (
+        f"the box x 290..298, y 690..890 of the cleaned p082 holds {count} px at or under"
+        f" GLYPH_INK_GREY ({mask_module.GLYPH_INK_GREY}); C-7 measured 505 today and 0 with the"
+        " whole stroke masked"
+    )
+
+
+def test_with_the_dash_clause_off_p082_keeps_todays_505_px_and_its_component(
+    inpainter: InpaintSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**MT-168 AC-9's control**: with `DASH_MAX_WIDTH_PX` set to 0 the clause is
+    off (C-1) and the cleaner is today's, so both checks find what C-7 measured
+    - exactly 505 px and exactly one component, `293 696 3x188` - and each
+    check above can fail. Passes on arrival in RED; DV-3 earns it."""
+    monkeypatch.setattr(mask_module, "DASH_MAX_WIDTH_PX", 0, raising=False)
+
+    count, found = _dash_measure(inpainter)
+
+    assert found == [_TODAY_COMPONENT], f"thin components over the box: {found}"
+    assert count == _TODAY_INK_PX, f"{count} px at or under GLYPH_INK_GREY in the box, not 505"

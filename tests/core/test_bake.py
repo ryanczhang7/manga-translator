@@ -1298,3 +1298,206 @@ def test_a_region_excluded_after_the_clean_never_restores_a_glyph_an_included_re
         f" are not the cleaned page's after B was excluded ({at_stake} lie in A's grown"
         " part only); the restore must subtract the included regions' grown mask"
     )
+
+
+# -- MT-168 AC-7, AC-10: a dash two regions held is restored by what stays included --
+#
+# A 120x240 white page with MT-168 AC-1's stroke: 3 px wide, 173 long (x 60..62,
+# rows 30..202). Region T's mask covers its top 20 px, region B's its bottom
+# 20 px, each with 3 px of paper round it. Both are handed to the REAL
+# `clean_page_image` with the inverting fake session, so the stored cleaned page
+# differs from the source at every pixel the clean erased and nowhere else.
+# Every expected set is built here from the rectangles and the pinned radius -
+# never from `erase_mask` - as `_bake_cut_glyph` does for MT-152.
+#
+# The glyph constants and `DASH_MAX_WIDTH_PX` are set on `mangatl.clean.mask`
+# (`raising=False` for the dash limit, which GREEN adds); the bake reads them
+# there at call time, as the clean does (MT-168 C-1).
+
+_DASH_W, _DASH_H = 120, 240
+_DASH_SIZE = (_DASH_W, _DASH_H)
+_DASH_CONSTANTS = {**_GLYPH_CONSTANTS, "GLYPH_MAX_SIDE_PX": 71, "DASH_MAX_WIDTH_PX": 8}
+_DASH_STROKE = (60, 30, 63, 203)
+_DASH_MASK_T = (57, 27, 66, 50)
+_DASH_MASK_B = (57, 183, 66, 206)
+_DASH_BOX_T = (50, 20, 76, 56)
+_DASH_BOX_B = (50, 178, 76, 212)
+
+
+def _dash_dilated(rects: Sequence[tuple[int, int, int, int]]) -> NDArray[np.bool_]:
+    """The union of `rects` on the dash page dilated by `PINNED_DILATION_PX`."""
+    filled = np.zeros((_DASH_H, _DASH_W), dtype=np.uint8)
+    for x0, y0, x1, y1 in rects:
+        filled[y0:y1, x0:x1] = 1
+    side = 2 * world.PINNED_DILATION_PX + 1
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (side, side))
+    return np.asarray(cv2.dilate(filled, disk), dtype=bool)
+
+
+def _dash_rect(rect: tuple[int, int, int, int]) -> NDArray[np.bool_]:
+    x0, y0, x1, y1 = rect
+    mask = np.zeros((_DASH_H, _DASH_W), dtype=bool)
+    mask[y0:y1, x0:x1] = True
+    return mask
+
+
+def _dash_region(box: tuple[int, int, int, int], rect: tuple[int, int, int, int]) -> RawRegion:
+    return RawRegion(
+        polygon=world.ring(*box),
+        mask=world.mask_png(_DASH_W, _DASH_H, [rect]),
+        confidence=0.9,
+        kind="box",
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class _DashBake:
+    source: NDArray[np.uint8]
+    cleaned: NDArray[np.uint8]  # what `clean_page_image` stored, decoded
+    out: NDArray[np.uint8]  # the baked file, decoded
+    grown: NDArray[np.bool_]  # (T | B | the whole stroke) dilated: AC-1's mask
+    stroke: NDArray[np.bool_]
+
+
+def _bake_dash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, excluded: Sequence[str]
+) -> _DashBake:
+    """Clean the dash page with T and B both included, then store them - the
+    ones named in `excluded` ("T", "B") excluded after the clean - with no
+    proposal, and bake the chapter."""
+    for name, value in _DASH_CONSTANTS.items():
+        monkeypatch.setattr(mask_module, name, value, raising=False)
+    monkeypatch.setattr(inpaint_module, "FLAT_MAX_SPREAD", -1, raising=False)  # MT-153 C-5
+    source = np.full((_DASH_H, _DASH_W, 3), 255, dtype=np.uint8)
+    x0, y0, x1, y1 = _DASH_STROKE
+    source[y0:y1, x0:x1] = 0
+    source_bytes = world.encode(source, "PNG")
+    regions = {
+        "T": _dash_region(_DASH_BOX_T, _DASH_MASK_T),
+        "B": _dash_region(_DASH_BOX_B, _DASH_MASK_B),
+    }
+    cleaned_bytes = clean_page_image(_InvertingSession(), source_bytes, list(regions.values()))
+    stored = [
+        dataclasses.replace(region, excluded="user") if key in excluded else region
+        for key, region in regions.items()
+    ]
+    source_dir = tmp_path / "scans"
+    _write_source(source_dir, [("p1.png", source_bytes)])
+    with _new_project(source_dir) as project:
+        world.seed_page(project, 0, stored, [Spec(), Spec()], cleaned_bytes, erased=range(2))
+    output_dir = world.output_dir_for(source_dir)
+    with _open(source_dir) as project:
+        bake_chapter(project, output_dir)
+    return _DashBake(
+        source=source,
+        cleaned=world.decode_rgb(cleaned_bytes),
+        out=world.decode_rgb((output_dir / "p1.png").read_bytes()),
+        grown=_dash_dilated([_DASH_MASK_T, _DASH_MASK_B, _DASH_STROKE]),
+        stroke=_dash_rect(_DASH_STROKE),
+    )
+
+
+def _assert_cleaned_over_the_grown_mask(baked: _DashBake) -> None:
+    """The Given AC-7 and AC-10 rest on: the stored page differs from the source
+    at EVERY pixel of the grown mask - the stroke's unmasked middle included -
+    and at none outside it. Without it "equals the source" holds trivially."""
+    differs = np.any(baked.cleaned != baked.source, axis=-1)
+    missing = int((baked.grown & ~differs).sum())
+    extra = int((differs & ~baked.grown).sum())
+    assert (missing, extra) == (0, 0), (
+        f"the Given: {missing} of {int(baked.grown.sum())} pixels of (T | B | stroke) dilated"
+        f" were not erased by clean_page_image, and {extra} outside it were; the clean must"
+        " erase a stroke covered at both ends whole (MT-168 AC-1)"
+    )
+
+
+def test_the_dash_page_is_cleaned_over_the_whole_stroke_and_nowhere_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The control AC-7 and AC-10 rest on, on its own: cleaned with T and B, the
+    stored page differs from the source on every pixel of the masks and the
+    whole stroke, dilated, and nowhere else."""
+    baked = _bake_dash(tmp_path, monkeypatch, excluded=())
+
+    _assert_cleaned_over_the_grown_mask(baked)
+
+
+def test_a_dash_both_regions_keep_stays_erased_on_the_baked_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**MT-168 AC-7, included**: cleaned and baked with T and B both included,
+    the baked page equals the CLEANED page on every stroke pixel, and none of
+    them is the source's: the stroke stays erased."""
+    baked = _bake_dash(tmp_path, monkeypatch, excluded=())
+
+    assert _mismatches(baked.out, baked.cleaned, baked.stroke) == 0, (
+        "the baked page is not the cleaned page on the stroke"
+    )
+    still_source = int(baked.stroke.sum()) - _mismatches(baked.out, baked.source, baked.stroke)
+    assert still_source == 0, (
+        f"{still_source} of {int(baked.stroke.sum())} stroke pixels are the source's on the baked"
+        " page; the stroke was put back, or never erased"
+    )
+
+
+def test_a_dash_whose_two_regions_are_both_excluded_after_the_clean_is_restored_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**MT-168 AC-7, excluded**: cleaned with T and B, both then excluded; the
+    baked page equals the source on every pixel of the grown mask, the whole
+    stroke included - not only the two ends each region's own mask would grow
+    (C-4: on p082 that rule restored 179 of 515). Nothing else was touched, so
+    the whole baked page is the source. The Given first."""
+    baked = _bake_dash(tmp_path, monkeypatch, excluded=("T", "B"))
+
+    _assert_cleaned_over_the_grown_mask(baked)
+    stroke_wrong = _mismatches(baked.out, baked.source, baked.stroke)
+    assert stroke_wrong == 0, (
+        f"{stroke_wrong} of {int(baked.stroke.sum())} stroke pixels are not the source's after"
+        " both regions were excluded; the paste must be the mask the cleaner used"
+    )
+    wrong = _mismatches(baked.out, baked.source, baked.grown)
+    assert wrong == 0, f"{wrong} of {int(baked.grown.sum())} grown pixels are not the source's"
+    everywhere = np.ones((_DASH_H, _DASH_W), dtype=bool)
+    assert _mismatches(baked.out, baked.source, everywhere) == 0
+
+
+@pytest.mark.parametrize(
+    ("dropped", "kept_mask"), [("B", _DASH_MASK_T), ("T", _DASH_MASK_B)], ids=["bottom", "top"]
+)
+def test_with_one_of_the_two_regions_excluded_the_bake_erases_what_the_kept_region_alone_would(
+    dropped: str,
+    kept_mask: tuple[int, int, int, int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**MT-168 AC-10** (PO-1): cleaned with T and B, one then excluded (the
+    bottom, as the criterion says; the top as its mirror). The baked page equals
+    the CLEANED page on every pixel of `erase_mask([kept], size, page)` - the
+    kept mask dilated, since one region covers one end and grows nothing - and
+    the SOURCE on every other pixel of the grown mask: the excluded region's mask
+    and the stroke beyond the kept region's own mask. The Given first."""
+    keep = _dash_dilated([kept_mask])
+
+    baked = _bake_dash(tmp_path, monkeypatch, excluded=(dropped,))
+
+    _assert_cleaned_over_the_grown_mask(baked)
+    restore = baked.grown & ~keep
+    stroke_back = baked.stroke & restore
+    assert int(stroke_back.sum()) > 0 and bool((baked.stroke & keep).any()), (
+        "the Given: the stroke lies both under the kept mask and beyond it"
+    )
+    kept_wrong = _mismatches(baked.out, baked.cleaned, keep)
+    assert kept_wrong == 0, (
+        f"{kept_wrong} of {int(keep.sum())} pixels of the kept region's mask are not the cleaned"
+        " page's; what the included region alone would erase stays erased"
+    )
+    stroke_wrong = _mismatches(baked.out, baked.source, stroke_back)
+    assert stroke_wrong == 0, (
+        f"{stroke_wrong} of {int(stroke_back.sum())} stroke pixels beyond the kept region's mask"
+        f" are not the source's after {dropped} was excluded"
+    )
+    wrong = _mismatches(baked.out, baked.source, restore)
+    assert wrong == 0, (
+        f"{wrong} of {int(restore.sum())} grown pixels outside the kept mask are not the source's"
+    )
