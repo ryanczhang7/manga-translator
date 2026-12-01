@@ -30,6 +30,10 @@ the `== MT-152` line; its own header says how the constants and the oracle are
 handled. The tests above it call `erase_mask` with two arguments and are AC-4's
 evidence that a caller passing no page is unchanged.
 
+**MT-168** adds the dash clause (AC-1..AC-6, AC-11, C-1..C-3) below the
+`== MT-168` line, its own header saying how. Everything above that line is
+unchanged and is AC-6's evidence that MT-152's pages give the same mask.
+
 Nothing here loads a model. No per-test timeout exists in this project
 (`pytest-timeout` is not a dependency), so there is no budget to size; every
 test here is a handful of page-sized boolean arrays.
@@ -37,6 +41,7 @@ test here is a handful of page-sized boolean arrays.
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import math
 from collections.abc import Callable, Sequence
@@ -1134,4 +1139,652 @@ def test_with_the_shipped_constants_a_cut_10px_dot_on_white_paper_is_erased_whol
     assert bool(result[dot_mask].all()), (
         f"{int((dot_mask & ~result).sum())} of 100 dot pixels are not erased with the"
         " shipped constants"
+    )
+
+
+# == MT-168: a long dash the erase mask covers at both ends is erased whole ======
+#
+# Synthetic pages as MT-152's, on a page tall enough for p082's stroke: 3 px wide
+# and 173 px long, the shape C-7 measured (`293 710 3x173`). "The mask" of a
+# region is its own stored mask, before dilation. "Covers an end" is the
+# criteria's preamble and C-2: the union holds one of the component's own ink
+# pixels in its first or last row (a box at least as tall as it is wide) or
+# column (otherwise), with no tolerance.
+#
+# **The oracle is built here, never by the code under test** (C-10): every
+# expected mask is a union of rectangles dilated once by `_dilate`. Where a
+# criterion says "equals `erase_mask(regions, size)`" the two-argument call is
+# compared, and beside it the independent `_dilate(union)`.
+#
+# **Every constant is set, never read** (C-1, C-10): `_dash_constants` sets the
+# five glyph constants (the shipped values, spelled out), `MASK_DILATION_PX` and
+# `DASH_MAX_WIDTH_PX` on the module with `monkeypatch`. `DASH_MAX_WIDTH_PX` is
+# set with `raising=False`, so before GREEN adds it every test here runs to its
+# own assertion - the stroke missing from the mask - rather than stopping at an
+# `AttributeError`. Only `test_dash_max_width_px_is_exported_as_an_int` reads the
+# shipped module, and only for the name and type.
+
+#: The shipped glyph constants (MT-152 C-6), spelled out so that no test here
+#: moves if a later story re-derives them: 173 > 71, so the stroke is never a
+#: glyph, and the stroke's ring on white paper is all paper.
+_DASH_GLYPHS: dict[str, float] = {
+    "GLYPH_INK_GREY": 128,
+    "GLYPH_MAX_SIDE_PX": 71,
+    "GLYPH_RING_PX": 3,
+    "GLYPH_PAPER_GREY": 225,
+    "GLYPH_PAPER_RING_FRACTION": 0.84,
+}
+
+#: The vertical page, `(width, height)`; a horizontal page is its transpose.
+_TALL: tuple[int, int] = (140, 240)
+
+#: p082's stroke: 3 px wide, 173 long (rows 30..202), and the masks over its top
+#: 20 px (rows 30..49) and its bottom 20 px (rows 183..202), each with 3 px of
+#: paper round the stroke, as a real mask has.
+_STROKE_TOP, _STROKE_BOTTOM, _STROKE_LEFT = 30, 203, 60
+_END_PX = 20
+#: A second stroke of the same shape that no mask touches.
+_LONE_STROKE: Rect = (110, 30, 113, 203)
+
+
+def _dash_constants(
+    monkeypatch: pytest.MonkeyPatch, *, dash: int = 8, dilation: int = 2, **overrides: float
+) -> dict[str, float]:
+    """Set the glyph constants, `MASK_DILATION_PX` and `DASH_MAX_WIDTH_PX` on the
+    module; return the values set. `raising=False` for the dash limit: before
+    GREEN it does not exist, and the test goes on to its own assertion."""
+    values = _glyph_constants(monkeypatch, dilation=dilation, **{**_DASH_GLYPHS, **overrides})
+    monkeypatch.setattr(mask_module, "DASH_MAX_WIDTH_PX", dash, raising=False)
+    return {**values, "DASH_MAX_WIDTH_PX": dash}
+
+
+def _turn(rect: Rect, orientation: str) -> Rect:
+    """A rect of the vertical geometry, transposed for a horizontal page."""
+    x0, y0, x1, y1 = rect
+    return rect if orientation == "tall" else (y0, x0, y1, x1)
+
+
+def _size(orientation: str) -> tuple[int, int]:
+    width, height = _TALL
+    return _TALL if orientation == "tall" else (height, width)
+
+
+@dataclasses.dataclass(frozen=True)
+class _StrokeWorld:
+    """One stroke on a page, with the rects of the masks over its two ends."""
+
+    size: tuple[int, int]
+    stroke: Rect
+    top: Rect  # the first end: the top (tall) or the left (wide)
+    bottom: Rect  # the last end
+    lone: Rect  # a stroke of the same shape no mask touches
+
+    def page(self, tone: int | None = None) -> NDArray[np.uint8]:
+        """White paper, or all a tone of grey `tone`, with both strokes black."""
+        page = _paper(self.size)
+        if tone is not None:
+            page[:, :] = tone
+        _ink(page, self.stroke)
+        _ink(page, self.lone)
+        return page
+
+    def mask(self, *rects: Rect) -> NDArray[np.bool_]:
+        return _box(self.size, *rects)
+
+
+def _stroke_world(
+    orientation: str = "tall", *, width: int = 3, top_short: int = 0, bottom_short: int = 0
+) -> _StrokeWorld:
+    """The stroke `width` px wide and 173 px long, turned to `orientation`, and
+    the end masks; `top_short` / `bottom_short` start (or stop) that mask that
+    many rows inside the stroke's tip, so the tip row is not in it."""
+    x0, x1 = _STROKE_LEFT, _STROKE_LEFT + width
+    stroke: Rect = (x0, _STROKE_TOP, x1, _STROKE_BOTTOM)
+    top_y0 = _STROKE_TOP + top_short if top_short else _STROKE_TOP - 3
+    bottom_y1 = _STROKE_BOTTOM - bottom_short if bottom_short else _STROKE_BOTTOM + 3
+    top: Rect = (x0 - 3, top_y0, x1 + 3, _STROKE_TOP + _END_PX)
+    bottom: Rect = (x0 - 3, _STROKE_BOTTOM - _END_PX, x1 + 3, bottom_y1)
+    return _StrokeWorld(
+        size=_size(orientation),
+        stroke=_turn(stroke, orientation),
+        top=_turn(top, orientation),
+        bottom=_turn(bottom, orientation),
+        lone=_turn(_LONE_STROKE, orientation),
+    )
+
+
+def _two_regions(world: _StrokeWorld) -> list[RawRegion]:
+    """AC-1's two regions: one over each end."""
+    return [_region(world.mask(world.top)), _region(world.mask(world.bottom))]
+
+
+def _ends_covered(component: NDArray[np.bool_], union: NDArray[np.bool_]) -> tuple[bool, bool]:
+    """The preamble's "covers an end", for a fixture's Given: does `union` hold
+    an ink pixel of the component's first line, and of its last."""
+    ys, xs = np.nonzero(component)
+    tall = (ys.max() - ys.min() + 1) >= (xs.max() - xs.min() + 1)
+    lines, first, last = (ys, ys.min(), ys.max()) if tall else (xs, xs.min(), xs.max())
+    held = union[ys, xs]
+    return bool(held[lines == first].any()), bool(held[lines == last].any())
+
+
+def _ring_fraction(
+    component: NDArray[np.bool_], page: NDArray[np.uint8], ring_px: int, paper: int
+) -> float:
+    """MT-152 C-3 step 5's paper share of the component's ring, for a Given."""
+    ring = _ring_of(component, ring_px)
+    return float((page[ring] >= paper).sum()) / float(ring.sum())
+
+
+# -- C-1: the name ------------------------------------------------------------------
+
+
+def test_dash_max_width_px_is_exported_as_an_int() -> None:
+    """**C-1**: `DASH_MAX_WIDTH_PX` is defined, in `__all__`, a plain `int` (not
+    a bool) and not negative. Its value is not pinned here: every test sets it."""
+    exported = set(mask_module.__all__)
+    assert "DASH_MAX_WIDTH_PX" in exported and hasattr(mask_module, "DASH_MAX_WIDTH_PX"), (
+        "mangatl.clean.mask does not define and export DASH_MAX_WIDTH_PX (MT-168 C-1);"
+        f" __all__ is {sorted(exported)}"
+    )
+    value = getattr(mask_module, "DASH_MAX_WIDTH_PX")  # noqa: B009 - absent before GREEN
+    assert isinstance(value, int) and not isinstance(value, bool), f"DASH_MAX_WIDTH_PX = {value!r}"
+    assert value >= 0, f"DASH_MAX_WIDTH_PX = {value}"
+
+
+# -- AC-1: a stroke covered at both ends is added whole ------------------------------
+
+
+@pytest.mark.parametrize("dash", [3, 8, 23])
+@pytest.mark.parametrize("radius", [0, 2, 3])
+def test_a_long_thin_stroke_masked_at_both_ends_is_erased_whole_and_nothing_else_is_added(
+    radius: int, dash: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-1**: a vertical stroke 3 px wide and 173 px long on white paper, two
+    regions over its top 20 px and its bottom 20 px. The result is exactly the
+    two masks united with the whole stroke, dilated: every stroke pixel is in it,
+    and nothing else - not the second stroke on the page, which no mask touches.
+    `DASH_MAX_WIDTH_PX` 3 is the stroke's own width: equal to the limit is thin."""
+    _dash_constants(monkeypatch, dash=dash, dilation=radius)
+    world = _stroke_world()
+    union, stroke = world.mask(world.top, world.bottom), world.mask(world.stroke)
+    assert _ends_covered(stroke, union) == (True, True), "the Given: both ends covered"
+
+    result = _grown(_two_regions(world), world.size, world.page())
+
+    expected = _dilate(union | stroke, radius)
+    assert bool(result[stroke].all()), (
+        f"{int((stroke & ~result).sum())} of {int(stroke.sum())} pixels of the 3x173 stroke are"
+        f" not in the erase mask (DASH_MAX_WIDTH_PX {dash}, r={radius}); AC-1 erases a stroke"
+        " covered at both ends whole"
+    )
+    assert np.array_equal(result, expected), (
+        f"dash {dash}, r={radius}: {_differs(result, expected)}"
+    )
+
+
+@pytest.mark.parametrize("limit", [1, 3, 8])
+def test_a_stroke_exactly_as_wide_as_the_dash_limit_is_added_and_one_pixel_wider_is_not(
+    limit: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**C-2, thin**, across a band of `DASH_MAX_WIDTH_PX`: a stroke whose short
+    side equals the limit is a dash (equal is thin); one pixel wider is not, and
+    the result is then the two masks dilated, as today."""
+    _dash_constants(monkeypatch, dash=limit)
+    for width, is_dash in ((limit, True), (limit + 1, False)):
+        world = _stroke_world(width=width)
+        union, stroke = world.mask(world.top, world.bottom), world.mask(world.stroke)
+
+        result = _grown(_two_regions(world), world.size, world.page())
+
+        expected = _dilate(union | stroke, 2) if is_dash else _dilate(union, 2)
+        assert np.array_equal(result, expected), (
+            f"a stroke {width} px wide against DASH_MAX_WIDTH_PX {limit}"
+            f" ({'a dash' if is_dash else 'not a dash'}): {_differs(result, expected)}"
+        )
+
+
+def test_a_dash_max_width_of_zero_switches_the_clause_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**C-1**: `DASH_MAX_WIDTH_PX = 0` switches the clause off - AC-1's page and
+    masks give today's mask. AC-9's control and AC-8's "without" run rely on it.
+    The control: the same call at 3 adds the stroke, so the limit is what decides."""
+    world = _stroke_world()
+    union, stroke = world.mask(world.top, world.bottom), world.mask(world.stroke)
+
+    _dash_constants(monkeypatch, dash=0)
+    off = _grown(_two_regions(world), world.size, world.page())
+    _dash_constants(monkeypatch, dash=3)
+    on = _grown(_two_regions(world), world.size, world.page())
+
+    today = _dilate(union, 2)
+    assert np.array_equal(off, today), f"DASH_MAX_WIDTH_PX 0: {_differs(off, today)}"
+    expected = _dilate(union | stroke, 2)
+    assert np.array_equal(on, expected), f"the control, at 3: {_differs(on, expected)}"
+
+
+# -- AC-2: covered at one end only, nothing is added ---------------------------------
+
+
+@pytest.mark.parametrize("orientation", ["tall", "wide"])
+@pytest.mark.parametrize("end", ["first", "last"])
+def test_a_long_thin_stroke_masked_at_one_end_only_is_left_as_today(
+    end: str, orientation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-2**: the same stroke and only the region over one end; the result
+    equals `erase_mask(regions, size)`. Turned horizontal, the one mask holds the
+    stroke's first AND last ROW (asserted): only reading a wide box's lines as
+    columns (C-2) keeps it from counting as both ends."""
+    _dash_constants(monkeypatch, dash=8)
+    world = _stroke_world(orientation)
+    mask = world.mask(world.top if end == "first" else world.bottom)
+    stroke = world.mask(world.stroke)
+    assert sorted(_ends_covered(stroke, mask)) == [False, True], "the Given: one end covered"
+    rows = np.nonzero(stroke)[0]
+    held_rows = np.nonzero(stroke & mask)[0]
+    holds_both_rows = {int(held_rows.min()), int(held_rows.max())} == {
+        int(rows.min()),
+        int(rows.max()),
+    }
+    assert holds_both_rows == (orientation == "wide"), "the Given: rows held by the one mask"
+    regions = [_region(mask)]
+
+    result = _grown(regions, world.size, world.page())
+
+    today = erase_mask(regions, world.size)
+    assert np.array_equal(result, today), (
+        f"{end} end, {orientation}: {_differs(result, today)} against erase_mask(regions, size)"
+    )
+    assert np.array_equal(today, _dilate(mask, 2))
+
+
+@pytest.mark.parametrize(("top_short", "bottom_short"), [(1, 0), (0, 1)])
+def test_a_mask_one_row_short_of_the_tip_does_not_cover_that_end(
+    top_short: int, bottom_short: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**C-2, no tolerance, on the raw union**: one mask stops one row short of
+    the stroke's tip. The dilated mask would reach the tip; the raw union does
+    not, so the stroke is not a dash and the result is the two masks dilated."""
+    _dash_constants(monkeypatch, dash=8)
+    world = _stroke_world(top_short=top_short, bottom_short=bottom_short)
+    union, stroke = world.mask(world.top, world.bottom), world.mask(world.stroke)
+    covered = _ends_covered(stroke, union)
+    assert sorted(covered) == [False, True], f"the Given: exactly one end covered, got {covered}"
+    assert _ends_covered(stroke, _dilate(union, 2)) == (True, True), (
+        "the Given: the dilated union does reach the tip"
+    )
+
+    result = _grown(_two_regions(world), world.size, world.page())
+
+    expected = _dilate(union, 2)
+    assert np.array_equal(result, expected), _differs(result, expected)
+
+
+@pytest.mark.parametrize("orientation", ["tall", "wide"])
+def test_an_end_is_covered_only_by_the_strokes_own_ink_never_by_paper_inside_its_box(
+    orientation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**C-2, covered at both ends, on its own ink** (R-1): a stroke 2 px wide and
+    173 long whose last 7 rows step 2 px sideways, so its box (4 x 173) is wider
+    than its ink and the box's last row holds paper at x 60..61 beside the ink at
+    x 62..63. The top mask covers the top on ink. The bottom mask holds the
+    stroke's ink higher up (so it is touched) and the PAPER pixels of the box's
+    last row, but none of that row's ink: the last end is not covered, nothing is
+    added. The control: the same bottom mask widened over the step's ink covers
+    the end, and the stroke is added whole - so the ring (white paper), the length
+    and the thinness all pass, and only the end check keeps it out."""
+    _dash_constants(monkeypatch, dash=8)
+    size = _size(orientation)
+    shaft: Rect = _turn((60, 30, 62, 196), orientation)
+    step: Rect = _turn((62, 196, 64, 203), orientation)
+    top: Rect = _turn((57, 27, 65, 50), orientation)
+    on_paper: Rect = _turn((57, 183, 62, 206), orientation)  # x 57..61: no step ink
+    on_ink: Rect = _turn((57, 183, 67, 206), orientation)  # the control: over the step
+    page = _paper(size)
+    _ink(page, shaft)
+    _ink(page, step)
+    stroke = _box(size, shaft, step)
+    ys, xs = np.nonzero(stroke)
+    last = (ys == ys.max()) if orientation == "tall" else (xs == xs.max())
+    box_last = _blank(size)
+    if orientation == "tall":
+        box_last[ys.max(), xs.min() : xs.max() + 1] = True
+    else:
+        box_last[ys.min() : ys.max() + 1, xs.max()] = True
+    assert int(last.sum()) == 2 and int((box_last & ~stroke).sum()) == 2, (
+        "the Given: the box's last line holds 2 ink and 2 paper pixels"
+    )
+
+    for bottom, covers in ((on_paper, False), (on_ink, True)):
+        union = _box(size, top, bottom)
+        assert _ends_covered(stroke, union) == (True, covers), "the Given: which ends are on ink"
+        assert bool((union & box_last & ~stroke).any()), (
+            "the Given: the union holds paper in the box's last line"
+        )
+        assert bool((union & stroke & ~box_last).any()), "the Given: the stroke is touched"
+        regions = [_region(_box(size, top)), _region(_box(size, bottom))]
+
+        result = _grown(regions, size, page)
+
+        expected = _dilate(union | stroke, 2) if covers else erase_mask(regions, size)
+        assert np.array_equal(result, expected), (
+            f"{orientation}, bottom mask {'over the step ink' if covers else 'on paper only'}:"
+            f" {_differs(result, expected)}; C-2 counts an end covered only through the"
+            " component's own ink in the box's last line, never a paper pixel inside its box"
+        )
+        if not covers:
+            assert np.array_equal(expected, _dilate(union, 2))
+
+
+def test_together_the_two_regions_add_the_stroke_and_apart_neither_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**C-3**'s counter-case (AC-1 with AC-2): `erase_mask(A + B)` contains
+    `erase_mask(A) | erase_mask(B)` and is larger by the stroke - growth no
+    longer distributes over union for a dash."""
+    _dash_constants(monkeypatch, dash=8)
+    world = _stroke_world()
+    a, b = _two_regions(world)
+    page = world.page()
+
+    together = _grown([a, b], world.size, page)
+    apart = _grown([a], world.size, page) | _grown([b], world.size, page)
+
+    assert np.array_equal(
+        apart, _dilate(world.mask(world.top), 2) | _dilate(world.mask(world.bottom), 2)
+    ), "apart, each region alone adds nothing"
+    assert not bool((apart & ~together).any()), "erase_mask(A + B) does not contain the parts"
+    expected = _dilate(world.mask(world.top, world.bottom, world.stroke), 2)
+    assert np.array_equal(together, expected), f"together: {_differs(together, expected)}"
+
+
+# -- AC-3: a balloon outline covered at two ends is not added -------------------------
+
+#: AC-3's outline on the tall page: 2 px thick, 100 wide and 150 tall.
+_OUTLINE_BOX: Rect = (20, 40, 120, 190)
+
+
+def _outline_shape(shape: str) -> tuple[NDArray[np.bool_], tuple[Rect, Rect], int]:
+    """`(component, (first-end mask, last-end mask), the box's shorter side)` for
+    AC-3's two shapes, each one component longer than `GLYPH_MAX_SIDE_PX` on
+    both sides: the balloon outline, and a 1 px diagonal line 100x100."""
+    if shape == "outline":
+        x0, y0, x1, y1 = _OUTLINE_BOX
+        component = _box(_TALL, _OUTLINE_BOX) & ~_box(_TALL, (x0 + 2, y0 + 2, x1 - 2, y1 - 2))
+        return component, ((50, y0 - 3, 80, y0 + 10), (50, y1 - 10, 80, y1 + 3)), x1 - x0
+    component = _blank(_TALL)
+    for i in range(100):
+        component[60 + i, 20 + i] = True
+    return component, ((17, 57, 32, 72), (107, 147, 122, 162)), 100
+
+
+@pytest.mark.parametrize("shape", ["outline", "diagonal"])
+def test_a_balloon_outline_masked_at_both_ends_is_not_added(
+    shape: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-3**: a component longer than `GLYPH_MAX_SIDE_PX` on both sides, on
+    white paper, two regions covering its two ends. Its box's short side is far
+    over `DASH_MAX_WIDTH_PX`, so the result equals `erase_mask(regions, size)`.
+    A diagonal line is the same case: the box, not the stroke's thickness.
+
+    The Given is checked first - both sides over the glyph limit, both ends
+    covered, the ring all paper - so only the width rule can hold it back."""
+    values = _dash_constants(monkeypatch, dash=8)
+    component, (first, last), shorter = _outline_shape(shape)
+    page = _paper(_TALL)
+    page[component] = _BLACK
+    union = _box(_TALL, first, last)
+    assert shorter > values["GLYPH_MAX_SIDE_PX"], "the Given: over the glyph limit on both sides"
+    assert _ends_covered(component, union) == (True, True), "the Given: both ends covered"
+    share = _ring_fraction(
+        component, page, int(values["GLYPH_RING_PX"]), int(values["GLYPH_PAPER_GREY"])
+    )
+    assert share >= values["GLYPH_PAPER_RING_FRACTION"], f"the Given: on paper, ring {share:.3f}"
+    regions = [_rect_region(_TALL, first), _rect_region(_TALL, last)]
+
+    result = _grown(regions, _TALL, page)
+
+    today = erase_mask(regions, _TALL)
+    added = int((result & ~today).sum())
+    assert added == 0, f"{shape}: {added} pixels were added past erase_mask(regions, size)"
+    assert np.array_equal(result, today), _differs(result, today)
+    assert np.array_equal(today, _dilate(union, 2))
+
+
+@pytest.mark.parametrize("shape", ["outline", "diagonal"])
+@pytest.mark.parametrize("raised_by", [0, 1, 900])
+def test_the_same_outline_is_added_once_the_dash_limit_is_raised_to_its_shorter_side(
+    shape: str, raised_by: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-3's control**: the same page and masks with `DASH_MAX_WIDTH_PX`
+    raised to the shape's shorter side (equal is thin), or above, DOES add it
+    whole - so the width rule is what held it back above. C-1: the limit may be
+    set above `GLYPH_MAX_SIDE_PX`."""
+    component, (first, last), shorter = _outline_shape(shape)
+    _dash_constants(monkeypatch, dash=shorter + raised_by)
+    page = _paper(_TALL)
+    page[component] = _BLACK
+    regions = [_rect_region(_TALL, first), _rect_region(_TALL, last)]
+
+    result = _grown(regions, _TALL, page)
+
+    expected = _dilate(_box(_TALL, first, last) | component, 2)
+    assert bool(result[component].all()), (
+        f"{shape}: {int((component & ~result).sum())} of {int(component.sum())} pixels are not"
+        f" added with DASH_MAX_WIDTH_PX {shorter + raised_by} (shorter side {shorter})"
+    )
+    assert np.array_equal(result, expected), _differs(result, expected)
+
+
+# -- AC-4: the stroke inside screentone is not added ----------------------------------
+
+
+@pytest.mark.parametrize("fraction", [0.05, 0.5, 0.84, 1.0])
+@pytest.mark.parametrize("ring_px", [1, 2, 3])
+@pytest.mark.parametrize("shade", ["darkest", "middle", "lightest"])
+def test_a_long_thin_stroke_inside_screentone_masked_at_both_ends_is_not_added(
+    shade: str, ring_px: int, fraction: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-4**: AC-1's stroke and masks, the page a tone whose grey runs from
+    one level above the ink limit to one under the paper limit. The ring holds
+    no paper, under every fraction, so the result equals
+    `erase_mask(regions, size)`. The Given (ring under the limit) first."""
+    values = _dash_constants(
+        monkeypatch, dash=8, GLYPH_RING_PX=ring_px, GLYPH_PAPER_RING_FRACTION=fraction
+    )
+    ink, paper = int(values["GLYPH_INK_GREY"]), int(values["GLYPH_PAPER_GREY"])
+    tone = {"darkest": ink + 1, "middle": (ink + paper) // 2, "lightest": paper - 1}[shade]
+    world = _stroke_world()
+    page = world.page(tone)
+    share = _ring_fraction(world.mask(world.stroke), page, ring_px, paper)
+    assert share < fraction, f"the Given: ring paper share {share} is not under {fraction}"
+    regions = _two_regions(world)
+
+    result = _grown(regions, world.size, page)
+
+    today = erase_mask(regions, world.size)
+    assert np.array_equal(result, today), (
+        f"tone {tone}, ring {ring_px} px, fraction {fraction}: {_differs(result, today)}"
+        " against erase_mask(regions, size)"
+    )
+
+
+@pytest.mark.parametrize("fraction", [0.05, 0.5, 0.84, 1.0])
+@pytest.mark.parametrize("ring_px", [1, 2, 3])
+def test_the_same_stroke_and_masks_on_white_paper_is_added_whole(
+    ring_px: int, fraction: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-4's control** (AC-1): the same stroke and masks with the tone gone
+    is added whole, under every setting the test above runs - so the ring is
+    what held it back there."""
+    _dash_constants(monkeypatch, dash=8, GLYPH_RING_PX=ring_px, GLYPH_PAPER_RING_FRACTION=fraction)
+    world = _stroke_world()
+
+    result = _grown(_two_regions(world), world.size, world.page())
+
+    expected = _dilate(world.mask(world.top, world.bottom, world.stroke), 2)
+    assert np.array_equal(result, expected), _differs(result, expected)
+
+
+@pytest.mark.parametrize("fraction", [0.5, 0.875])
+@pytest.mark.parametrize("ring_px", [1, 3])
+def test_a_dash_ring_exactly_at_the_paper_fraction_is_on_paper_and_one_pixel_fewer_is_not(
+    ring_px: int, fraction: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**C-2, on paper**: exactly MT-152's ring. With `k` the fewest paper
+    pixels reaching `GLYPH_PAPER_RING_FRACTION` (dyadic, so the share is exact),
+    `k` paper ring pixels make the stroke a dash and `k - 1` do not. Everything
+    else on the page is one level under paper."""
+    values = _dash_constants(
+        monkeypatch, dash=8, GLYPH_RING_PX=ring_px, GLYPH_PAPER_RING_FRACTION=fraction
+    )
+    paper = int(values["GLYPH_PAPER_GREY"])
+    world = _stroke_world()
+    stroke = world.mask(world.stroke)
+    ring = _ring_of(stroke, ring_px)
+    k = _limit_count(fraction, int(ring.sum()))
+    union = world.mask(world.top, world.bottom)
+
+    at_limit = _grown(_two_regions(world), world.size, _ring_page(stroke, ring, k, paper))
+    under = _grown(_two_regions(world), world.size, _ring_page(stroke, ring, k - 1, paper))
+
+    grown, today = _dilate(union | stroke, 2), _dilate(union, 2)
+    assert np.array_equal(at_limit, grown), (
+        f"{k} of {int(ring.sum())} ring pixels paper is on paper: {_differs(at_limit, grown)}"
+    )
+    assert np.array_equal(under, today), (
+        f"{k - 1} of {int(ring.sum())} ring pixels paper is not: {_differs(under, today)}"
+    )
+
+
+# -- AC-5: the short side is whichever side is shorter -------------------------------
+
+
+@pytest.mark.parametrize("radius", [0, 2, 3])
+def test_a_horizontal_stroke_masked_at_its_left_and_right_ends_is_erased_whole(
+    radius: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-5**: AC-1's stroke turned to run horizontally (173 wide, 3 tall),
+    masks over its left and right 20 px: added whole, exactly as AC-1."""
+    _dash_constants(monkeypatch, dash=8, dilation=radius)
+    world = _stroke_world("wide")
+    union, stroke = world.mask(world.top, world.bottom), world.mask(world.stroke)
+    assert stroke.shape == (140, 240), "the Given: a wide page"
+    assert _ends_covered(stroke, union) == (True, True), "the Given: both ends covered"
+
+    result = _grown(_two_regions(world), world.size, world.page())
+
+    expected = _dilate(union | stroke, radius)
+    assert bool(result[stroke].all()), (
+        f"{int((stroke & ~result).sum())} of {int(stroke.sum())} pixels of the 173x3 stroke are"
+        " not in the erase mask; AC-5: the short side is whichever side is shorter"
+    )
+    assert np.array_equal(result, expected), _differs(result, expected)
+
+
+# -- AC-11: one region holding both ends --------------------------------------------
+
+
+@pytest.mark.parametrize("orientation", ["tall", "wide"])
+def test_one_region_whose_mask_holds_both_ends_and_not_the_middle_adds_the_stroke_whole(
+    orientation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-11**: a single region whose mask covers the top 20 px and the bottom
+    20 px and none of the middle: added whole, as in AC-1. Ends are judged on
+    the union of the masks, not region by region (p061, p083, p106's shape)."""
+    _dash_constants(monkeypatch, dash=8)
+    world = _stroke_world(orientation)
+    mask, stroke = world.mask(world.top, world.bottom), world.mask(world.stroke)
+    assert bool((stroke & ~mask).any()), "the Given: the middle is not in the mask"
+
+    result = _grown([_region(mask)], world.size, world.page())
+
+    expected = _dilate(mask | stroke, 2)
+    assert np.array_equal(result, expected), f"{orientation}: {_differs(result, expected)}"
+
+
+# -- AC-6: no page, today's mask; at or under the glyph limit, MT-152's rule --------
+
+
+def test_with_page_none_or_no_page_a_stroke_masked_at_both_ends_is_not_added(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**AC-6**: on AC-1's page and masks, `page=None`, `page=None` by keyword
+    and no `page` all give exactly the union dilated. The control: the same
+    call with the page adds the stroke, so the page is what the clause reads."""
+    _dash_constants(monkeypatch, dash=8)
+    world = _stroke_world()
+    regions = _two_regions(world)
+    union = world.mask(world.top, world.bottom)
+
+    with_none = _grown(regions, world.size, None)
+    keyword: Callable[..., NDArray[np.bool_]] = erase_mask
+    by_keyword = keyword(regions, world.size, page=None)
+    without = erase_mask(regions, world.size)
+
+    today = _dilate(union, 2)
+    assert np.array_equal(with_none, today), f"page=None: {_differs(with_none, today)}"
+    assert np.array_equal(by_keyword, today), f"page=None by keyword: {_differs(by_keyword, today)}"
+    assert np.array_equal(without, today), f"no page: {_differs(without, today)}"
+    with_page = _grown(regions, world.size, world.page())
+    expected = _dilate(union | world.mask(world.stroke), 2)
+    assert np.array_equal(with_page, expected), (
+        f"the control, with the page: {_differs(with_page, expected)}"
+    )
+
+
+@pytest.mark.parametrize("dash", [0, 8, 1000])
+def test_a_component_at_or_under_the_glyph_limit_is_treated_as_mt152_says_whatever_the_dash_limit(
+    dash: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-6**: a 3 px stroke exactly `GLYPH_MAX_SIDE_PX` (71) long is never a
+    dash's business. On paper, touched at one end, it is a glyph and is added
+    whole; inside a tone patch, covered at both ends, it is neither and is not
+    added - under every `DASH_MAX_WIDTH_PX`, including one far above it."""
+    values = _dash_constants(monkeypatch, dash=dash)
+    limit = int(values["GLYPH_MAX_SIDE_PX"])
+    tone = (int(values["GLYPH_INK_GREY"]) + int(values["GLYPH_PAPER_GREY"])) // 2
+    page = _paper(_TALL)
+    on_paper: Rect = (20, 20, 23, 20 + limit)
+    in_tone: Rect = (90, 100, 93, 100 + limit)
+    _ink(page, (70, 80, 130, 200), tone)
+    _ink(page, on_paper)
+    _ink(page, in_tone)
+    one_end: Rect = (17, 17, 26, 30)
+    both_ends: tuple[Rect, Rect] = ((87, 97, 96, 110), (87, 90 + limit, 96, 103 + limit))
+    assert _ends_covered(_box(_TALL, in_tone), _box(_TALL, *both_ends)) == (True, True)
+    regions = [_rect_region(_TALL, one_end), *(_rect_region(_TALL, r) for r in both_ends)]
+    union = _box(_TALL, one_end, *both_ends)
+
+    result = _grown(regions, _TALL, page)
+
+    expected = _dilate(union | _box(_TALL, on_paper), 2)
+    assert np.array_equal(result, expected), (
+        f"DASH_MAX_WIDTH_PX {dash}: {_differs(result, expected)}"
+    )
+
+
+def test_a_thin_stroke_one_pixel_over_the_glyph_limit_is_added_only_when_both_ends_are_covered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**C-2, long**, at the boundary MT-152 left: a 3 px stroke
+    `GLYPH_MAX_SIDE_PX + 1` long on paper is not a glyph, so touched at one end
+    it is not added (MT-152, unchanged), and covered at both ends it is a dash."""
+    values = _dash_constants(monkeypatch, dash=8)
+    length = int(values["GLYPH_MAX_SIDE_PX"]) + 1
+    page = _paper(_TALL)
+    stroke: Rect = (60, 30, 63, 30 + length)
+    _ink(page, stroke)
+    first: Rect = (57, 27, 66, 40)
+    last: Rect = (57, 20 + length, 66, 33 + length)
+
+    one = _grown([_rect_region(_TALL, first)], _TALL, page)
+    both = _grown([_rect_region(_TALL, first), _rect_region(_TALL, last)], _TALL, page)
+
+    one_expected = _dilate(_box(_TALL, first), 2)
+    assert np.array_equal(one, one_expected), f"one end: {_differs(one, one_expected)}"
+    expected = _dilate(_box(_TALL, first, last, stroke), 2)
+    assert np.array_equal(both, expected), (
+        f"both ends, {length} px long: {_differs(both, expected)}"
     )

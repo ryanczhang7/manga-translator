@@ -12,9 +12,21 @@ the raw union touches is added whole before the dilation, when it is glyph-sized
 (bounding box at most `GLYPH_MAX_SIDE_PX` on both sides) and stands on paper (at
 least `GLYPH_PAPER_RING_FRACTION` of the ring `GLYPH_RING_PX` around it is
 `>= GLYPH_PAPER_GREY`; off-page pixels are not counted, an empty ring is not
-paper). Whether a component is a glyph depends on the page alone, so the growth
-distributes over union, as the dilation does. The constants are for a 1414 px
-wide scan and are not scaled to other widths.
+paper). The constants are for a 1414 px wide scan and are not scaled to other
+widths.
+
+**And over the dashes it covers at both ends** (MT-168 C-2). A touched component
+longer than `GLYPH_MAX_SIDE_PX` on either side is added whole when its box's
+shorter side is at most `DASH_MAX_WIDTH_PX`, it stands on paper by the same ring,
+and the raw union holds one of its ink pixels in its first line and one in its
+last (rows when the box is at least as tall as it is wide, columns otherwise; no
+tolerance). `DASH_MAX_WIDTH_PX = 0` switches this off.
+
+Whether a component is a glyph depends on the page alone, so the glyph growth
+distributes over union, as the dilation does. Whether a dash is added depends on
+the union (MT-168 C-3), so `erase_mask(A + B, size, page)` contains
+`erase_mask(A, size, page) | erase_mask(B, size, page)`, with equality whenever
+no long thin component has its two ends covered by different operands.
 """
 
 from __future__ import annotations
@@ -30,6 +42,7 @@ from PIL import Image
 from mangatl.domain.region import RawRegion
 
 __all__ = [
+    "DASH_MAX_WIDTH_PX",
     "GLYPH_INK_GREY",
     "GLYPH_MAX_SIDE_PX",
     "GLYPH_PAPER_GREY",
@@ -85,6 +98,14 @@ GLYPH_PAPER_GREY: int = 225
 #: The share of the ring that must be paper for a component to be a glyph.
 GLYPH_PAPER_RING_FRACTION: float = 0.84
 
+#: MT-168 C-6: a touched component longer than `GLYPH_MAX_SIDE_PX` whose box's
+#: shorter side is at most this is a dash. Measured at planning on the
+#: development set: its four dashes are 2, 2, 2 and 3 px wide, and every value
+#: from 3 to 53 grows exactly those four; 8 leaves room for a heavier pen. Not
+#: higher, because the both-ends rule is then all that keeps art out. 0 switches
+#: the clause off.
+DASH_MAX_WIDTH_PX: int = 8
+
 
 def source_grey(rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
     """The decoded `(H, W, 3)` RGB source as the `(H, W)` grey `erase_mask` reads.
@@ -103,7 +124,8 @@ def erase_mask(
     """The `(height, width)` boolean mask of pixels to erase on a `(width, height)` page.
 
     With `page` (`source_grey` of the source scan) the union of masks is first
-    grown over every glyph it touches (MT-152 C-3); without it, it is not.
+    grown over every glyph it touches (MT-152 C-3) and every dash it covers at
+    both ends (MT-168 C-2); without it, it is not.
 
     Raises `ValueError` naming the region's index if a decoded mask is not
     page-sized, and, before any mask is decoded, if `page` is not a
@@ -145,19 +167,26 @@ def _dilated(mask: NDArray[np.bool_], radius: int) -> NDArray[np.bool_]:
 
 def _glyphs_touched(union: NDArray[np.bool_], page: NDArray[np.uint8]) -> NDArray[np.bool_]:
     """Every whole 8-connected ink component of `page` that `union` touches and
-    that is a glyph by size and ring (MT-152 C-3 steps 1 to 5)."""
+    that is a glyph by size and ring (MT-152 C-3 steps 1 to 5), or a dash: long,
+    thin, on paper by the same ring, and covered by `union` at both ends
+    (MT-168 C-2)."""
     # Every limit read at call time, never bound at import (C-1).
     max_side = GLYPH_MAX_SIDE_PX
+    dash_width = DASH_MAX_WIDTH_PX
     ring_px = GLYPH_RING_PX
     paper_grey = GLYPH_PAPER_GREY
     fraction = GLYPH_PAPER_RING_FRACTION
     ink = (page <= GLYPH_INK_GREY).astype(np.uint8)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
     height, width = page.shape
-    glyphs = np.zeros((height, width), dtype=bool)
+    grown = np.zeros((height, width), dtype=bool)
     for label in np.unique(labels[union & (ink != 0)]):
         left, top, box_w, box_h = (int(v) for v in stats[label, :4])
-        if box_w > max_side or box_h > max_side:
+        box = slice(top, top + box_h), slice(left, left + box_w)
+        if (box_w > max_side or box_h > max_side) and not (
+            min(box_w, box_h) <= dash_width
+            and _covered_at_both_ends((labels[box] == label) & union[box])
+        ):
             continue
         # The ring lies within `ring_px` of the box; clipping the crop to the
         # page is what leaves off-page pixels out of both sides of the fraction.
@@ -170,5 +199,15 @@ def _glyphs_touched(union: NDArray[np.bool_], page: NDArray[np.uint8]) -> NDArra
             continue
         paper_count = int((page[y0:y1, x0:x1][ring] >= paper_grey).sum())
         if paper_count / ring_count >= fraction:
-            glyphs[y0:y1, x0:x1] |= component
-    return glyphs
+            grown[y0:y1, x0:x1] |= component
+    return grown
+
+
+def _covered_at_both_ends(covered: NDArray[np.bool_]) -> bool:
+    """Whether `covered` - a component's pixels in the union, cropped to the
+    component's box - holds a pixel in the box's first line and one in its last:
+    rows when the box is at least as tall as it is wide, columns otherwise
+    (MT-168 C-2). No tolerance."""
+    if covered.shape[0] >= covered.shape[1]:
+        return bool(covered[0].any() and covered[-1].any())
+    return bool(covered[:, 0].any() and covered[:, -1].any())

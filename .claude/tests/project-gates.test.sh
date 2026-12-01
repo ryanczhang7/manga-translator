@@ -6,8 +6,9 @@
 # they moved here, where a refresh keeps them.
 #
 # Origins: MT-037 (5a51681) wrote them; MT-019 (9b45911) moved the floor pin
-# from 26 to 39. The gate machinery they exercise is upstream's `skipped-when`
-# (HARNESS-028), so only the manifest values are this project's claim.
+# from 26 to 39; MT-168 moved the floor pin from 39 to 75. The gate machinery
+# they exercise is upstream's `skipped-when` (HARNESS-028), so only the
+# manifest values are this project's claim.
 
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
@@ -33,11 +34,12 @@ real_conf_value() { # <kind> <gate id>
 
 describe "the real integration gate: floor and skipped-when"
 
-# 39 is settled (raised from 26 by MT-019, which added 13 GPU tests to
-# `tests/integration -m "gpu or network"`; observed `40 passed` in its stamped
-# record, one of which never skips). Not re-derived here.
-assert_eq "the manifest gives integration a floor of 39" \
-  "39" "$(real_conf_value floor integration)"
+# 75 is settled (raised from 39 by MT-168, C-9 and PO-3, which added two
+# real-page tests to `tests/integration -m "gpu or network"` and set the floor
+# to the full observed count, `75 passed, 2 deselected` with 0 skipped, so that
+# any skip puts the gate under its floor). Not re-derived here.
+assert_eq "the manifest gives integration a floor of 75" \
+  "75" "$(real_conf_value floor integration)"
 # `skipped` and NOT `deselected`, exactly. A skip is the tests deciding at call
 # time that their inputs are absent; a deselection is the gate's own marker
 # expression, which is a change to the manifest and therefore a regression. A
