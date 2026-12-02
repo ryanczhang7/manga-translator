@@ -67,6 +67,16 @@ and replacing one input scan invalidates only that page.
 - **MT-171** — the two race-only refusals on `mangatl-run`'s resume path are
   each reached by a test, which carries out the user's MT-163 PO-7 decision.
   Same audit, Decided 6. Tests only.
+- **MT-172** — `mangatl-run` refuses a folder holding an undecodable scan in
+  one line naming the file, on a first run and on a re-run. Filed 2026-12-02
+  by the EPIC-02 mutation audit (`docs/wiki/audits/EPIC-02-2026-12-02.md`).
+  Tests only.
+- **MT-174** — the undecodable-scan refusal ends in fixed words,
+  `cannot decode page <filename>: not a readable image`, and no longer in
+  Pillow's text with a memory address. Filed 2026-12-02 from MT-172's PO-2;
+  the wording is the user's decision.
+- **MT-175** — `mangatl-run` refuses a scan it cannot open in one line,
+  instead of a traceback. Filed 2026-12-02 from MT-172's diff review.
 
 ## Amendment, 2026-09-15 — the done-when had no entry point
 
