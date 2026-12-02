@@ -1056,6 +1056,9 @@ def test_a_rerun_of_a_copy_whose_recorded_folder_has_a_corrupt_scan_fails_in_one
     # folder), not by the refresh catch it was written for. That branch is
     # reached by
     # `test_a_rerun_whose_refresh_cannot_read_a_scan_refuses_in_one_line_naming_it_and_keeps_work`
+    # MT-172 (PO-1): the first sentence above, one line for an undecodable scan
+    # in the folder on the command line, is now pinned by
+    # `test_a_rerun_on_its_own_folder_with_an_undecodable_scan_refuses_in_one_line_and_keeps_work`
     original_parent = tmp_path / "a"
     original_parent.mkdir()
     original, stage, _ = _first_run_with_deriving_stage(
@@ -1293,6 +1296,51 @@ def test_a_rerun_whose_refresh_cannot_read_a_scan_refuses_in_one_line_naming_it_
     assert _REPLACED in line, f"the refusal does not name {_REPLACED}: {line!r}"
 
 
+def test_a_rerun_on_its_own_folder_with_an_undecodable_scan_refuses_in_one_line_and_keeps_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # MT-172 AC-2. The intake catch (`cli.py:212`) on a re-run: the chapter's
+    # own folder, the one on the command line, now holds a scan that does not
+    # decode. No copy, no seam: `main` is called plainly, and an exception out
+    # of it is the defect (C-2).
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    before = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    # Non-vacuous: every page holds work for the refusal to keep.
+    for (filename, _w, _h), (regions, cleaned) in zip(_SOURCE_PAGES, before, strict=True):
+        assert regions > 0, f"the first run stored no region for {filename}"
+        assert cleaned is not None, f"the first run stored no cleaned image for {filename}"
+    assert composition_root.models_dirs == [models_dir], (
+        f"the first run did not ask the composition root once: {composition_root.models_dirs!r}"
+    )
+    (source_dir / _REPLACED).write_bytes(b"not an image at all")
+    capsys.readouterr()
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code != 0, f"a re-run whose {_REPLACED} does not decode exited {code}"
+    err = capsys.readouterr().err
+    assert len(_lines(err)) == 1, f"the refusal is not exactly one stderr line: {err!r}"
+    assert "Traceback" not in err, f"the refusal ended the run with a traceback: {err!r}"
+    # Only the intake refusal leaves one entry: the folder-mismatch check and
+    # the refresh catch both sit after `build_pipeline` and would leave two.
+    assert composition_root.models_dirs == [models_dir], (
+        f"the refused re-run asked the composition root again: {composition_root.models_dirs!r}"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+    after = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    assert after == before, "a page's regions or cleaned image changed on a refused re-run"
+    # Last, so the needle is the one assertion a nameless message fails (DV-2).
+    (line,) = _lines(err)
+    assert _REPLACED in line, f"the refusal does not name {_REPLACED}: {line!r}"
+
+
 # -- PO-1's second extra branch: nothing to do, said plainly ------------------
 
 
@@ -1341,6 +1389,40 @@ def test_a_folder_that_is_not_there_exits_non_zero_with_a_named_message(
     assert missing.name in message, "the message does not say which folder"
     assert "Traceback" not in message, "the CLI let a traceback reach the user"
     assert composition_root.models_dirs == []
+
+
+def test_a_first_run_on_a_folder_with_an_undecodable_scan_refuses_in_one_line_creating_nothing(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # MT-172 AC-1. The `UnreadablePage` half of the intake catch (`cli.py:212`),
+    # beside the no-pages test above, which reaches the other half. A truncated
+    # download keeps its `.png` name, so it counts as a page and then fails to
+    # decode. `main` is called plainly: an exception out of it is the defect.
+    source_dir = _build_source(tmp_path, png_bytes)
+    (source_dir / "p2.png").write_bytes(b"not an image at all")
+    # A page suffix beside three scans that decode: not the no-pages refusal.
+    assert sorted(entry.name for entry in source_dir.iterdir()) == _FILENAMES
+    before = _snapshot(tmp_path)
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code != 0, f"a folder holding an undecodable p2.png exited {code}"
+    err = capsys.readouterr().err
+    assert len(_lines(err)) == 1, f"the refusal is not exactly one stderr line: {err!r}"
+    assert "Traceback" not in err, f"the refusal ended the run with a traceback: {err!r}"
+    assert not project_dir_for(source_dir).exists(), "a project was created for a refused run"
+    assert not _output_dir_for(source_dir).exists(), "an output folder was made for a refused run"
+    assert _snapshot(tmp_path) == before, "a refused run changed the folder or created a file"
+    assert composition_root.models_dirs == [], (
+        f"the composition root was asked for the weights: {composition_root.models_dirs!r}"
+    )
+    # Last, so the needle is the one assertion a nameless message fails (DV-2).
+    (line,) = _lines(err)
+    assert "p2.png" in line, f"the refusal does not name p2.png: {line!r}"
 
 
 # -- MT-036 AC-3: the run walks the stages the composition root built ----------
