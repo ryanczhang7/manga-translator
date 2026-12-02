@@ -2,7 +2,7 @@
 id: EPIC-02
 title: A chapter goes in and a chapter comes out
 status: todo
-stories: [MT-004, MT-005, MT-006, MT-064, MT-157, MT-163, MT-164, MT-165, MT-169, MT-170, MT-171, MT-172]
+stories: [MT-004, MT-005, MT-006, MT-064, MT-157, MT-163, MT-164, MT-165, MT-169, MT-170, MT-171, MT-172, MT-174]
 ---
 
 ## Goal
