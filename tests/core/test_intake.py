@@ -281,6 +281,60 @@ def test_the_raise_names_the_underlying_decode_failure_not_only_the_filename(
     assert excinfo.value.__cause__ is not None
 
 
+# MT-174: the refusal's text is fixed words after the filename, never Pillow's
+# own message (which, for a buffer decoded from memory, ends in an object repr
+# with a memory address). Whole-string equality is the needle (C-4): an `in`,
+# a `startswith` or a `"0x" not in` check passes on the corrupt-body case today.
+@pytest.mark.parametrize(
+    ("corrupt_name", "corrupt_fixture"),
+    [
+        pytest.param("p3.png", "garbage_bytes", id="rejected-at-open"),
+        pytest.param("p4.png", "corrupt_png_13x29_bytes", id="rejected-only-at-load"),
+    ],
+)
+def test_an_undecodable_scan_is_refused_with_exactly_the_filename_and_fixed_words(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    corrupt_name: str,
+    corrupt_fixture: str,
+    request: pytest.FixtureRequest,
+) -> None:
+    """MT-174 AC-1 (`rejected-at-open`) and AC-2 (`rejected-only-at-load`)."""
+    (tmp_path / "p1.png").write_bytes(png_bytes(7, 3))
+    (tmp_path / corrupt_name).write_bytes(request.getfixturevalue(corrupt_fixture))
+
+    with pytest.raises(UnreadablePage) as excinfo:
+        read_chapter(tmp_path)
+
+    assert str(excinfo.value) == f"cannot decode page {corrupt_name}: not a readable image"
+
+
+@pytest.mark.parametrize(
+    ("corrupt_name", "corrupt_fixture"),
+    [
+        pytest.param("p3.png", "garbage_bytes", id="rejected-at-open"),
+        pytest.param("p4.png", "corrupt_png_13x29_bytes", id="rejected-only-at-load"),
+    ],
+)
+def test_an_undecodable_scan_refusal_keeps_the_filename_and_the_decode_failure_as_its_cause(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    corrupt_name: str,
+    corrupt_fixture: str,
+    request: pytest.FixtureRequest,
+) -> None:
+    """MT-174 AC-3: the detail no longer shown is not lost. A separate function
+    from the exact-message test (C-3) so these assertions execute in RED."""
+    (tmp_path / "p1.png").write_bytes(png_bytes(7, 3))
+    (tmp_path / corrupt_name).write_bytes(request.getfixturevalue(corrupt_fixture))
+
+    with pytest.raises(UnreadablePage) as excinfo:
+        read_chapter(tmp_path)
+
+    assert excinfo.value.filename == corrupt_name
+    assert isinstance(excinfo.value.__cause__, OSError), repr(excinfo.value.__cause__)
+
+
 def test_removing_the_corrupt_file_lets_the_remaining_pages_still_load(
     tmp_path: Path, png_bytes: Callable[..., bytes], garbage_bytes: bytes
 ) -> None:
