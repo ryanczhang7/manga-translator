@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
 import re
 import shutil
 import sqlite3
@@ -875,6 +876,11 @@ def test_a_rerun_of_a_copy_whose_recorded_folder_is_gone_refuses_names_it_and_ke
     # original folder; with that folder gone altogether, the refresh has
     # nothing to read and would wipe every page. The refusal names the
     # recorded folder, not the copy on the command line.
+    # MT-171 (PO-1): since MT-163's R-8 this run is refused by the
+    # folder-mismatch check at `cli.py:278` (the copy is not the recorded
+    # folder), not by the not-found refusal it was written for. That branch is
+    # reached by
+    # `test_a_rerun_whose_folder_cannot_be_listed_after_its_checks_refuses_in_one_line_keeping_work`
     from mangatl.store.project import open_project
 
     original_parent = tmp_path / "a"
@@ -1045,6 +1051,11 @@ def test_a_rerun_of_a_copy_whose_recorded_folder_has_a_corrupt_scan_fails_in_one
     # undecodable scan into one line for the folder on the command line; the
     # refresh reads the folder the copy's project recorded and must do the
     # same. `main` is called plainly: an exception out of it is the defect.
+    # MT-171 (PO-1): since MT-163's R-8 this run is refused by the
+    # folder-mismatch check at `cli.py:278` (the copy is not the recorded
+    # folder), not by the refresh catch it was written for. That branch is
+    # reached by
+    # `test_a_rerun_whose_refresh_cannot_read_a_scan_refuses_in_one_line_naming_it_and_keeps_work`
     original_parent = tmp_path / "a"
     original_parent.mkdir()
     original, stage, _ = _first_run_with_deriving_stage(
@@ -1156,6 +1167,130 @@ def test_a_rerun_of_a_relative_path_project_from_its_own_directory_redoes_only_t
 
     assert code == 0, f"a re-run by full path {source_dir} from {tmp_path} exited {code}"
     assert stage.ran == [0, 1, 2, 3, _REPLACED_ORDINAL], "a full-path re-run redid a page"
+
+
+def test_a_rerun_whose_folder_cannot_be_listed_after_its_checks_refuses_in_one_line_keeping_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # MT-171 AC-1. The not-found refusal (`cli.py:283-287`, PO-7 of MT-163) is
+    # reached only by a race since R-8: the folder passes `main`'s checks and
+    # then cannot be listed. The race is simulated by a wrapper on `os.scandir`
+    # that fails the SECOND listing of this folder: on this Python `main` lists
+    # it three times - the intake read, the resume listing, the refresh's
+    # re-read (MT-171 `## Context`). Counted, not matched on argument type.
+    from mangatl.store.project import open_project
+
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    before = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    # Non-vacuous: every page holds work for the refusal to keep.
+    for (filename, _w, _h), (regions, cleaned) in zip(_SOURCE_PAGES, before, strict=True):
+        assert regions > 0, f"the first run stored no region for {filename}"
+        assert cleaned is not None, f"the first run stored no cleaned image for {filename}"
+    with open_project(project_dir_for(source_dir)) as project:
+        # The needle below is the recorded folder, and it is this one.
+        assert project.chapter.source_dir == source_dir, (
+            f"the project recorded {project.chapter.source_dir!r}, not {source_dir}"
+        )
+    capsys.readouterr()
+
+    real_scandir = os.scandir
+    listings: list[object] = []
+    raised = "simulated: the folder vanished between the check and the listing"
+
+    def scandir(*args: object, **kwargs: object) -> object:
+        target = args[0] if args else kwargs.get("path")
+        if isinstance(target, (str, os.PathLike)) and Path(os.fspath(target)) == source_dir:
+            listings.append(target)
+            if len(listings) == 2:
+                raise OSError(raised)
+        return real_scandir(*args, **kwargs)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run whose folder could not be listed exited {code}"
+    assert len(_lines(err)) == 1, f"the refusal is not exactly one stderr line: {err!r}"
+    assert "Traceback" not in err, f"the refusal ended the run with a traceback: {err!r}"
+    # Only the resume listing can produce this: the intake read went through,
+    # the second listing raised, and the refresh's re-read was never made.
+    assert len(listings) == 2, (
+        f"the folder was listed {len(listings)} time(s), not twice: {listings!r}"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+    after = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    assert after == before, "a page's regions or cleaned image changed on a refused re-run"
+    # Last, so the needle is the one assertion a nameless message fails (DV-2).
+    # Anchored on the right, as R-4's test is: `str(source_dir)` is also a
+    # prefix of its own `.mtproj` and `_en` paths.
+    (line,) = _lines(err)
+    assert re.search(re.escape(str(source_dir)) + r"(?![\w.\\/-])", line), (
+        f"the refusal does not name the recorded folder {source_dir}: {line!r}"
+    )
+
+
+def test_a_rerun_whose_refresh_cannot_read_a_scan_refuses_in_one_line_naming_it_and_keeps_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # MT-171 AC-2. The refresh catch (`cli.py:297-300`, R-7 of MT-163) is
+    # reached only by a race since R-8: a scan that decoded at intake no longer
+    # does when the refresh re-reads it. Simulated at the name the refresh
+    # calls, `mangatl.store.project.read_chapter` - never
+    # `mangatl.cli.read_chapter`, which fails the intake read instead and
+    # gives the same exit and the same line (MT-171 C-2).
+    from mangatl.store.intake import UnreadablePage
+
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    before = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    # Non-vacuous: every page holds work for the refusal to keep.
+    for (filename, _w, _h), (regions, cleaned) in zip(_SOURCE_PAGES, before, strict=True):
+        assert regions > 0, f"the first run stored no region for {filename}"
+        assert cleaned is not None, f"the first run stored no cleaned image for {filename}"
+    capsys.readouterr()
+
+    reads: list[Path] = []
+
+    def read_chapter(folder: Path) -> object:
+        reads.append(folder)
+        raise UnreadablePage(
+            f"cannot decode page {_REPLACED}: simulated, changed after the intake read",
+            filename=_REPLACED,
+        )
+
+    monkeypatch.setattr("mangatl.store.project.read_chapter", read_chapter)
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    err = capsys.readouterr().err
+    assert code != 0, f"a re-run whose refresh could not read {_REPLACED} exited {code}"
+    assert len(_lines(err)) == 1, f"the refusal is not exactly one stderr line: {err!r}"
+    assert "Traceback" not in err, f"the refusal ended the run with a traceback: {err!r}"
+    # Only the resume path can produce these: the refresh read once, and the
+    # re-run got past intake to the composition root (one entry per run).
+    assert reads == [source_dir], f"the refresh's read was called with {reads!r}"
+    assert composition_root.models_dirs == [models_dir, models_dir], (
+        f"the re-run did not reach the composition root: {composition_root.models_dirs!r}"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+    after = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    assert after == before, "a page's regions or cleaned image changed on a refused re-run"
+    (line,) = _lines(err)
+    assert _REPLACED in line, f"the refusal does not name {_REPLACED}: {line!r}"
 
 
 # -- PO-1's second extra branch: nothing to do, said plainly ------------------
