@@ -335,6 +335,81 @@ def test_an_undecodable_scan_refusal_keeps_the_filename_and_the_decode_failure_a
     assert isinstance(excinfo.value.__cause__, OSError), repr(excinfo.value.__cause__)
 
 
+# -- MT-175: a scan that lists but does not READ -------------------------------
+#
+# The seam is `pathlib.Path.read_bytes` (MT-175 C-4): it fails the read of one
+# named file, leaves the listing working, and behaves the same on every OS. The
+# patch is live around the `read_chapter` call only, because `_snapshot` reads
+# files with `read_bytes` itself. The injected errors are the two shapes the
+# PLANNED pass measured with real locks on Windows (`## Context`), and nothing
+# else: a byte-range lock carries no filename; a sharing violation carries the
+# full path, which is the shape that catches a line built from `str(error)`.
+
+
+def _fail_the_read_of(patch: pytest.MonkeyPatch, target: Path, error: OSError) -> None:
+    """Make `target.read_bytes()` raise `error`; every other path reads as usual."""
+    original = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self == target:
+            raise error
+        return original(self)
+
+    patch.setattr(Path, "read_bytes", read_bytes)
+
+
+@pytest.mark.parametrize(
+    "make_error",
+    [
+        pytest.param(lambda path: PermissionError(13, "Permission denied"), id="byte-range-lock"),
+        pytest.param(
+            lambda path: PermissionError(13, "Permission denied", str(path)),
+            id="sharing-violation",
+        ),
+    ],
+)
+def test_a_scan_whose_read_fails_is_refused_naming_it_with_the_systems_reason(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    make_error: Callable[[Path], OSError],
+) -> None:
+    """MT-175 AC-1 at intake: `cannot read page <filename>: <strerror>`, with no
+    error number, no path and no class name in it."""
+    for name in ("p1.png", "p2.png", "p3.png"):
+        (tmp_path / name).write_bytes(png_bytes(7, 3))
+    injected = make_error(tmp_path / "p2.png")
+
+    with monkeypatch.context() as patch:
+        _fail_the_read_of(patch, tmp_path / "p2.png", injected)
+        with pytest.raises(UnreadablePage) as excinfo:
+            read_chapter(tmp_path)
+
+    assert str(excinfo.value) == "cannot read page p2.png: Permission denied"
+    assert excinfo.value.filename == "p2.png"
+    assert excinfo.value.__cause__ is injected, repr(excinfo.value.__cause__)
+
+
+def test_a_read_failure_with_no_system_reason_falls_back_to_the_errors_own_text(
+    tmp_path: Path, png_bytes: Callable[..., bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MT-175 C-1: `strerror` when the error has one, else `str(error)`."""
+    for name in ("p1.png", "p2.png", "p3.png"):
+        (tmp_path / name).write_bytes(png_bytes(7, 3))
+    injected = OSError("the disk said no")
+    # Premise: this error really has no system reason, so the fallback is reached.
+    assert injected.strerror is None
+
+    with monkeypatch.context() as patch:
+        _fail_the_read_of(patch, tmp_path / "p2.png", injected)
+        with pytest.raises(UnreadablePage) as excinfo:
+            read_chapter(tmp_path)
+
+    assert str(excinfo.value) == "cannot read page p2.png: the disk said no"
+    assert excinfo.value.filename == "p2.png"
+    assert excinfo.value.__cause__ is injected, repr(excinfo.value.__cause__)
+
+
 def test_removing_the_corrupt_file_lets_the_remaining_pages_still_load(
     tmp_path: Path, png_bytes: Callable[..., bytes], garbage_bytes: bytes
 ) -> None:
