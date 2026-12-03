@@ -82,7 +82,7 @@ def read_chapter(source_dir: Path) -> Chapter:
                 width, height = img.size
         except OSError as error:
             raise UnreadablePage(
-                f"cannot decode page {filename}: {error}", filename=filename
+                f"cannot decode page {filename}: not a readable image", filename=filename
             ) from error
         pages.append(
             Page(
