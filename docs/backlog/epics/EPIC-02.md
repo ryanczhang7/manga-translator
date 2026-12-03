@@ -2,7 +2,7 @@
 id: EPIC-02
 title: A chapter goes in and a chapter comes out
 status: todo
-stories: [MT-004, MT-005, MT-006, MT-064, MT-157, MT-163, MT-164, MT-165, MT-169, MT-170, MT-171, MT-172, MT-174, MT-175, MT-176]
+stories: [MT-004, MT-005, MT-006, MT-064, MT-157, MT-163, MT-164, MT-165, MT-169, MT-170, MT-171, MT-172, MT-174, MT-175, MT-176, MT-177]
 ---
 
 ## Goal
@@ -81,6 +81,11 @@ and replacing one input scan invalidates only that page.
   larger than Pillow will decode (`DecompressionBombError`, not an `OSError`)
   in one line, instead of a traceback. Filed 2026-12-03 from MT-175's PO-4,
   at the user's decision; after MT-175.
+- **MT-177** — `mangatl-run` refuses a scan that turns unreadable after
+  intake and before the bake in one line, instead of a traceback, and leaves
+  a previous output folder as it was. Filed 2026-12-03 from MT-175's diff
+  review (PR #192); after MT-175. Its criteria wait on the user's answers to
+  its PO-1 and PO-2.
 
 ## Amendment, 2026-09-15 — the done-when had no entry point
 
