@@ -15,6 +15,7 @@ import glob
 import importlib.util
 import json
 import os
+import sys
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, os.pardir))
 SRC = os.path.join(ROOT, "src")
@@ -93,6 +94,24 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# MT-176 GATES: CPython's own OpenSSL, never whichever one is first on PATH.
+# PyInstaller's QtNetwork hook asks Qt for its run-time OpenSSL and resolves
+# `libssl-3-x64.dll` / `libcrypto-3-x64.dll` on PATH. Under Git Bash that is
+# Git's mingw64 OpenSSL 3.2, collected to the top level under the very names
+# CPython's `_ssl.pyd` and `_hashlib.pyd` import - and CPython 3.13 is built
+# against OpenSSL 3.5, so the frozen app died at `import ssl` ("The specified
+# procedure could not be found") behind a windowed traceback dialog. Qt loads
+# any OpenSSL 3, so both share CPython's copies.
+_CPYTHON_DLLS = os.path.join(sys.base_prefix, "DLLs")
+_OPENSSL_DLLS = ("libssl-3-x64.dll", "libcrypto-3-x64.dll")
+a.binaries = [
+    (entry[0], os.path.join(_CPYTHON_DLLS, entry[0]), *entry[2:])
+    if entry[0].lower() in _OPENSSL_DLLS
+    else entry
+    for entry in a.binaries
+]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
