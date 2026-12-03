@@ -90,7 +90,8 @@ and replacing one input scan invalidates only that page.
   write in one line, instead of a traceback: a baked page another program
   holds open, a page that cannot be written, a file where the folder should
   be. Filed 2026-12-03 from MT-177's PO-4, at the user's decision; after
-  MT-177. Its criteria wait on the user's answers to its PO-1 and PO-2.
+  MT-177. The wording, and that nothing more is promised about the folder,
+  are the user's, 2026-12-03.
 
 ## Amendment, 2026-09-15 — the done-when had no entry point
 
