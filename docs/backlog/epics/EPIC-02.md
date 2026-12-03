@@ -2,7 +2,7 @@
 id: EPIC-02
 title: A chapter goes in and a chapter comes out
 status: todo
-stories: [MT-004, MT-005, MT-006, MT-064, MT-157, MT-163, MT-164, MT-165, MT-169, MT-170, MT-171, MT-172, MT-174, MT-175, MT-176, MT-177]
+stories: [MT-004, MT-005, MT-006, MT-064, MT-157, MT-163, MT-164, MT-165, MT-169, MT-170, MT-171, MT-172, MT-174, MT-175, MT-176, MT-177, MT-178]
 ---
 
 ## Goal
@@ -84,8 +84,13 @@ and replacing one input scan invalidates only that page.
 - **MT-177** — `mangatl-run` refuses a scan that turns unreadable after
   intake and before the bake in one line, instead of a traceback, and leaves
   a previous output folder as it was. Filed 2026-12-03 from MT-175's diff
-  review (PR #192); after MT-175. Its criteria wait on the user's answers to
-  its PO-1 and PO-2.
+  review (PR #192); after MT-175. The wording and the output-folder decision
+  are the user's, 2026-12-03.
+- **MT-178** — `mangatl-run` refuses an output folder it cannot empty or
+  write in one line, instead of a traceback: a baked page another program
+  holds open, a page that cannot be written, a file where the folder should
+  be. Filed 2026-12-03 from MT-177's PO-4, at the user's decision; after
+  MT-177. Its criteria wait on the user's answers to its PO-1 and PO-2.
 
 ## Amendment, 2026-09-15 — the done-when had no entry point
 
