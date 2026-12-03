@@ -1425,6 +1425,118 @@ def test_a_first_run_on_a_folder_with_an_undecodable_scan_refuses_in_one_line_cr
     assert "p2.png" in line, f"the refusal does not name p2.png: {line!r}"
 
 
+# -- MT-175: a scan that lists but cannot be READ -------------------------------
+#
+# The seam is `pathlib.Path.read_bytes` (MT-175 C-4), failing the read of one
+# named scan and calling the original for every other path, live only around
+# the `main` call: `_snapshot`, `_sha256_of` and `_stored_work` read files with
+# `read_bytes` themselves. The two injected errors are the shapes measured with
+# real Windows locks at PLANNED (`## Context`). Standard error is compared as a
+# whole string, newline included (C-5): that one comparison is "one line",
+# "names the file", "no errno, no path, no class name" and "no traceback".
+
+
+def _fail_the_read_of(patch: pytest.MonkeyPatch, target: Path, error: OSError) -> None:
+    """Make `target.read_bytes()` raise `error`; every other path reads as usual."""
+    original = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self == target:
+            raise error
+        return original(self)
+
+    patch.setattr(Path, "read_bytes", read_bytes)
+
+
+def test_a_first_run_on_a_folder_with_a_scan_it_cannot_read_refuses_in_one_line_creating_nothing(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # MT-175 AC-1. The sharing-violation shape: the error carries the full
+    # path, so a line built from `str(error)` shows `[Errno 13]` and the path.
+    source_dir = _build_source(tmp_path, png_bytes)
+    locked = source_dir / "p2.png"
+    before = _snapshot(tmp_path)
+
+    with monkeypatch.context() as patch:
+        _fail_the_read_of(patch, locked, PermissionError(13, "Permission denied", str(locked)))
+        code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code == 1, f"a folder holding an unreadable p2.png exited {code}"
+    assert capsys.readouterr().err == "mangatl-run: cannot read page p2.png: Permission denied\n"
+    assert not project_dir_for(source_dir).exists(), "a project was created for a refused run"
+    assert not _output_dir_for(source_dir).exists(), "an output folder was made for a refused run"
+    assert _snapshot(tmp_path) == before, "a refused run changed the folder or created a file"
+    assert composition_root.models_dirs == [], (
+        f"the composition root was asked for the weights: {composition_root.models_dirs!r}"
+    )
+
+
+def test_a_rerun_with_a_scan_it_cannot_read_refuses_in_the_same_line_and_keeps_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # MT-175 AC-2. The byte-range-lock shape: no filename on the error, so only
+    # `read_chapter` can know which page it was.
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    before = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    # Non-vacuous: every page holds work for the refusal to keep.
+    for (filename, _w, _h), (regions, cleaned) in zip(_SOURCE_PAGES, before, strict=True):
+        assert regions > 0, f"the first run stored no region for {filename}"
+        assert cleaned is not None, f"the first run stored no cleaned image for {filename}"
+    assert composition_root.models_dirs == [models_dir], (
+        f"the first run did not ask the composition root once: {composition_root.models_dirs!r}"
+    )
+    capsys.readouterr()
+
+    with monkeypatch.context() as patch:
+        _fail_the_read_of(patch, source_dir / _REPLACED, PermissionError(13, "Permission denied"))
+        code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code == 1, f"a re-run whose {_REPLACED} cannot be read exited {code}"
+    assert capsys.readouterr().err == (
+        f"mangatl-run: cannot read page {_REPLACED}: Permission denied\n"
+    )
+    # Refused at intake, before the composition root is asked a second time.
+    assert composition_root.models_dirs == [models_dir], (
+        f"the refused re-run asked the composition root again: {composition_root.models_dirs!r}"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+    after = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    assert after == before, "a page's regions or cleaned image changed on a refused re-run"
+
+
+def test_an_undecodable_scan_is_still_refused_in_the_decode_line_not_the_read_line(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # MT-175 AC-3, second half. Passes on arrival against code that exists;
+    # earned at GATES by DV-2 (the decode line mutated to start `cannot read`).
+    source_dir = _build_source(tmp_path, png_bytes)
+    (source_dir / "p2.png").write_bytes(b"not an image at all")
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code == 1, f"a folder holding an undecodable p2.png exited {code}"
+    assert capsys.readouterr().err == (
+        "mangatl-run: cannot decode page p2.png: not a readable image\n"
+    )
+
+
 # -- MT-036 AC-3: the run walks the stages the composition root built ----------
 
 
