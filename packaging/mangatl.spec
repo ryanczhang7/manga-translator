@@ -103,11 +103,16 @@ a = Analysis(
 # against OpenSSL 3.5, so the frozen app died at `import ssl` ("The specified
 # procedure could not be found") behind a windowed traceback dialog. Qt loads
 # any OpenSSL 3, so both share CPython's copies.
+# An entry is repointed only where CPython ships its OpenSSL under that same
+# name. A CPython that names its copies `libssl-3.dll` / `libcrypto-3.dll`
+# (the runner's own build on CI) has no clash with `_ssl.pyd`, and there is no
+# file to repoint at, so the entry is left alone.
 _CPYTHON_DLLS = os.path.join(sys.base_prefix, "DLLs")
 _OPENSSL_DLLS = ("libssl-3-x64.dll", "libcrypto-3-x64.dll")
 a.binaries = [
     (entry[0], os.path.join(_CPYTHON_DLLS, entry[0]), *entry[2:])
     if entry[0].lower() in _OPENSSL_DLLS
+    and os.path.isfile(os.path.join(_CPYTHON_DLLS, entry[0]))
     else entry
     for entry in a.binaries
 ]
