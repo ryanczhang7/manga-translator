@@ -39,9 +39,9 @@ class NoPagesFound(Exception):
 
 
 class UnreadablePage(Exception):
-    """A file with a page suffix whose bytes could not be decoded.
+    """A file with a page suffix that could not be read, or whose bytes could not be decoded.
 
-    Raised on the *first* undecodable file in reading order, aborting the read
+    Raised on the *first* unreadable or undecodable file in reading order, aborting the read
     rather than returning a partial chapter: a partial chapter would give every
     later page a wrong ordinal, and the ordinal is the page's identity for the
     rest of the product.
@@ -59,7 +59,7 @@ def read_chapter(source_dir: Path) -> Chapter:
     """Read `source_dir` as one chapter of pages, in filename order.
 
     Raises `NoPagesFound` if the folder holds no page scans, and
-    `UnreadablePage` if one of them cannot be decoded. Nothing inside
+    `UnreadablePage` if one of them cannot be read or cannot be decoded. Nothing inside
     `source_dir` is created, modified or deleted.
     """
     names = [
@@ -72,7 +72,13 @@ def read_chapter(source_dir: Path) -> Chapter:
 
     pages = []
     for ordinal, filename in enumerate(order_filenames(names)):
-        raw = (source_dir / filename).read_bytes()
+        try:
+            raw = (source_dir / filename).read_bytes()
+        except OSError as read_error:
+            reason = read_error.strerror if read_error.strerror is not None else str(read_error)
+            raise UnreadablePage(
+                f"cannot read page {filename}: {reason}", filename=filename
+            ) from read_error
         try:
             with Image.open(BytesIO(raw)) as img:
                 # The integrity call. `open()` only parses the header; `load()`
