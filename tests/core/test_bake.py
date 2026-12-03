@@ -415,6 +415,31 @@ def test_a_greyscale_png_page_is_baked_to_rgb(tmp_path: Path) -> None:
         assert (image.format, image.mode) == ("PNG", "RGB")
 
 
+@pytest.mark.parametrize("suffix", [".PNG", ".Png"])
+def test_a_baked_png_page_named_with_an_upper_or_mixed_case_suffix_is_written_as_png(
+    tmp_path: Path, suffix: str
+) -> None:
+    # MT-173 AC-1: intake folds the suffix's case, so `p1.PNG` is a page, and the
+    # bake must fold it too when choosing the format - else the page is written as
+    # JPEG bytes under a `.PNG` name. One page per folder (C-3): a case-folding
+    # filesystem cannot hold `p1.PNG` beside `p1.png`.
+    name = f"p1{suffix}"
+    source_dir = tmp_path / "scans"
+    source_bytes = world.encode(world.texture(*SIZE), "PNG")
+    _write_source(source_dir, [(name, source_bytes)])
+    output_dir = world.output_dir_for(source_dir)
+    with _new_project(source_dir) as project:
+        _seed_inked(project, 0, world.decode_rgb(source_bytes))
+        bake_chapter(project, output_dir)
+
+    # The listing, not `output_dir / name`: on a case-folding filesystem only the
+    # listing can show the name kept its case.
+    assert [path.name for path in output_dir.iterdir()] == [name]
+    with Image.open(output_dir / name) as image:
+        assert (image.format, image.mode, image.size) == ("PNG", "RGB", SIZE)
+    assert world.sha256_of(output_dir / name) != world.sha256_of(source_dir / name)
+
+
 # -- C-5 row 2: regions but no cleaned image ----------------------------------
 
 
