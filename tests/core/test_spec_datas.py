@@ -33,10 +33,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, ClassVar
 
 import _settled_models as settled
+import pytest
 
 SPEC = settled.REPO_ROOT / "packaging" / "mangatl.spec"
 SRC = settled.REPO_ROOT / "src"
@@ -159,6 +161,94 @@ def test_the_venv_holds_the_twenty_cuda_runtime_dlls_the_story_measured() -> Non
     `nvidia/cu13/bin/x86_64`, 10 under `nvidia/cudnn/bin`. If the locked
     runtime changes, this goes red first, saying so."""
     assert len(_nvidia_dlls()) == 20, [path.name for path in _nvidia_dlls()]
+
+
+def _collected_binaries(seeded: list[tuple[str, str, str]]) -> tuple[list[Any], list[Any]]:
+    """Execute the spec with an `Analysis` stub whose `binaries` end with
+    `seeded` - PyInstaller's own `(name, source, typecode)` shape, which is what
+    its QtNetwork hook adds for OpenSSL. Return what `Analysis` produced and
+    what the spec then hands `COLLECT`, i.e. `a.binaries` after the MT-176
+    repoint."""
+
+    class Analysis(_Stub):
+        calls: ClassVar[list[tuple[tuple[Any, ...], dict[str, Any]]]] = []
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.binaries.extend(seeded)
+            self.analysed = list(self.binaries)
+
+    collect = type("COLLECT", (_Stub,), {"calls": []})
+    namespace: dict[str, Any] = {
+        "__name__": "__main__",
+        "__file__": str(SPEC),
+        "SPECPATH": str(SPEC.parent),
+        "Analysis": Analysis,
+        "PYZ": type("PYZ", (_Stub,), {"calls": []}),
+        "EXE": type("EXE", (_Stub,), {"calls": []}),
+        "COLLECT": collect,
+    }
+    exec(compile(SPEC.read_text(encoding="utf-8"), str(SPEC), "exec"), namespace)
+    assert len(Analysis.calls) == 1
+    assert len(collect.calls) == 1
+    args, _ = collect.calls[0]
+    return list(namespace["a"].analysed), list(args[1])
+
+
+def _openssl_seed(tmp_path: Path) -> tuple[tuple[str, str, str], tuple[str, str, str]]:
+    """A foreign `libssl-3-x64.dll` (as Git's mingw64 one is collected) and a
+    near-miss name, `libssl-3.dll`, that must never be repointed."""
+    foreign = tmp_path / "foreign" / "mingw64" / "bin"
+    foreign.mkdir(parents=True)
+    for name in ("libssl-3-x64.dll", "libssl-3.dll"):
+        (foreign / name).write_bytes(b"foreign")
+    return (
+        ("libssl-3-x64.dll", str(foreign / "libssl-3-x64.dll"), "BINARY"),
+        ("libssl-3.dll", str(foreign / "libssl-3.dll"), "BINARY"),
+    )
+
+
+def test_a_collected_openssl_is_repointed_at_cpythons_own_copy_when_cpython_ships_that_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MT-176 R-1 (a): with `<base_prefix>/DLLs/libssl-3-x64.dll` present, the
+    entry the hook collected from PATH ships CPython's file instead, under the
+    same name and typecode; an entry of another name is left exactly alone,
+    even though CPython's DLLs folder holds a file of that name too."""
+    base = tmp_path / "cpython"
+    (base / "DLLs").mkdir(parents=True)
+    for name in ("libssl-3-x64.dll", "libssl-3.dll"):
+        (base / "DLLs" / name).write_bytes(b"cpython")
+    monkeypatch.setattr("sys.base_prefix", str(base))
+    ssl_entry, other_entry = _openssl_seed(tmp_path)
+
+    analysed, collected = _collected_binaries([ssl_entry, other_entry])
+
+    assert analysed[-2:] == [ssl_entry, other_entry]
+    assert collected == [
+        *analysed[:-2],
+        ("libssl-3-x64.dll", os.path.join(str(base), "DLLs", "libssl-3-x64.dll"), "BINARY"),
+        other_entry,
+    ]
+
+
+def test_a_collected_openssl_is_left_alone_when_cpython_has_no_copy_under_that_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MT-176 R-1 (b), diff-review finding 1: a CPython that names its OpenSSL
+    `libssl-3.dll` (the runner's own build on CI) has nothing to repoint at, so
+    the entry is unchanged - not pointed at a file that does not exist, which
+    PyInstaller's COLLECT refuses."""
+    base = tmp_path / "cpython"
+    (base / "DLLs").mkdir(parents=True)
+    (base / "DLLs" / "libssl-3.dll").write_bytes(b"cpython")
+    monkeypatch.setattr("sys.base_prefix", str(base))
+    ssl_entry, other_entry = _openssl_seed(tmp_path)
+
+    analysed, collected = _collected_binaries([ssl_entry, other_entry])
+
+    assert analysed[-2:] == [ssl_entry, other_entry]
+    assert collected == analysed
 
 
 def test_the_spec_bundles_every_cuda_runtime_dll_from_the_venv() -> None:

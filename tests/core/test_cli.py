@@ -57,6 +57,8 @@ import os
 import re
 import shutil
 import sqlite3
+import struct
+import zlib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -1535,6 +1537,102 @@ def test_an_undecodable_scan_is_still_refused_in_the_decode_line_not_the_read_li
     assert capsys.readouterr().err == (
         "mangatl-run: cannot decode page p2.png: not a readable image\n"
     )
+
+
+# -- MT-176: a scan whose header declares more pixels than Pillow will decode ---
+#
+# No seam: the file on disk is the whole arrangement (MT-176 C-3). It is the
+# 45-byte PNG the PLANNED pass measured: signature, an `IHDR` declaring
+# 20000x20000 (400,000,000 pixels, above Pillow's 178,956,970 refusal limit) and
+# an `IEND`. The `IEND` is load-bearing: without it Pillow refuses the file as
+# unidentified, an `OSError`, which the decode line already handles, and these
+# tests would pass before the fix. Standard error is compared as a whole string
+# (C-4): "one line", "names the file", "none of Pillow's text", "no traceback".
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    """Length, tag, data and the CRC-32 of tag and data, as `conftest._png_bytes`."""
+    return (
+        struct.pack(">I", len(data))
+        + tag
+        + data
+        + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    )
+
+
+def _png_declared_too_large() -> bytes:
+    """45 bytes: a PNG header declaring 20000x20000 8-bit RGB, and nothing to decode."""
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 20000, 20000, 8, 2, 0, 0, 0))
+        + _png_chunk(b"IEND", b"")
+    )
+    assert len(data) == 45, len(data)
+    return data
+
+
+def test_a_first_run_where_a_scan_is_declared_too_large_refuses_in_one_line_creating_nothing(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # MT-176 AC-1. `main` is called plainly: Pillow's `DecompressionBombError`
+    # out of it is the defect.
+    source_dir = _build_source(tmp_path, png_bytes)
+    (source_dir / "p2.png").write_bytes(_png_declared_too_large())
+    before = _snapshot(tmp_path)
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code == 1, f"a folder holding a too-large p2.png exited {code}"
+    assert capsys.readouterr().err == "mangatl-run: cannot decode page p2.png: image too large\n"
+    assert not project_dir_for(source_dir).exists(), "a project was created for a refused run"
+    assert not _output_dir_for(source_dir).exists(), "an output folder was made for a refused run"
+    assert _snapshot(tmp_path) == before, "a refused run changed the folder or created a file"
+    assert composition_root.models_dirs == [], (
+        f"the composition root was asked for the weights: {composition_root.models_dirs!r}"
+    )
+
+
+def test_a_rerun_with_a_scan_declared_too_large_refuses_in_the_same_line_and_keeps_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # MT-176 AC-2. The recorded `p3.png` is replaced on disk after a run to
+    # completion; the re-run must refuse at intake and leave the work alone.
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    before = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    # Non-vacuous: every page holds work for the refusal to keep.
+    for (filename, _w, _h), (regions, cleaned) in zip(_SOURCE_PAGES, before, strict=True):
+        assert regions > 0, f"the first run stored no region for {filename}"
+        assert cleaned is not None, f"the first run stored no cleaned image for {filename}"
+    assert composition_root.models_dirs == [models_dir], (
+        f"the first run did not ask the composition root once: {composition_root.models_dirs!r}"
+    )
+    (source_dir / _REPLACED).write_bytes(_png_declared_too_large())
+    capsys.readouterr()
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    assert code == 1, f"a re-run whose {_REPLACED} is declared too large exited {code}"
+    assert capsys.readouterr().err == (
+        f"mangatl-run: cannot decode page {_REPLACED}: image too large\n"
+    )
+    # Refused at intake, before the composition root is asked a second time.
+    assert composition_root.models_dirs == [models_dir], (
+        f"the refused re-run asked the composition root again: {composition_root.models_dirs!r}"
+    )
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran on a refused re-run"
+    after = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    assert after == before, "a page's regions or cleaned image changed on a refused re-run"
 
 
 # -- MT-036 AC-3: the run walks the stages the composition root built ----------

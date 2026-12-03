@@ -9,8 +9,10 @@ lives in `test_page.py` (`## Contract` PO-4). MT-169 adds two tests at the
 end that pin `sha256` over the whole file, on files where a prefix differs.
 
 Every fixture byte string used here is a plain `bytes` value from `conftest.py`
-or written inline; nothing here imports `PIL` -- Pillow is not a dependency
-during RED (`## Contract` PO-1) and does not arrive until GREEN.
+or written inline. When this file was written nothing here imported `PIL` --
+Pillow was not a dependency during that RED (`## Contract` PO-1). MT-176 adds
+the one import, for `Image.DecompressionBombError` as the refusal's cause; the
+fixtures it decodes are still built from bytes.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from mangatl.store.intake import PAGE_SUFFIXES, NoPagesFound, UnreadablePage, read_chapter
 
@@ -540,3 +543,67 @@ def test_two_scans_sharing_their_first_64_kib_get_different_hashes(tmp_path: Pat
 
     assert [page.filename for page in chapter.pages] == ["p1.png", "p2.png"]
     assert page_one.sha256 != page_two.sha256
+
+
+# -- MT-176: a scan whose header declares more pixels than Pillow will decode ---
+#
+# Pillow raises `DecompressionBombError` from `Image.open` above 178,956,970
+# pixels, after any format's header is parsed. It derives from `Exception`, not
+# `OSError`, so the decode handler does not take it today. Both files declare
+# 20000x20000 (400,000,000 pixels) and carry nothing to decode. The `jpg` case
+# is what makes "any format" a tested claim rather than a reading of Pillow's
+# source (MT-176 C-3).
+
+
+def _png_declared_too_large() -> bytes:
+    """45 bytes: signature, an `IHDR` declaring 20000x20000 8-bit RGB, an `IEND`.
+
+    The `IEND` is load-bearing: without it (33 bytes) Pillow raises
+    `UnidentifiedImageError`, an `OSError`, and the file is refused today by
+    the not-a-readable-image line, so the test would pass before the fix."""
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 20000, 20000, 8, 2, 0, 0, 0))
+        + _png_chunk(b"IEND", b"")
+    )
+    assert len(data) == 45, len(data)
+    return data
+
+
+def _jpeg_declared_too_large(jpeg: bytes) -> bytes:
+    """`jpeg` with its one baseline frame header (`FF C0`) declaring 20000x20000.
+
+    The frame header is marker (2), length (2), precision (1), height (2),
+    width (2): the four bytes from offset +5 are the height and the width."""
+    assert jpeg.count(b"\xff\xc0") == 1
+    sof = jpeg.index(b"\xff\xc0")
+    return jpeg[: sof + 5] + (20000).to_bytes(2, "big") * 2 + jpeg[sof + 9 :]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [pytest.param("p2.png", id="png"), pytest.param("p2.jpg", id="jpg")],
+)
+def test_a_scan_declared_too_large_to_decode_is_refused_naming_it(
+    tmp_path: Path, png_bytes: Callable[..., bytes], jpeg_7x3_bytes: bytes, name: str
+) -> None:
+    """MT-176 AC-1 at intake: `cannot decode page <filename>: image too large`,
+    fixed words with none of Pillow's text, Pillow's error kept as the cause."""
+    too_large = (
+        _png_declared_too_large()
+        if name.endswith(".png")
+        else _jpeg_declared_too_large(jpeg_7x3_bytes)
+    )
+    # Two scans that decode, one sorting before the refused one and one after.
+    (tmp_path / "p1.png").write_bytes(png_bytes(7, 3))
+    (tmp_path / name).write_bytes(too_large)
+    (tmp_path / "p3.png").write_bytes(png_bytes(7, 3))
+
+    with pytest.raises(UnreadablePage) as excinfo:
+        read_chapter(tmp_path)
+
+    assert str(excinfo.value) == f"cannot decode page {name}: image too large"
+    assert excinfo.value.filename == name
+    assert isinstance(excinfo.value.__cause__, Image.DecompressionBombError), repr(
+        excinfo.value.__cause__
+    )
