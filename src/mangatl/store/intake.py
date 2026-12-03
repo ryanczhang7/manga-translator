@@ -59,7 +59,9 @@ def read_chapter(source_dir: Path) -> Chapter:
     """Read `source_dir` as one chapter of pages, in filename order.
 
     Raises `NoPagesFound` if the folder holds no page scans, and
-    `UnreadablePage` if one of them cannot be read or cannot be decoded. Nothing inside
+    `UnreadablePage` if one of them cannot be read or cannot be decoded - a scan
+    whose header declares more pixels than Pillow will decode counts as one that
+    cannot be decoded ("image too large"). Nothing inside
     `source_dir` is created, modified or deleted.
     """
     names = [
@@ -86,6 +88,10 @@ def read_chapter(source_dir: Path) -> Chapter:
                 # only one of the three that rejects a corrupt body.
                 img.load()
                 width, height = img.size
+        except Image.DecompressionBombError as bomb_error:
+            raise UnreadablePage(
+                f"cannot decode page {filename}: image too large", filename=filename
+            ) from bomb_error
         except OSError as error:
             raise UnreadablePage(
                 f"cannot decode page {filename}: not a readable image", filename=filename
