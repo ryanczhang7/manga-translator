@@ -41,9 +41,11 @@ and emptied first - "overwritten on each bake" (`architecture.md` §5), which is
 also how a page that no longer exists is removed. Each page goes to a `.part`
 temp inside the output folder and is renamed onto its name with `os.replace`,
 called as an attribute of `os` so a test patching it reaches this call. The temp
-is removed in a `finally`. Any exception after the scans are read propagates
-unwrapped: no report is returned for a failed bake, and what was written before
-it stays whole.
+is removed in a `finally`. A failure to empty, make or write the output folder
+is raised as `OutputNotWritable` naming the page or the folder with the
+system's reason (MT-178 C-1); any other exception after the scans are read
+propagates unwrapped. Either way no report is returned for a failed bake, and
+what was written before it stays whole.
 
 The source folder is only ever read (AC-7).
 
@@ -87,6 +89,7 @@ __all__ = [
     "BakePreview",
     "BakeReport",
     "LineRef",
+    "OutputNotWritable",
     "bake_chapter",
     "output_dir_for",
     "preview_bake",
@@ -150,6 +153,14 @@ class BakePreview:
     overflowing: tuple[LineRef, ...]
 
 
+class OutputNotWritable(Exception):
+    """The output folder, or a page in it, could not be emptied or written."""
+
+    def __init__(self, message: str, *, path: Path) -> None:
+        super().__init__(message)
+        self.path = path
+
+
 def output_dir_for(source_dir: Path) -> Path:
     """The folder a chapter bakes into: `<source>_en`, beside the source."""
     return source_dir.with_name(source_dir.name + _OUTPUT_SUFFIX)
@@ -205,8 +216,10 @@ def bake_chapter(project: Project, output_dir: Path) -> BakeReport:
     Every scan is read once, in reading order, before the output folder is
     touched (MT-177 PO-2): a scan that cannot be read raises `UnreadablePage`
     naming it, with the read's `OSError` as its cause, and nothing is created,
-    removed or written. Any later exception - an `OSError` writing a page, a
-    `MissingGlyph` - propagates unwrapped, after the folder has been emptied.
+    removed or written. An `OSError` emptying, making or writing the output
+    folder raises `OutputNotWritable` naming the page or the folder, with the
+    `OSError` as its cause (MT-178 C-1). Any other later exception - a
+    `MissingGlyph`, a scan that does not decode - propagates unwrapped.
 
     The faces are resolved once, before anything is written, and letter every
     page and region (MT-027 AC-8); a configured font folder that cannot be
@@ -218,9 +231,12 @@ def bake_chapter(project: Project, output_dir: Path) -> BakeReport:
     source_dir = project.chapter.source_dir
     pages = project.pages()
     scans = _read_scans(source_dir, pages)
-    if output_dir.exists():
-        shutil.rmtree(output_dir)
-    output_dir.mkdir(parents=True)
+    try:
+        if output_dir.exists():
+            shutil.rmtree(output_dir)
+        output_dir.mkdir(parents=True)
+    except OSError as write_error:
+        raise _not_writable(output_dir, None, write_error) from write_error
 
     written = regions_empty = unreviewed = uncleaned = 0
     for page in pages:
@@ -244,7 +260,10 @@ def bake_chapter(project: Project, output_dir: Path) -> BakeReport:
                 [interior for _, interior, _ in set_blocks],
                 page.filename,
             )
-        _write_atomically(output_dir / page.filename, payload)
+        try:
+            _write_atomically(output_dir / page.filename, payload)
+        except OSError as write_error:
+            raise _not_writable(output_dir, page.filename, write_error) from write_error
         written += 1
 
     return BakeReport(
@@ -272,6 +291,29 @@ def _read_scans(source_dir: Path, pages: Sequence[Page]) -> dict[str, bytes]:
                 f"cannot read page {page.filename}: {reason}", filename=page.filename
             ) from read_error
     return scans
+
+
+def _not_writable(output_dir: Path, page_name: str | None, error: OSError) -> OutputNotWritable:
+    """The one line for a failure to empty or write `output_dir` (MT-178 C-1).
+
+    While a page is written its name comes from the loop, never from the error,
+    which names the `.part` temp. While the folder is emptied or made, a
+    filename inside `output_dir` gives the page line naming its base name;
+    the folder itself, no filename, or one elsewhere gives the folder line.
+    """
+    if page_name is None and isinstance(error.filename, str):
+        failed = Path(error.filename)
+        if output_dir in failed.parents:
+            page_name = failed.name
+    # MT-175's rule: the system's own reason, never `str(error)` when there is one.
+    reason = error.strerror if error.strerror is not None else str(error)
+    if page_name is None:
+        return OutputNotWritable(
+            f"cannot write output folder {output_dir.name}: {reason}", path=output_dir
+        )
+    return OutputNotWritable(
+        f"cannot write output page {page_name}: {reason}", path=output_dir / page_name
+    )
 
 
 def _resolve_faces() -> FaceResolution:

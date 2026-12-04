@@ -92,7 +92,7 @@ from mangatl.domain.glossary import (
     UnknownContextMode,
     context_mode,
 )
-from mangatl.pipeline.bake import bake_chapter
+from mangatl.pipeline.bake import OutputNotWritable, bake_chapter
 from mangatl.pipeline.batch import collect_volume
 from mangatl.pipeline.runner import BUDGET, READING, RUN_FINISHED, TRANSLATING, run_chapter
 from mangatl.store.batch import pending_jobs
@@ -318,7 +318,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _fail(f"run aborted: {outcome.aborted_reason}")
         try:
             report = bake_chapter(project, output_dir)
-        except UnreadablePage as error:
+        except (UnreadablePage, OutputNotWritable) as error:
             return _fail(str(error))
 
     # MT-021 C-7: one line, the report's counts, and no page filename in it.
