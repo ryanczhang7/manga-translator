@@ -898,6 +898,34 @@ def test_a_baked_page_that_cannot_be_removed_fails_the_bake_naming_it_with_the_s
     assert excinfo.value.__cause__ is error, "the system's error is not the refusal's cause"
 
 
+def test_an_emptying_failure_that_names_no_file_fails_the_bake_naming_the_folder(
+    four_inked: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MT-178 R-1: `shutil.rmtree` on a junction raises an error with no
+    # `filename` and no `strerror`; the line names the folder, with the
+    # error's own text, never a crash on the missing filename.
+    source_dir, names = four_inked
+    output_dir = world.output_dir_for(source_dir)
+    with _open(source_dir) as project:
+        bake_chapter(project, output_dir)
+    # Non-vacuous: a re-bake, so the output folder exists and must be emptied.
+    assert world.contents(output_dir) == sorted(names)
+    error = OSError("Cannot call rmtree on a symbolic link")
+    assert error.filename is None and error.strerror is None
+
+    with _open(source_dir) as project, monkeypatch.context() as patch:
+        _fail_the_emptying_of(patch, output_dir, error)
+        with pytest.raises(Exception) as excinfo:
+            bake_chapter(project, output_dir)
+
+    _assert_output_not_writable(
+        excinfo.value,
+        "cannot write output folder scans_en: Cannot call rmtree on a symbolic link",
+        output_dir,
+    )
+    assert excinfo.value.__cause__ is error, "the system's error is not the refusal's cause"
+
+
 def test_a_page_that_cannot_be_written_fails_the_bake_naming_the_page_not_the_temp_file(
     eight_pages: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
