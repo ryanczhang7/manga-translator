@@ -58,6 +58,7 @@ import re
 import shutil
 import sqlite3
 import struct
+import sys
 import zlib
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -1661,6 +1662,200 @@ def test_a_first_run_whose_scan_turns_unreadable_at_the_bake_refuses_in_one_line
     assert _snapshot(source_dir) == chapter_before, (
         "the refused first run changed the chapter folder"
     )
+
+
+# -- MT-178: an output folder the run cannot empty or write -------------------
+#
+# Each case reaches the bake through `main` and makes the output folder fail
+# the way C-5 names: a held page through `shutil.rmtree`, replaced for the
+# output folder only; a page that cannot be written through `os.replace`, for
+# a rename onto one page of the output folder only; a file at the folder's
+# path for real. Each patch lives only around the `main` call. Standard error
+# is compared as a whole string, newline included (C-6): "one line", "names
+# the file", "no errno, no path, no class name" and "no traceback" at once.
+
+#: The sentence Windows gives for a file another process holds open, as AC-1
+#: quotes it (measured at filing and again on 2026-12-04; settled).
+_HELD_REASON = "The process cannot access the file because it is being used by another process"
+
+
+def _fail_the_emptying_of(patch: pytest.MonkeyPatch, output_dir: Path, error: OSError) -> None:
+    """`shutil.rmtree(output_dir)` raises `error` and removes nothing - what a
+    held page does on Windows, where the filing measured this shape; any other
+    path is removed by the original."""
+    original = shutil.rmtree
+
+    def rmtree(path: str | Path, *args: object, **kwargs: object) -> None:
+        if Path(path) == output_dir:
+            raise error
+        original(path, *args, **kwargs)
+
+    patch.setattr(shutil, "rmtree", rmtree)
+
+
+def _fail_the_write_of(patch: pytest.MonkeyPatch, page: Path) -> list[OSError]:
+    """A rename onto `page` raises the measured real failed write's shape
+    (`PermissionError`, `errno` 13, `Permission denied`, the `.part` path);
+    every other rename is as usual. Returns the errors raised."""
+    original = os.replace
+    raised: list[OSError] = []
+
+    def replace(src: str | Path, dst: str | Path) -> None:
+        if Path(dst) == page:
+            raised.append(PermissionError(13, "Permission denied", str(src)))
+            raise raised[-1]
+        original(src, dst)
+
+    patch.setattr(os, "replace", replace)
+    return raised
+
+
+def _what_rmtree_says_for_a_file(scratch: Path) -> str:
+    """The system's own reason for `shutil.rmtree` on a file, read here rather
+    than written out (C-4), with AC-3's sentence asserted where it is quoted."""
+    probe = scratch / "probe-not-a-folder"
+    probe.write_bytes(b"a file, not a folder\n")
+    try:
+        shutil.rmtree(probe)
+    except OSError as error:
+        reason = error.strerror
+    else:
+        pytest.fail("shutil.rmtree removed a file without complaint")
+    finally:
+        probe.unlink(missing_ok=True)
+    assert isinstance(reason, str) and reason, f"rmtree on a file gave no reason: {reason!r}"
+    if sys.platform == "win32":
+        # AC-3's Windows line; without this it is pinned only against itself.
+        assert reason == "The directory name is invalid"
+    return reason
+
+
+def test_a_rerun_with_a_baked_page_held_open_refuses_in_one_line_and_keeps_the_work(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # MT-178 AC-1. The held page's error carries `[WinError 32]` and the full
+    # path in `str()`, so a line built from it shows both.
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    first_out = capsys.readouterr().out
+    # The needle below is shown able to match: the finished run printed it once.
+    assert len(_summary_lines(first_out)) == 1, f"the first run's summary: {first_out!r}"
+    output_dir = _output_dir_for(source_dir)
+    held = output_dir / "p3.png"
+    held_before = _sha256_of(held)
+    chapter_before = _snapshot(source_dir)
+    work_before = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    # Non-vacuous: stored work on every page, to keep.
+    for (filename, _w, _h), (regions, cleaned) in zip(_SOURCE_PAGES, work_before, strict=True):
+        assert regions > 0, f"the first run stored no region for {filename}"
+        assert cleaned is not None, f"the first run stored no cleaned image for {filename}"
+
+    with monkeypatch.context() as patch:
+        _fail_the_emptying_of(patch, output_dir, PermissionError(13, _HELD_REASON, str(held), 32))
+        code = main([str(source_dir), "--models", str(models_dir)])
+
+    captured = capsys.readouterr()
+    assert code == 1, f"a re-run with p3.png held open exited {code}"
+    assert captured.err == f"mangatl-run: cannot write output page p3.png: {_HELD_REASON}\n"
+    assert _summary_lines(captured.out) == [], (
+        f"a refused run printed its summary: {captured.out!r}"
+    )
+    assert _sha256_of(held) == held_before, "the held page changed"
+    after = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    assert after == work_before, "a page's regions or cleaned image changed on a refused re-run"
+    assert _snapshot(source_dir) == chapter_before, "the refused re-run changed the chapter folder"
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran again on the re-run"
+
+
+def test_a_run_whose_page_cannot_be_written_refuses_in_one_line_naming_the_page(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # MT-178 AC-2. A re-run of a finished chapter, so "stored work as it was"
+    # has work to compare and "the pages before it whole" has the first run's
+    # bytes to compare against (no stage runs again, so the bake is the same).
+    source_dir, stage, first_output = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    capsys.readouterr()
+    output_dir = _output_dir_for(source_dir)
+    chapter_before = _snapshot(source_dir)
+    work_before = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    for (filename, _w, _h), (regions, cleaned) in zip(_SOURCE_PAGES, work_before, strict=True):
+        assert regions > 0, f"the first run stored no region for {filename}"
+        assert cleaned is not None, f"the first run stored no cleaned image for {filename}"
+
+    with monkeypatch.context() as patch:
+        raised = _fail_the_write_of(patch, output_dir / "p3.png")
+        code = main([str(source_dir), "--models", str(models_dir)])
+
+    captured = capsys.readouterr()
+    # Non-vacuous: the injected failure fired, once, naming the temp file.
+    assert [Path(str(e.filename)).name for e in raised] == ["p3.png.part"], raised
+    assert code == 1, f"a run whose p3.png could not be written exited {code}"
+    assert captured.err == "mangatl-run: cannot write output page p3.png: Permission denied\n"
+    assert _summary_lines(captured.out) == [], (
+        f"a refused run printed its summary: {captured.out!r}"
+    )
+    assert _contents(output_dir) == ["p1.png", "p2.png"], (
+        "the output folder holds a partial page or a temp file"
+    )
+    assert {n: _sha256_of(output_dir / n) for n in ("p1.png", "p2.png")} == {
+        n: first_output[n] for n in ("p1.png", "p2.png")
+    }, "a page written before the failure is not whole"
+    after = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    assert after == work_before, "a page's regions or cleaned image changed on a refused run"
+    assert _snapshot(source_dir) == chapter_before, "the refused run changed the chapter folder"
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran again on the re-run"
+
+
+def test_a_run_with_a_file_at_the_output_folders_path_refuses_in_one_line_naming_the_folder(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # MT-178 AC-3. Real, on a first run: no seam.
+    stage = _DerivingStage(png_bytes, one_bit_png)
+    composition_root.reading = (stage,)
+    source_dir = _build_source(tmp_path, png_bytes)
+    chapter_before = _snapshot(source_dir)
+    reason = _what_rmtree_says_for_a_file(tmp_path)
+    output_dir = _output_dir_for(source_dir)
+    output_dir.write_bytes(b"not the output folder\n")
+    file_before = _sha256_of(output_dir)
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    captured = capsys.readouterr()
+    assert code == 1, f"a run with a file at scans_en exited {code}"
+    assert captured.err == f"mangatl-run: cannot write output folder scans_en: {reason}\n"
+    assert _summary_lines(captured.out) == [], (
+        f"a refused run printed its summary: {captured.out!r}"
+    )
+    assert output_dir.is_file(), "the file at the output folder's path is gone"
+    assert _sha256_of(output_dir) == file_before, "the file at the output folder's path changed"
+    assert project_dir_for(source_dir).is_dir(), "the refused run kept no project"
+    assert stage.ran == [0, 1, 2, 3], f"the stage ran on {stage.ran!r}"
+    for ordinal, (filename, _w, _h) in enumerate(_SOURCE_PAGES):
+        regions, cleaned = _stored_work(source_dir, ordinal)
+        assert regions > 0, f"the refused run kept no region for {filename}"
+        assert cleaned is not None, f"the refused run kept no cleaned image for {filename}"
+    assert _snapshot(source_dir) == chapter_before, "the refused run changed the chapter folder"
 
 
 # -- MT-176: a scan whose header declares more pixels than Pillow will decode ---
