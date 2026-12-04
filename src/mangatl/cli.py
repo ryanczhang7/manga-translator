@@ -316,7 +316,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if outcome.pages_done == len(filenames):
                 return _fail(_pass_failure(outcome.aborted_reason))
             return _fail(f"run aborted: {outcome.aborted_reason}")
-        report = bake_chapter(project, output_dir)
+        try:
+            report = bake_chapter(project, output_dir)
+        except UnreadablePage as error:
+            return _fail(str(error))
 
     # MT-021 C-7: one line, the report's counts, and no page filename in it.
     print(
