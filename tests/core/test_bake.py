@@ -682,6 +682,24 @@ def test_a_scan_that_cannot_be_read_fails_the_bake_naming_it_with_the_systems_re
     assert excinfo.value.__cause__ is error, "the system's error is not the refusal's cause"
 
 
+def test_a_scan_whose_read_error_has_no_system_reason_fails_the_bake_with_the_errors_text(
+    four_inked: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MT-177 AC-1/C-1 (R-1), the reason rule's other half: an error with no
+    # `strerror` gives its own text, never `None`. Compared whole.
+    source_dir, _ = four_inked
+    error = OSError("the disk said no")
+
+    with _open(source_dir) as project, monkeypatch.context() as patch:
+        _fail_the_read_of(patch, source_dir / _LOCKED, error)
+        with pytest.raises(UnreadablePage) as excinfo:
+            bake_chapter(project, world.output_dir_for(source_dir))
+
+    assert str(excinfo.value) == f"cannot read page {_LOCKED}: the disk said no"
+    assert excinfo.value.filename == _LOCKED
+    assert excinfo.value.__cause__ is error, "the system's error is not the refusal's cause"
+
+
 def test_a_bake_refused_for_an_unreadable_scan_leaves_the_previous_output_as_it_was(
     four_inked: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
