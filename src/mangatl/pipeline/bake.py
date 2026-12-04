@@ -31,13 +31,19 @@ ring, the polygon's fill covers the holes in a mask, and the interior is where
 the English was fitted. Ink is clipped to it, so an overflowed block never
 reaches the art.
 
+**Every scan is read first** (MT-177 PO-2): once each, before the output
+folder is touched, so a scan that cannot be read is refused as
+`UnreadablePage` with the previous output left as it was, or no output folder
+made at all.
+
 **Written atomically, kept from MT-006.** The output folder is created if absent
 and emptied first - "overwritten on each bake" (`architecture.md` §5), which is
 also how a page that no longer exists is removed. Each page goes to a `.part`
 temp inside the output folder and is renamed onto its name with `os.replace`,
 called as an attribute of `os` so a test patching it reaches this call. The temp
-is removed in a `finally`. Any exception propagates unwrapped: no report is
-returned for a failed bake, and what was written before it stays whole.
+is removed in a `finally`. Any exception after the scans are read propagates
+unwrapped: no report is returned for a failed bake, and what was written before
+it stays whole.
 
 The source folder is only ever read (AC-7).
 
@@ -65,7 +71,9 @@ from PIL import Image
 from mangatl.app_paths import settings_path
 from mangatl.clean.mask import erase_mask, source_grey
 from mangatl.domain.line import Line, effective_text
+from mangatl.domain.page import Page
 from mangatl.domain.region import RawRegion, included
+from mangatl.store.intake import UnreadablePage
 from mangatl.store.lines import read_review_lines
 from mangatl.store.project import Project
 from mangatl.store.settings import lettering_font_dir
@@ -192,7 +200,13 @@ def bake_chapter(project: Project, output_dir: Path) -> BakeReport:
 
     `unreviewed_lines` counts every `proposed` line in the chapter;
     `regions_empty` counts regions left without text on pages actually baked
-    (C-4, PO-6). Exceptions - an `OSError`, a `MissingGlyph` - propagate.
+    (C-4, PO-6).
+
+    Every scan is read once, in reading order, before the output folder is
+    touched (MT-177 PO-2): a scan that cannot be read raises `UnreadablePage`
+    naming it, with the read's `OSError` as its cause, and nothing is created,
+    removed or written. Any later exception - an `OSError` writing a page, a
+    `MissingGlyph` - propagates unwrapped, after the folder has been emptied.
 
     The faces are resolved once, before anything is written, and letter every
     page and region (MT-027 AC-8); a configured font folder that cannot be
@@ -201,17 +215,19 @@ def bake_chapter(project: Project, output_dir: Path) -> BakeReport:
     """
     resolution = _resolve_faces()
     faces = resolution.faces
+    source_dir = project.chapter.source_dir
+    pages = project.pages()
+    scans = _read_scans(source_dir, pages)
     if output_dir.exists():
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True)
 
-    source_dir = project.chapter.source_dir
     written = regions_empty = unreviewed = uncleaned = 0
-    for page in project.pages():
+    for page in pages:
         page_regions = project.read_regions(page.ordinal)
         lines = read_review_lines(project, page.ordinal)
         unreviewed += sum(1 for line in lines if line is not None and line.status == "proposed")
-        payload = (source_dir / page.filename).read_bytes()
+        payload = scans[page.filename]
         cleaned = project.read_cleaned(page.ordinal) if page_regions else None
         if page_regions and cleaned is None:
             uncleaned += 1
@@ -240,6 +256,22 @@ def bake_chapter(project: Project, output_dir: Path) -> BakeReport:
         font_fallback=resolution.fallback,
         font_detail=resolution.detail,
     )
+
+
+def _read_scans(source_dir: Path, pages: Sequence[Page]) -> dict[str, bytes]:
+    """Every page's scan, read once, before the output folder is touched."""
+    scans: dict[str, bytes] = {}
+    for page in pages:
+        try:
+            scans[page.filename] = (source_dir / page.filename).read_bytes()
+        except OSError as read_error:
+            # MT-175's rule, repeated from `store/intake.py`: the system's own
+            # reason, never `str(error)` when there is one.
+            reason = read_error.strerror if read_error.strerror is not None else str(read_error)
+            raise UnreadablePage(
+                f"cannot read page {page.filename}: {reason}", filename=page.filename
+            ) from read_error
+    return scans
 
 
 def _resolve_faces() -> FaceResolution:
