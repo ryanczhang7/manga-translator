@@ -59,7 +59,7 @@ from mangatl.domain.line import effective_text
 from mangatl.domain.page import order_filenames
 from mangatl.domain.region import RawRegion
 from mangatl.pipeline.bake import BakeReport, bake_chapter
-from mangatl.store.intake import read_chapter
+from mangatl.store.intake import UnreadablePage, read_chapter
 from mangatl.store.lines import read_review_lines
 from mangatl.store.project import Project, create_project, open_project, project_dir_for
 from mangatl.typeset.fit import TypesetBlock, typeset
@@ -621,6 +621,137 @@ def test_a_second_bake_removes_a_stale_page_and_replaces_rather_than_merges(
 
     assert world.contents(output_dir) == sorted(names)
     assert {n: world.sha256_of(output_dir / n) for n in names} == expected
+
+
+# -- MT-177: a scan that turns unreadable between intake and the bake ----------
+#
+# The seam is MT-175's (MT-177 C-5): `pathlib.Path.read_bytes` replaced so that
+# it raises the given error for one named scan and calls the original for every
+# other path, live only around the `bake_chapter` call - `world.sha256_of` and
+# `world.contents` read the folder themselves. Opening a stored project reads
+# no scan, so here nothing more is needed. The two errors are the shapes MT-175
+# measured with real Windows locks, and nothing else.
+
+#: The page every MT-177 bake case makes unreadable: not the first, so that a
+#: bake that empties the folder and then reads has written pages to lose.
+_LOCKED = "p3.png"
+
+_BYTE_RANGE_LOCK = "byte-range-lock"
+_SHARING_VIOLATION = "sharing-violation"
+
+
+def _lock_error(shape: str, path: Path) -> PermissionError:
+    """MT-175's two measured shapes: the byte-range lock carries no filename;
+    the sharing violation carries the full path, so a message built from
+    `str(error)` would show `[Errno 13]` and the path."""
+    if shape == _BYTE_RANGE_LOCK:
+        return PermissionError(13, "Permission denied")
+    return PermissionError(13, "Permission denied", str(path))
+
+
+def _fail_the_read_of(patch: pytest.MonkeyPatch, target: Path, error: OSError) -> None:
+    """Make `target.read_bytes()` raise `error`; every other path reads as usual."""
+    original = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self == target:
+            raise error
+        return original(self)
+
+    patch.setattr(Path, "read_bytes", read_bytes)
+
+
+@pytest.mark.parametrize("shape", [_BYTE_RANGE_LOCK, _SHARING_VIOLATION])
+def test_a_scan_that_cannot_be_read_fails_the_bake_naming_it_with_the_systems_reason(
+    four_inked: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    # MT-177 AC-1/AC-2, the bake's half of "the line": the message `main`
+    # prints after `mangatl-run: `. Compared whole, so it is also "no errno, no
+    # path, no class name".
+    source_dir, _ = four_inked
+    locked = source_dir / _LOCKED
+    error = _lock_error(shape, locked)
+
+    with _open(source_dir) as project, monkeypatch.context() as patch:
+        _fail_the_read_of(patch, locked, error)
+        with pytest.raises(UnreadablePage) as excinfo:
+            bake_chapter(project, world.output_dir_for(source_dir))
+
+    assert str(excinfo.value) == f"cannot read page {_LOCKED}: Permission denied"
+    assert excinfo.value.filename == _LOCKED
+    assert excinfo.value.__cause__ is error, "the system's error is not the refusal's cause"
+
+
+def test_a_bake_refused_for_an_unreadable_scan_leaves_the_previous_output_as_it_was(
+    four_inked: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MT-177 AC-1, the output folder's half. Any refusal of the second bake is
+    # accepted here - the exception's type is the test above's business - so
+    # that on code that empties the folder and then reads, this fails on the
+    # folder and not on the type.
+    source_dir, names = four_inked
+    output_dir = world.output_dir_for(source_dir)
+    with _open(source_dir) as project:
+        bake_chapter(project, output_dir)
+    before = {n: world.sha256_of(output_dir / n) for n in world.contents(output_dir)}
+    # Non-vacuous: there is a whole previous output to keep.
+    assert sorted(before) == sorted(names), f"the first bake wrote {sorted(before)!r}"
+
+    with _open(source_dir) as project, monkeypatch.context() as patch:
+        _fail_the_read_of(
+            patch, source_dir / _LOCKED, _lock_error(_SHARING_VIOLATION, source_dir / _LOCKED)
+        )
+        with pytest.raises((UnreadablePage, PermissionError)):
+            bake_chapter(project, output_dir)
+
+    after = {n: world.sha256_of(output_dir / n) for n in world.contents(output_dir)}
+    assert after == before, "a bake refused for an unreadable scan changed the previous output"
+
+
+def test_a_bake_refused_for_an_unreadable_scan_creates_no_output_folder(
+    four_inked: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MT-177 AC-2, the output folder's half: a chapter never baked has no
+    # output folder, and a refused bake does not make one. Any refusal is
+    # accepted, as above.
+    source_dir, _ = four_inked
+    output_dir = world.output_dir_for(source_dir)
+    assert not output_dir.exists(), "the fixture already has an output folder"
+
+    with _open(source_dir) as project, monkeypatch.context() as patch:
+        _fail_the_read_of(
+            patch, source_dir / _LOCKED, _lock_error(_BYTE_RANGE_LOCK, source_dir / _LOCKED)
+        )
+        with pytest.raises((UnreadablePage, PermissionError)):
+            bake_chapter(project, output_dir)
+
+    assert not output_dir.exists(), (
+        f"a refused first bake left an output folder holding {world.contents(output_dir)!r}"
+    )
+
+
+def test_a_bake_reads_each_scan_exactly_once(
+    four_inked: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MT-177 C-1 (PO-2, option 1): every scan is read once, in reading order,
+    # and the page is baked from those bytes. The only test here that tells
+    # option 1 from option 2 (check every scan, then read each again). PASSES
+    # ON ARRIVAL - today's bake reads each scan once, in its loop - and is
+    # earned at GATES by DV-3 (the second read put back).
+    source_dir, names = four_inked
+    reads: list[Path] = []
+    original = Path.read_bytes
+
+    def counting_read_bytes(self: Path) -> bytes:
+        if self.parent == source_dir:
+            reads.append(self)
+        return original(self)
+
+    with _open(source_dir) as project, monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", counting_read_bytes)
+        bake_chapter(project, world.output_dir_for(source_dir))
+
+    assert reads == [source_dir / n for n in names], f"the bake read the scans as {reads!r}"
 
 
 # -- AC-6 and AC-8: empty regions, unreviewed lines, and the report ------------

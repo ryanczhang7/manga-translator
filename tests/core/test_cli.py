@@ -1539,6 +1539,130 @@ def test_an_undecodable_scan_is_still_refused_in_the_decode_line_not_the_read_li
     )
 
 
+# -- MT-177: a scan that reads at intake and not at the bake -------------------
+#
+# The scan must read at intake, at a re-run's refresh and in the stage, and
+# fail only at the bake (MT-177 C-5). So `mangatl.cli.bake_chapter` is wrapped:
+# the wrapper installs MT-175's failing read and then calls the real bake. That
+# names the moment exactly and does not depend on how many reads come before
+# it. Both patches live only around the `main` call. Standard error is compared
+# as a whole string, newline included (C-6).
+
+#: MT-021 C-7's summary line, anchored at both ends. Shown to match a real
+#: run's line before it is used to show a refused run printed none.
+_PAGES_WRITTEN = re.compile(r"\d+ pages written to .+; \d+ regions left empty; .+")
+
+
+def _fail_the_read_at_the_bake(patch: pytest.MonkeyPatch, target: Path, error: OSError) -> None:
+    """From the moment `main` calls the bake, `target.read_bytes()` raises
+    `error`; every read before it, and of every other path, is as usual."""
+    from mangatl.pipeline.bake import BakeReport
+    from mangatl.pipeline.bake import bake_chapter as real_bake
+    from mangatl.store.project import Project
+
+    def bake_chapter(project: Project, output_dir: Path) -> BakeReport:
+        _fail_the_read_of(patch, target, error)
+        return real_bake(project, output_dir)
+
+    # `cli.py` calls the bake by the name it imported (C-5's seam).
+    patch.setattr("mangatl.cli.bake_chapter", bake_chapter)
+
+
+def _summary_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if _PAGES_WRITTEN.fullmatch(line)]
+
+
+def test_a_rerun_whose_scan_turns_unreadable_at_the_bake_refuses_in_one_line_and_keeps_the_output(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # MT-177 AC-1. The sharing-violation shape: the error carries the full
+    # path, so a line built from `str(error)` shows `[Errno 13]` and the path.
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    first_out = capsys.readouterr().out
+    # The needle below is shown able to match: the finished run printed it once.
+    assert len(_summary_lines(first_out)) == 1, f"the first run's summary: {first_out!r}"
+    output_dir = _output_dir_for(source_dir)
+    output_before = _snapshot(output_dir)
+    chapter_before = _snapshot(source_dir)
+    work_before = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    # Non-vacuous: a whole baked output, and stored work on every page, to keep.
+    assert sorted(output_before) == _FILENAMES, f"the first run's output: {output_before!r}"
+    for (filename, _w, _h), (regions, cleaned) in zip(_SOURCE_PAGES, work_before, strict=True):
+        assert regions > 0, f"the first run stored no region for {filename}"
+        assert cleaned is not None, f"the first run stored no cleaned image for {filename}"
+    locked = source_dir / _REPLACED
+
+    with monkeypatch.context() as patch:
+        _fail_the_read_at_the_bake(
+            patch, locked, PermissionError(13, "Permission denied", str(locked))
+        )
+        code = main([str(source_dir), "--models", str(models_dir)])
+
+    captured = capsys.readouterr()
+    assert code == 1, f"a re-run whose {_REPLACED} turned unreadable at the bake exited {code}"
+    assert captured.err == f"mangatl-run: cannot read page {_REPLACED}: Permission denied\n"
+    assert _summary_lines(captured.out) == [], (
+        f"a refused run printed its summary: {captured.out!r}"
+    )
+    assert _snapshot(output_dir) == output_before, "the refused re-run changed the output folder"
+    after = [_stored_work(source_dir, ordinal) for ordinal in range(len(_SOURCE_PAGES))]
+    assert after == work_before, "a page's regions or cleaned image changed on a refused re-run"
+    assert _snapshot(source_dir) == chapter_before, "the refused re-run changed the chapter folder"
+    assert stage.ran[len(_SOURCE_PAGES) :] == [], "a stage ran again on the re-run"
+
+
+def test_a_first_run_whose_scan_turns_unreadable_at_the_bake_refuses_in_one_line_making_no_output(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # MT-177 AC-2. The byte-range-lock shape: no filename on the error, so only
+    # the bake can know which page it was.
+    stage = _DerivingStage(png_bytes, one_bit_png)
+    composition_root.reading = (stage,)
+    source_dir = _build_source(tmp_path, png_bytes)
+    chapter_before = _snapshot(source_dir)
+
+    with monkeypatch.context() as patch:
+        _fail_the_read_at_the_bake(
+            patch, source_dir / "p2.png", PermissionError(13, "Permission denied")
+        )
+        code = main([str(source_dir), "--models", str(models_dir)])
+
+    captured = capsys.readouterr()
+    assert code == 1, f"a first run whose p2.png turned unreadable at the bake exited {code}"
+    assert captured.err == "mangatl-run: cannot read page p2.png: Permission denied\n"
+    assert _summary_lines(captured.out) == [], (
+        f"a refused run printed its summary: {captured.out!r}"
+    )
+    output_dir = _output_dir_for(source_dir)
+    assert not output_dir.exists(), (
+        f"a refused first run left an output folder holding {_contents(output_dir)!r}"
+    )
+    assert project_dir_for(source_dir).is_dir(), "the refused first run kept no project"
+    assert stage.ran == [0, 1, 2, 3], f"the stage ran on {stage.ran!r}"
+    assert _page_statuses(source_dir) == [PAGE_DONE] * len(_SOURCE_PAGES)
+    for ordinal, (filename, _w, _h) in enumerate(_SOURCE_PAGES):
+        regions, cleaned = _stored_work(source_dir, ordinal)
+        assert regions > 0, f"the refused first run kept no region for {filename}"
+        assert cleaned is not None, f"the refused first run kept no cleaned image for {filename}"
+    assert _snapshot(source_dir) == chapter_before, (
+        "the refused first run changed the chapter folder"
+    )
+
+
 # -- MT-176: a scan whose header declares more pixels than Pillow will decode ---
 #
 # No seam: the file on disk is the whole arrangement (MT-176 C-3). It is the
