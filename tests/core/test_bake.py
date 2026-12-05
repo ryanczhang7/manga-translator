@@ -39,6 +39,8 @@ from __future__ import annotations
 import dataclasses
 import math
 import os
+import shutil
+import sys
 from collections.abc import Callable, Sequence
 from io import BytesIO
 from pathlib import Path
@@ -114,15 +116,51 @@ def _expected_blocks(project: Project, ordinal: int) -> list[TypesetBlock]:
     return blocks
 
 
-def _fail_replace_onto(target: str) -> Callable[..., None]:
+def _fail_replace_onto(
+    target: str, error: Callable[[str | Path, str | Path], OSError] | None = None
+) -> Callable[..., None]:
+    """`os.replace`, failing for a rename onto `target`. The error raised is
+    `error(src, dst)` when given (MT-178), else an `_InjectedWriteFailure`."""
     real_replace = os.replace
 
     def replace(src: str | Path, dst: str | Path) -> None:
         if Path(dst).name == target:
+            if error is not None:
+                raise error(src, dst)
             raise _InjectedWriteFailure(f"injected failure renaming onto {dst}")
         real_replace(src, dst)
 
     return replace
+
+
+def _assert_output_not_writable(error: BaseException, message: str, path: Path) -> None:
+    """MT-178 C-1: `error` is the bake's `OutputNotWritable`, carrying `message`
+    whole and `path`. The class is reached by name after the call, never as the
+    argument of `pytest.raises` (C-4's amendment): until GREEN it does not
+    exist, and a missing attribute would be red before the bake had run."""
+    assert type(error).__name__ == "OutputNotWritable", (
+        f"the bake raised {type(error).__name__}: {error}, not OutputNotWritable"
+    )
+    assert type(error) is getattr(bake_module, "OutputNotWritable", None), (
+        "the refusal is not mangatl.pipeline.bake.OutputNotWritable"
+    )
+    assert "OutputNotWritable" in bake_module.__all__, "OutputNotWritable is not exported"
+    assert str(error) == message
+    assert getattr(error, "path", None) == path, (
+        f"the refusal's path: {getattr(error, 'path', None)!r}"
+    )
+
+
+def _assert_refused_for_the_injected_write(error: BaseException) -> None:
+    """MT-178 C-3: a failed write leaves the bake as `OutputNotWritable` whose
+    cause is the injected failure. What the folder holds afterwards - the
+    guarantee MT-006 and MT-021 pinned - is asserted before this, unchanged."""
+    assert type(error).__name__ == "OutputNotWritable", (
+        f"a failed write left the bake as {type(error).__name__}: {error}, not OutputNotWritable"
+    )
+    assert isinstance(error.__cause__, _InjectedWriteFailure), (
+        f"the refusal's cause is {error.__cause__!r}, not the injected failure"
+    )
 
 
 @pytest.fixture
@@ -544,10 +582,11 @@ def test_a_rename_that_fails_on_page_seven_leaves_no_partial_page_and_no_temp_fi
     output_dir = world.output_dir_for(eight_pages)
     monkeypatch.setattr(os, "replace", _fail_replace_onto("p7.png"))
 
-    with _open(eight_pages) as project, pytest.raises(_InjectedWriteFailure):
+    with _open(eight_pages) as project, pytest.raises(Exception) as excinfo:
         bake_chapter(project, output_dir)
 
     assert world.contents(output_dir) == _EIGHT[:6]
+    _assert_refused_for_the_injected_write(excinfo.value)
 
 
 def test_the_pages_written_before_the_failure_are_whole(
@@ -557,12 +596,13 @@ def test_the_pages_written_before_the_failure_are_whole(
     output_dir = world.output_dir_for(eight_pages)
     monkeypatch.setattr(os, "replace", _fail_replace_onto("p7.png"))
 
-    with _open(eight_pages) as project, pytest.raises(_InjectedWriteFailure):
+    with _open(eight_pages) as project, pytest.raises(Exception) as excinfo:
         bake_chapter(project, output_dir)
 
     assert {n: world.sha256_of(output_dir / n) for n in _EIGHT[:6]} == {
         n: reference[n] for n in _EIGHT[:6]
     }
+    _assert_refused_for_the_injected_write(excinfo.value)
 
 
 def test_a_line_the_font_cannot_set_fails_the_bake_on_its_page_with_nothing_partial(
@@ -593,10 +633,11 @@ def test_a_failed_rename_onto_the_first_page_leaves_the_output_folder_empty(
     output_dir = world.output_dir_for(eight_pages)
     monkeypatch.setattr(os, "replace", _fail_replace_onto("p1.png"))
 
-    with _open(eight_pages) as project, pytest.raises(_InjectedWriteFailure):
+    with _open(eight_pages) as project, pytest.raises(Exception) as excinfo:
         bake_chapter(project, output_dir)
 
     assert world.contents(output_dir) == []
+    _assert_refused_for_the_injected_write(excinfo.value)
 
 
 # -- AC-5: the folder matches the chapter, not the last bake ------------------
@@ -772,6 +813,186 @@ def test_a_bake_reads_each_scan_exactly_once(
     assert reads == [source_dir / n for n in names], f"the bake read the scans as {reads!r}"
 
 
+# -- MT-178: an output folder the bake cannot empty or write ------------------
+#
+# The class is reached by name after the call (C-4's amendment): every case
+# catches `Exception` and `_assert_output_not_writable` checks the type, so in
+# RED each fails on the raw `OSError` the bake lets out, after the bake ran.
+# The message is compared whole: it is the line `main` prints after
+# `mangatl-run: `, so the comparison is also "no errno, no path, no class name".
+#
+# Seams (C-5): a held page through `shutil.rmtree`, replaced for the output
+# folder only and live only around the call; a failed write through
+# `os.replace`, as above; a file at the folder's path is real.
+
+#: The sentence Windows gives for a file another process holds open (filing,
+#: 2026-12-03; again with a second process and Paint, 2026-12-04). Settled.
+_HELD_REASON = "The process cannot access the file because it is being used by another process"
+
+#: AC-3's Windows sentence for `shutil.rmtree` on a file (measured, settled).
+_NOT_A_FOLDER_ON_WINDOWS = "The directory name is invalid"
+
+
+def _held_page_error(held: Path) -> PermissionError:
+    """The measured shape of a held page meeting `shutil.rmtree`: `errno` 13,
+    `winerror` 32, the sentence, and the held page's full path. `str()` of it
+    carries `[WinError 32]` and the path, so a message built from `str` shows."""
+    return PermissionError(13, _HELD_REASON, str(held), 32)
+
+
+def _fail_the_emptying_of(patch: pytest.MonkeyPatch, output_dir: Path, error: OSError) -> None:
+    """`shutil.rmtree(output_dir)` raises `error`, removing nothing; any other
+    path is removed by the original."""
+    original = shutil.rmtree
+
+    def rmtree(path: str | Path, *args: object, **kwargs: object) -> None:
+        if Path(path) == output_dir:
+            raise error
+        original(path, *args, **kwargs)
+
+    patch.setattr(shutil, "rmtree", rmtree)
+
+
+def _what_rmtree_says_for_a_file(scratch: Path) -> str:
+    """The system's own reason for `shutil.rmtree` on a file, read here rather
+    than written out, so the folder-line tests hold on any system (C-4)."""
+    probe = scratch / "probe-not-a-folder"
+    probe.write_bytes(b"a file, not a folder\n")
+    try:
+        shutil.rmtree(probe)
+    except OSError as error:
+        reason = error.strerror
+    else:
+        pytest.fail("shutil.rmtree removed a file without complaint")
+    finally:
+        probe.unlink(missing_ok=True)
+    assert isinstance(reason, str) and reason, f"rmtree on a file gave no reason: {reason!r}"
+    if sys.platform == "win32":
+        # Without this, AC-3's Windows line is pinned only against itself.
+        assert reason == _NOT_A_FOLDER_ON_WINDOWS
+    return reason
+
+
+def test_a_baked_page_that_cannot_be_removed_fails_the_bake_naming_it_with_the_systems_reason(
+    four_inked: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MT-178 AC-1, the bake's half: the page line, naming the held page from
+    # the error's filename (inside the output folder), with `strerror`.
+    source_dir, names = four_inked
+    output_dir = world.output_dir_for(source_dir)
+    with _open(source_dir) as project:
+        bake_chapter(project, output_dir)
+    # Non-vacuous: there is a baked page to hold.
+    assert world.contents(output_dir) == sorted(names)
+    held = output_dir / "p3.png"
+    error = _held_page_error(held)
+
+    with _open(source_dir) as project, monkeypatch.context() as patch:
+        _fail_the_emptying_of(patch, output_dir, error)
+        with pytest.raises(Exception) as excinfo:
+            bake_chapter(project, output_dir)
+
+    _assert_output_not_writable(
+        excinfo.value, f"cannot write output page p3.png: {_HELD_REASON}", held
+    )
+    assert excinfo.value.__cause__ is error, "the system's error is not the refusal's cause"
+
+
+def test_an_emptying_failure_that_names_no_file_fails_the_bake_naming_the_folder(
+    four_inked: tuple[Path, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MT-178 R-1: `shutil.rmtree` on a junction raises an error with no
+    # `filename` and no `strerror`; the line names the folder, with the
+    # error's own text, never a crash on the missing filename.
+    source_dir, names = four_inked
+    output_dir = world.output_dir_for(source_dir)
+    with _open(source_dir) as project:
+        bake_chapter(project, output_dir)
+    # Non-vacuous: a re-bake, so the output folder exists and must be emptied.
+    assert world.contents(output_dir) == sorted(names)
+    error = OSError("Cannot call rmtree on a symbolic link")
+    assert error.filename is None and error.strerror is None
+
+    with _open(source_dir) as project, monkeypatch.context() as patch:
+        _fail_the_emptying_of(patch, output_dir, error)
+        with pytest.raises(Exception) as excinfo:
+            bake_chapter(project, output_dir)
+
+    _assert_output_not_writable(
+        excinfo.value,
+        "cannot write output folder scans_en: Cannot call rmtree on a symbolic link",
+        output_dir,
+    )
+    assert excinfo.value.__cause__ is error, "the system's error is not the refusal's cause"
+
+
+def test_a_page_that_cannot_be_written_fails_the_bake_naming_the_page_not_the_temp_file(
+    eight_pages: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MT-178 AC-2, the bake's half. The error names the `.part` file, as the
+    # measured real failure does; the line names the page, from the loop.
+    output_dir = world.output_dir_for(eight_pages)
+    raised: list[OSError] = []
+
+    def permission_denied(src: str | Path, dst: str | Path) -> OSError:
+        raised.append(PermissionError(13, "Permission denied", str(src)))
+        return raised[-1]
+
+    monkeypatch.setattr(os, "replace", _fail_replace_onto("p7.png", permission_denied))
+
+    with _open(eight_pages) as project, pytest.raises(Exception) as excinfo:
+        bake_chapter(project, output_dir)
+
+    assert len(raised) == 1 and Path(str(raised[0].filename)).name == "p7.png.part", raised
+    assert world.contents(output_dir) == _EIGHT[:6]
+    _assert_output_not_writable(
+        excinfo.value, "cannot write output page p7.png: Permission denied", output_dir / "p7.png"
+    )
+    assert excinfo.value.__cause__ is raised[0], "the system's error is not the refusal's cause"
+
+
+def test_a_file_at_the_output_folders_path_fails_the_bake_naming_the_folder(
+    four_inked: tuple[Path, list[str]], tmp_path: Path
+) -> None:
+    # MT-178 AC-3, the bake's half. Real: no seam.
+    source_dir, _ = four_inked
+    output_dir = world.output_dir_for(source_dir)
+    reason = _what_rmtree_says_for_a_file(tmp_path)
+    output_dir.write_bytes(b"not the output folder\n")
+    before = world.sha256_of(output_dir)
+
+    with _open(source_dir) as project, pytest.raises(Exception) as excinfo:
+        bake_chapter(project, output_dir)
+
+    assert output_dir.is_file(), "the file at the output folder's path is gone"
+    assert world.sha256_of(output_dir) == before, "the file at the output folder's path changed"
+    _assert_output_not_writable(
+        excinfo.value, f"cannot write output folder scans_en: {reason}", output_dir
+    )
+    assert isinstance(excinfo.value.__cause__, OSError), (
+        f"the refusal's cause is {excinfo.value.__cause__!r}"
+    )
+
+
+def test_a_write_failure_with_no_system_reason_falls_back_to_the_errors_own_text(
+    eight_pages: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MT-178 C-1, the reason rule's other half (MT-175's): an error with no
+    # `strerror` gives its own text, never `None`. Compared whole.
+    output_dir = world.output_dir_for(eight_pages)
+    error = _InjectedWriteFailure("the disk said no")
+    assert error.strerror is None
+    monkeypatch.setattr(os, "replace", _fail_replace_onto("p7.png", lambda _s, _d: error))
+
+    with _open(eight_pages) as project, pytest.raises(Exception) as excinfo:
+        bake_chapter(project, output_dir)
+
+    _assert_output_not_writable(
+        excinfo.value, "cannot write output page p7.png: the disk said no", output_dir / "p7.png"
+    )
+    assert excinfo.value.__cause__ is error, "the system's error is not the refusal's cause"
+
+
 # -- AC-6 and AC-8: empty regions, unreviewed lines, and the report ------------
 
 
@@ -886,10 +1107,11 @@ def test_a_bake_that_fails_partway_still_touches_nothing_in_the_source_folder(
     assert sum(1 for v in before.values() if v is not None) == len(_EIGHT)
     monkeypatch.setattr(os, "replace", _fail_replace_onto("p7.png"))
 
-    with _open(eight_pages) as project, pytest.raises(_InjectedWriteFailure):
+    with _open(eight_pages) as project, pytest.raises(Exception) as excinfo:
         bake_chapter(project, output_dir)
 
     assert world.snapshot(eight_pages) == before
+    _assert_refused_for_the_injected_write(excinfo.value)
 
 
 # -- MT-119 AC-2..AC-4: an excluded region is left as drawn ---------------------
