@@ -100,6 +100,7 @@ from mangatl.store.intake import NoPagesFound, UnreadablePage, read_chapter
 from mangatl.store.project import (
     Project,
     ProjectExists,
+    SchemaTooNew,
     create_project,
     open_project,
     project_dir_for,
@@ -222,6 +223,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         existing = open_project(project_dir_for(source_dir))
     except FileNotFoundError:
         pass  # a first run: nothing can be pending
+    except SchemaTooNew as error:
+        # MT-180: a project a newer mangatl wrote is refused in one line,
+        # before anything is built or written.
+        return _fail(str(error))
     else:
         with existing:
             pending = pending_jobs(existing)
