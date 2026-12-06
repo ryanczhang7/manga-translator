@@ -1858,6 +1858,119 @@ def test_a_run_with_a_file_at_the_output_folders_path_refuses_in_one_line_naming
     assert _snapshot(source_dir) == chapter_before, "the refused run changed the chapter folder"
 
 
+# -- MT-180: a project file written by a newer mangatl -------------------------
+#
+# No seam: the file on disk is the whole arrangement (C-4). The version is
+# raised the way `test_bench_main.py`'s `_schema_too_new` raises it. `main` is
+# called plainly: `SchemaTooNew` out of it is the defect (C-5). The expected
+# line is spelled out here, not taken from a `SchemaTooNew`, because the
+# criteria fix its words; it is compared as a whole string, newline included,
+# so "one line", "the sentence unchanged" and "no traceback" are one check.
+
+
+def _raise_schema_version(source_dir: Path) -> Path:
+    """Set `source_dir`'s project file to one version above this build's, check
+    it took, and return the file's path."""
+    from mangatl.store.project import SCHEMA_VERSION
+
+    db_path = project_dir_for(source_dir) / "project.db"
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1:d}")
+        connection.commit()
+    finally:
+        connection.close()
+    assert _raw(db_path, "PRAGMA user_version") == [(SCHEMA_VERSION + 1,)]
+    return db_path
+
+
+def _newer_project_line(db_path: Path) -> str:
+    """AC-1's line, spelled out: `mangatl-run: ` and `SchemaTooNew`'s sentence."""
+    from mangatl.store.project import SCHEMA_VERSION
+
+    return (
+        f"mangatl-run: {db_path} has schema version {SCHEMA_VERSION + 1},"
+        f" but this build supports {SCHEMA_VERSION}; upgrade mangatl to open it\n"
+    )
+
+
+def test_a_rerun_on_a_project_written_by_a_newer_version_refuses_in_one_line_and_changes_nothing(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    one_bit_png: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # MT-180 AC-1. A finished chapter, then the project file made newer.
+    from mangatl.store.project import SCHEMA_VERSION
+
+    source_dir, stage, _ = _first_run_with_deriving_stage(
+        tmp_path, png_bytes, one_bit_png, models_dir, composition_root
+    )
+    output_dir = _output_dir_for(source_dir)
+    # Non-vacuous: the output folder holds the four pages the first run baked,
+    # so the whole-tree snapshot below has pages in it to keep.
+    assert _contents(output_dir) == sorted(_FILENAMES)
+    assert composition_root.models_dirs == [models_dir], (
+        f"the first run did not ask the composition root once: {composition_root.models_dirs!r}"
+    )
+    db_path = _raise_schema_version(source_dir)
+    capsys.readouterr()
+    before = _snapshot(tmp_path)
+    for name in _FILENAMES:
+        assert str(Path(output_dir.name) / name) in before, f"the snapshot holds no {name} output"
+    assert str(db_path.relative_to(tmp_path)) in before, "the snapshot holds no project file"
+
+    code = main([str(source_dir), "--models", str(models_dir)])
+
+    captured = capsys.readouterr()
+    assert code == 1, f"a re-run on a newer project exited {code}; stderr {captured.err!r}"
+    assert captured.err == _newer_project_line(db_path)
+    assert captured.out == "", f"a refused re-run printed to stdout: {captured.out!r}"
+    assert _snapshot(tmp_path) == before, "a refused re-run changed a file under the temp folder"
+    assert _raw(db_path, "PRAGMA user_version") == [(SCHEMA_VERSION + 1,)]
+    assert composition_root.models_dirs == [models_dir], (
+        f"the refused re-run asked the composition root again: {composition_root.models_dirs!r}"
+    )
+    assert stage.ran == [0, 1, 2, 3], f"a stage ran on a refused re-run: {stage.ran!r}"
+
+
+def test_a_run_on_a_newer_project_that_was_never_baked_refuses_in_one_line_and_makes_no_output(
+    tmp_path: Path,
+    png_bytes: Callable[..., bytes],
+    models_dir: Path,
+    composition_root: _CompositionRoot,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # MT-180 AC-2. A project created, closed at once and made newer; no output.
+    from mangatl.store.intake import read_chapter
+    from mangatl.store.project import create_project
+
+    source_dir = _build_source(tmp_path, png_bytes)
+    with create_project(read_chapter(source_dir), project_dir_for(source_dir)):
+        pass
+    db_path = _raise_schema_version(source_dir)
+    output_dir = _output_dir_for(source_dir)
+    assert not output_dir.exists(), "the arrangement made an output folder"
+    before = _snapshot(tmp_path)
+    assert str(db_path.relative_to(tmp_path)) in before, "the snapshot holds no project file"
+    for name in _FILENAMES:
+        assert str(Path(source_dir.name) / name) in before, f"the snapshot holds no {name} scan"
+
+    code = main([str(source_dir), "--no-translate", "--models", str(models_dir)])
+
+    captured = capsys.readouterr()
+    assert code == 1, f"a run on a newer project exited {code}; stderr {captured.err!r}"
+    assert captured.err == _newer_project_line(db_path)
+    assert captured.out == "", f"a refused run printed to stdout: {captured.out!r}"
+    assert not output_dir.exists(), "a refused run made the output folder"
+    assert _snapshot(tmp_path) == before, "a refused run changed a file under the temp folder"
+    assert composition_root.models_dirs == [], (
+        f"a refused run asked the composition root for stages: {composition_root.models_dirs!r}"
+    )
+
+
 # -- MT-176: a scan whose header declares more pixels than Pillow will decode ---
 #
 # No seam: the file on disk is the whole arrangement (MT-176 C-3). It is the
