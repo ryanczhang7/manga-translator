@@ -56,7 +56,13 @@ from mangatl import app as app_module
 from mangatl.app_paths import settings_path
 from mangatl.domain.page import Chapter
 from mangatl.store.project import project_dir_for
-from mangatl.translate.provider import AmbiguousProvider, NoApiKey, ProviderUnavailable, Selection
+from mangatl.translate.provider import (
+    AmbiguousProvider,
+    KeyMissingForProvider,
+    NoApiKey,
+    ProviderUnavailable,
+    Selection,
+)
 from mangatl.ui import tokens_gen
 from mangatl.ui.intake import FolderDropTarget
 from mangatl.ui.main_window import MainWindow
@@ -549,6 +555,23 @@ def test_an_explicit_gemini_choice_is_satisfied_by_the_stored_key(
     app_module.build_stages(tmp_path)
 
     assert _selection_of(recorder) == Selection("gemini", STORED_KEY)
+
+
+def test_build_stages_lets_mangatl_provider_choose_between_two_keys(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """MT-182 AC-3: two keys and `MANGATL_PROVIDER=anthropic` - the pipeline is
+    built for the chosen provider and its key, and the Start is not refused."""
+    _clear_provider_env(monkeypatch)
+    monkeypatch.delenv("MANGATL_CONTEXT_MODE", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-dummy-0000")
+    monkeypatch.setenv(GEMINI, ENV_KEY)
+    monkeypatch.setenv("MANGATL_PROVIDER", "anthropic")
+    recorder = _record_pipeline(monkeypatch)
+
+    app_module.build_stages(tmp_path)
+
+    assert _selection_of(recorder) == Selection("anthropic", "sk-ant-dummy-0000")
 
 
 def test_a_keyless_start_is_refused_before_build_pipeline_is_called(
@@ -1228,6 +1251,45 @@ def test_build_batch_refuses_a_keyless_start_before_binding_anything(
     _clear_provider_env(monkeypatch)
 
     with pytest.raises(NoApiKey):
+        _build_batch()
+    assert submit.selections == []
+    assert collector_selections == []
+
+
+def test_build_batch_lets_mangatl_provider_choose_between_two_keys(
+    monkeypatch: pytest.MonkeyPatch, batch_seams: BatchSeams
+) -> None:
+    """MT-182 AC-1: two keys and `MANGATL_PROVIDER=gemini` - the batch is built
+    for the chosen provider and its key, and the Start is not refused."""
+    submit, collector_selections, _collector = batch_seams
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-dummy-0000")
+    monkeypatch.setenv(GEMINI, ENV_KEY)
+    monkeypatch.setenv("MANGATL_PROVIDER", "gemini")
+
+    setup = _build_batch()
+
+    assert setup is not None
+    assert submit.selections == [Selection("gemini", ENV_KEY)]
+    assert setup.submit is submit.closure
+    assert collector_selections == [Selection("gemini", ENV_KEY)]
+
+
+@pytest.mark.parametrize("where", ["environment", "settings"])
+def test_build_batch_refuses_a_chosen_provider_whose_key_is_missing(
+    monkeypatch: pytest.MonkeyPatch, batch_seams: BatchSeams, where: str
+) -> None:
+    """MT-182 AC-2: only a Gemini key and `MANGATL_PROVIDER=anthropic` -
+    `KeyMissingForProvider`, and no batch is built on a provider not chosen."""
+    submit, collector_selections, _collector = batch_seams
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setenv("MANGATL_PROVIDER", "anthropic")
+    if where == "environment":
+        monkeypatch.setenv(GEMINI, ENV_KEY)
+    else:
+        _store(settings_path(), {"gemini_api_key": STORED_KEY})
+
+    with pytest.raises(KeyMissingForProvider):
         _build_batch()
     assert submit.selections == []
     assert collector_selections == []
