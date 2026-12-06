@@ -251,6 +251,74 @@ def test_a_collected_openssl_is_left_alone_when_cpython_has_no_copy_under_that_n
     assert collected == analysed
 
 
+def test_a_collected_libcrypto_is_repointed_at_cpythons_own_copy_when_cpython_ships_that_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MT-179 AC-1: the repoint covers libcrypto as well as libssl. With
+    `<base_prefix>/DLLs/libcrypto-3-x64.dll` present, the entry collected from
+    PATH ships CPython's file under the same name and typecode; the near-miss
+    `libcrypto-3.dll` is left exactly alone although CPython holds it too.
+    Shipping Git's libcrypto beside CPython's libssl is the mismatch the
+    repoint exists to prevent."""
+    base = tmp_path / "cpython"
+    (base / "DLLs").mkdir(parents=True)
+    for name in ("libcrypto-3-x64.dll", "libcrypto-3.dll"):
+        (base / "DLLs" / name).write_bytes(b"cpython")
+    monkeypatch.setattr("sys.base_prefix", str(base))
+    foreign = tmp_path / "foreign" / "mingw64" / "bin"
+    foreign.mkdir(parents=True)
+    for name in ("libcrypto-3-x64.dll", "libcrypto-3.dll"):
+        (foreign / name).write_bytes(b"foreign")
+    crypto_entry = ("libcrypto-3-x64.dll", str(foreign / "libcrypto-3-x64.dll"), "BINARY")
+    other_entry = ("libcrypto-3.dll", str(foreign / "libcrypto-3.dll"), "BINARY")
+
+    analysed, collected = _collected_binaries([crypto_entry, other_entry])
+
+    assert analysed[-2:] == [crypto_entry, other_entry]
+    assert collected == [
+        *analysed[:-2],
+        ("libcrypto-3-x64.dll", os.path.join(str(base), "DLLs", "libcrypto-3-x64.dll"), "BINARY"),
+        other_entry,
+    ]
+
+
+def test_a_collected_openssl_named_in_another_case_is_repointed_at_cpythons_own_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MT-179 AC-2: the OpenSSL name match ignores letter case. An entry the
+    hook collected as `LIBSSL-3-X64.dll` (PyInstaller resolves the path, so the
+    on-disk case reaches the spec) ships CPython's lower-case
+    `libssl-3-x64.dll`, keeping the seeded name and typecode. Not skipped on a
+    case-sensitive filesystem (C-4): it fails at the second premise instead."""
+    base = tmp_path / "cpython"
+    (base / "DLLs").mkdir(parents=True)
+    (base / "DLLs" / "libssl-3-x64.dll").write_bytes(b"cpython")
+    monkeypatch.setattr("sys.base_prefix", str(base))
+    foreign = tmp_path / "foreign" / "mingw64" / "bin"
+    foreign.mkdir(parents=True)
+    for name in ("LIBSSL-3-X64.dll", "libssl-3.dll"):
+        (foreign / name).write_bytes(b"foreign")
+    ssl_entry = ("LIBSSL-3-X64.dll", str(foreign / "LIBSSL-3-X64.dll"), "BINARY")
+    other_entry = ("libssl-3.dll", str(foreign / "libssl-3.dll"), "BINARY")
+
+    assert os.listdir(base / "DLLs") == ["libssl-3-x64.dll"], (
+        "premise: CPython's copy must be stored under the lower-case name, as CPython ships it"
+    )
+    assert os.path.isfile(os.path.join(str(base), "DLLs", "LIBSSL-3-X64.dll")), (
+        "premise: this filesystem is case-sensitive; the spec's isfile guard would leave "
+        "the entry alone, and mangatl is built on Windows only"
+    )
+
+    analysed, collected = _collected_binaries([ssl_entry, other_entry])
+
+    assert analysed[-2:] == [ssl_entry, other_entry]
+    assert collected == [
+        *analysed[:-2],
+        ("LIBSSL-3-X64.dll", os.path.join(str(base), "DLLs", "LIBSSL-3-X64.dll"), "BINARY"),
+        other_entry,
+    ]
+
+
 def test_the_spec_bundles_every_cuda_runtime_dll_from_the_venv() -> None:
     """C-4 / PO-1: without these the frozen app falls through to CPU silently
     (MT-002 E2). Destination unpinned - see the module docstring."""
