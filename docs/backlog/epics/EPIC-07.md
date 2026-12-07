@@ -2,7 +2,7 @@
 id: EPIC-07
 title: Knowing whether it worked, and getting it onto the machine
 status: todo
-stories: [MT-029, MT-022, MT-023, MT-075, MT-089, MT-024, MT-076, MT-077, MT-091, MT-092, MT-093, MT-094, MT-095, MT-179]
+stories: [MT-029, MT-022, MT-023, MT-075, MT-089, MT-024, MT-076, MT-077, MT-091, MT-092, MT-093, MT-094, MT-095, MT-179, MT-182]
 ---
 
 ## Goal
@@ -80,3 +80,7 @@ them, and no gate pretends to.
   `libcrypto-3-x64.dll` and for a name in another letter case. Filed by the
   EPIC-02 mutation audit of 2026-12-05 (survivors S01 and S02); here because
   it is about what the installer ships, and EPIC-02 is closed.
+- **MT-182** — tests only: Start's batch setup and page pipeline are pinned
+  to honour `MANGATL_PROVIDER`. Filed by the EPIC-07 mutation audit of
+  2026-12-06 (survivors AK5 and AK7); here because the rule is MT-077's, and
+  the `build_batch` line is a copy of it.
