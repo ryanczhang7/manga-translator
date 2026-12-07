@@ -307,6 +307,24 @@ def test_ac2_two_regions_whose_ocr_read_nothing_have_equal_japanese_and_are_no_s
     assert _pairs(project) == ()
 
 
+def test_mt181_ac1_a_neighbours_english_on_a_region_whose_ocr_read_nothing_is_a_slip(
+    build: Build,
+) -> None:
+    """MT-181 AC-1: an `ocr_empty` region is a compared line (MT-150 C-1, PO-1
+    "Count it"), so its neighbour's English copied onto it is a slip. The pair
+    sits on page 1 at indices 3 and 4, so neither the ordinal nor an index can be
+    confused with a position in the pair. An implementation that skips
+    `ocr_empty` lines (the audit's SL12) reports `()`."""
+    project = build([_distinct(2), [*_distinct(3), _R(_TSU, "WEE"), _R("", "WEE", ocr_empty=True)]])
+    empty = read_review_lines(project, 1)[4]
+    assert empty is not None, "fixture: the OCR-empty region has a line"
+    assert empty.ocr_empty is True, empty
+    assert empty.source_ja == "", empty
+    assert empty.proposed_en == "WEE", "fixture: the store keeps the proposal on it"
+
+    assert _pairs(project) == ((1, 3, 4),)
+
+
 # -- AC-3: neighbours only (control) ---------------------------------------------
 
 
@@ -343,6 +361,25 @@ def test_ac3_two_neighbours_proposed_empty_english_are_not_a_slip(
     """An empty proposal (raw or after O2) is equal to every other empty one; an
     implementation that does not refuse `""` reports `(0, 0, 1)`."""
     project = build([[_R(_TSU, first), _R(_ITAI, second)]])
+
+    assert _pairs(project) == ()
+
+
+def test_mt181_ac2_an_empty_proposal_between_two_equal_neighbours_separates_them(
+    build: Build,
+) -> None:
+    """MT-181 AC-2: a proposal of `""` is a compared line, not a missing one, so
+    it separates its two neighbours. Read against
+    `test_ac4_a_region_with_no_proposal_between_two_equal_neighbours_makes_them_neighbours`:
+    the same page with `None` in the middle reports `((0, 0, 2),)`. An
+    implementation that skips an empty proposal like a missing one (the audit's
+    SL10) reports that pair here too."""
+    project = build([[_R(_TSU, "WEE"), _R(_BATTLEFIELD, ""), _R(_ITAI, "WEE")]])
+    middle = read_review_lines(project, 0)[1]
+    assert middle is not None, "fixture: the middle region has a line"
+    assert middle.proposed_en == "", middle
+    assert middle.misaligned is False, middle
+    assert middle.excluded is None, middle
 
     assert _pairs(project) == ()
 
