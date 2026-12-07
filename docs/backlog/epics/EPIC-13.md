@@ -3,7 +3,7 @@ id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
 status: todo
 release: v1
-stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-167, MT-168]
+stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-167, MT-168, MT-181]
 ---
 
 *Planned 2026-11-07 by `lead-po` (Claude Opus 5.5, `claude-opus-5-5`) from
@@ -287,6 +287,13 @@ three of its six candidates and declined the other three):
   and the balloon stays in review (p075's three hand-lettered balloons).
 - **MT-168** - a long dash the erase mask covers at both ends is erased
   whole (the stroke left on p082's cleaned page).
+
+After the EPIC-07 mutation audit (filed 2026-12-06,
+`docs/wiki/audits/EPIC-07-2026-12-06.md`, survivors SL12 and SL10):
+
+- **MT-181** - tests only: a slip onto an OCR-empty region is counted, and
+  an empty proposal still separates its neighbours. Here, not in EPIC-07,
+  because `bench/slip.py` and its rule are MT-150's.
 
 ## Deliberately not in this epic
 
