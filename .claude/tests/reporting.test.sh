@@ -258,7 +258,11 @@ TABLE
       printf '%s: has no row in the next-action table\n' "$CMD_DIR/$name.md"
       continue
     fi
-    load "$f"; last_paragraph
+    # HARNESS-136: advance-story is read through procedure_view (_lib.sh), so its
+    # last paragraph is the procedure file's, .claude/harness/procedure.md, when
+    # there is one.
+    if [ "$name" = advance-story ]; then load <(procedure_view "$root"); else load "$f"; fi
+    last_paragraph
     has "$REF" "$R" \
       || printf '%s: its last paragraph does not carry the reference: %s\n' "$CMD_DIR/$name.md" "$REF"
     rest="${row#*|}"

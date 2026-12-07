@@ -285,6 +285,8 @@ done
 # ===========================================================================
 
 ADVANCE=".claude/commands/advance-story.md"
+# HARNESS-136: the procedure text is in .claude/harness/procedure.md; the guards
+# read it with the command file through procedure_view (_lib.sh).
 COMPLETE=".claude/commands/complete-story.md"
 LEADPO=".claude/agents/lead-po.md"
 CLAUDEMD="CLAUDE.md"
@@ -378,7 +380,7 @@ story_problems() {
   if [ ! -f "$root/$ADVANCE" ]; then
     printf '%s: file is missing\n' "$ADVANCE"
   else
-    load "$root/$ADVANCE"; joined
+    load <(procedure_view "$root"); joined
     case "$TXT" in *"$OLD_READ"*) printf '%s: still reads the whole story file first\n' "$ADVANCE" ;; esac
     { has_line_beginning "$ROW_FIRST" && has_line_beginning "$ROW_LAST"; } \
       || printf '%s: has no per-phase section table\n' "$ADVANCE"

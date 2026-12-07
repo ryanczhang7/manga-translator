@@ -1,0 +1,6 @@
+# HARNESS-128's payloads are raw hook inputs, byte for byte: one ends in two
+# newlines, one holds a vertical tab, and the golden records stdout and the
+# decline log by length. The repository's `* text=auto eol=lf`, a consumer's
+# own attributes or core.autocrlf would otherwise decide their bytes on
+# checkout and turn an oracle into a different file. Nothing here is converted.
+* -text

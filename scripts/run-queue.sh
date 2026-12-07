@@ -31,8 +31,9 @@
 # user, or be unset, and two runs that resolve different directories do not
 # queue at all. The directory is made with mkdir -p on first use. With neither
 # variable set, a directory that cannot be created or written, or a lock path
-# that is there and is not a regular file, the run proceeds without the queue
-# and says so in one line. HARNESS_RUN_QUEUE=off
+# that is there and is not a regular file (or turns into a directory while the
+# run takes it), the run proceeds without the queue and says so in one line.
+# HARNESS_RUN_QUEUE=off
 # switches the queue off (any other value, and CI=true, leave it on); the
 # harness's own suites set it, in .claude/tests/_lib.sh.
 #
@@ -54,7 +55,49 @@
 # HARNESS_RUN_QUEUE_HEARTBEAT seconds (default 60), and one `starting` line
 # when it gets through. Waiters are not first-come-first-served: whichever
 # attempts first after a release wins. The temporary record exists only during
-# one attempt, so a waiter killed between attempts leaves nothing behind.
+# one attempt, so a waiter killed between attempts leaves nothing behind. To
+# ask whether a tree's run is waiting here, and behind what, run that tree's
+# `bash scripts/run-status.sh`; to list every run waiting here, from any tree,
+# `bash scripts/run-status.sh --all`.
+#
+# THE MARKER (HARNESS-120), <root>/.claude/state/run.queued, says a run in that
+# tree is waiting here. Three TAB-separated lines, the run lock's convention:
+#
+#   pid<TAB><the waiting script's $$>
+#   since<TAB><UTC, to the second: when it began waiting>
+#   command<TAB>scripts/gates.sh
+#
+# Written once per wait, as the `queued:` line is printed; removed when the run
+# takes the queue, before `starting`, and by run_queue_release, which the EXIT
+# trap reaches on TERM or INT. Only the process that wrote it removes it. A run
+# that does not wait never writes one. Writing and removing print nothing. A
+# marker that cannot be written is not reported: the run waits all the same,
+# and run-status.sh calls it `running`. One left by SIGKILL is never cleaned
+# up and need not be: run-status.sh believes a marker only when its pid is the
+# live pid the tree's run.lock records.
+#
+# THE WAITER LIST (HARNESS-121), <queue dir>/run-queue.waiter.<pid>, beside the
+# queue lock, says the run with that $$ is waiting here. Four TAB-separated
+# lines, the queue lock's convention with since for started:
+#
+#   pid<TAB><the waiting script's $$>
+#   since<TAB><UTC, to the second: the marker's since, one date call>
+#   command<TAB>scripts/gates.sh
+#   root<TAB><the tree root, absolute>
+#
+# Written by run_queue_mark, to run-queue.waiter.<pid>.tmp and moved into place
+# with mv -f, so a reader never sees half a record; removed, with its .tmp, by
+# run_queue_unmark wherever the marker is - on taking the queue, on both exits
+# that go on without it, and in run_queue_release - iff it still records $$.
+# A run that does not wait never writes one. Immediately before writing its
+# own, a waiter sweeps every run-queue.waiter.<n> and .<n>.tmp whose <n> is not
+# all digits or not alive, judging by the name alone: that is the only cleanup
+# of records left by SIGKILL. Writing, removing and sweeping print nothing; a
+# record that cannot be written is not reported, and that run waits unlisted.
+# Which records are believed, and so listed, is scripts/run-status.sh's rule.
+# A killed waiter whose pid has been recycled, in a tree that has not run
+# since, is listed until the next waiter sweeps or that tree runs: kill -0's
+# limit, below. A tree on an older release waits without a record.
 #
 # STALE LOCKS are reclaimed by pid: a lock whose pid is not running (kill -0),
 # or which records no numeric pid, is removed with one line saying so, and
@@ -88,6 +131,76 @@
 RUN_QUEUE_HELD=0
 RUN_QUEUE_FILE=""
 RUN_QUEUE_TMP=""
+RUN_QUEUE_MARK=""
+RUN_QUEUE_WAITER=""
+
+# run_queue_dir   Prints the queue lock's directory - HARNESS_RUN_QUEUE_DIR when
+# non-empty, else $HOME/.cache/agentic-harness - or returns 1 with neither set.
+# The one copy of the rule: run_queue_acquire and scripts/run-status.sh call it.
+run_queue_dir() {
+  if [ -n "${HARNESS_RUN_QUEUE_DIR:-}" ]; then
+    printf '%s' "$HARNESS_RUN_QUEUE_DIR"
+  elif [ -n "${HOME:-}" ]; then
+    printf '%s' "$HOME/.cache/agentic-harness"
+  else
+    return 1
+  fi
+}
+
+# run_queue_sweep <dir>   Removes every run-queue.waiter.<n> and
+# run-queue.waiter.<n>.tmp in <dir> whose <n> is not all digits or is not
+# alive. Judges by the name only, reads no record; silent; never fails.
+run_queue_sweep() {
+  local f n
+  for f in "$1"/run-queue.waiter.*; do
+    [ -e "$f" ] || continue
+    n="${f##*/run-queue.waiter.}"; n="${n%.tmp}"
+    case "$n" in
+      ''|*[!0-9]*) rm -f "$f" 2>/dev/null ;;
+      *) run_queue_alive "$n" || rm -f "$f" 2>/dev/null ;;
+    esac
+  done
+  return 0
+}
+
+# run_queue_mark <root> <command>   Writes <root>/.claude/state/run.queued and
+# <queue dir>/run-queue.waiter.<$$> as this run starts waiting, sweeping dead
+# waiter records first. Silent; a marker or record that cannot be written is
+# not an error, and the run waits as it would without one.
+run_queue_mark() {
+  local m="$1/.claude/state/run.queued" since dir w
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # Braced, so that a redirect that cannot open the file is silent too.
+  if { printf 'pid\t%s\nsince\t%s\ncommand\t%s\n' \
+      "$$" "$since" "$2" > "$m"; } 2>/dev/null; then
+    RUN_QUEUE_MARK="$m"
+  fi
+  if dir="$(run_queue_dir)"; then
+    run_queue_sweep "$dir"
+    w="$dir/run-queue.waiter.$$"
+    RUN_QUEUE_WAITER="$w"
+    if { printf 'pid\t%s\nsince\t%s\ncommand\t%s\nroot\t%s\n' \
+        "$$" "$since" "$2" "$1" > "$w.tmp"; } 2>/dev/null; then
+      mv -f "$w.tmp" "$w" 2>/dev/null
+    fi
+  fi
+  return 0
+}
+
+# run_queue_unmark   Removes the waiter record and the marker, each iff this
+# process wrote it and it still records $$, and the record's .tmp. A no-op
+# otherwise; silent; never fails.
+run_queue_unmark() {
+  if [ -n "$RUN_QUEUE_WAITER" ]; then
+    rm -f "$RUN_QUEUE_WAITER.tmp" 2>/dev/null
+    if [ "$(run_queue_field "$RUN_QUEUE_WAITER" pid)" = "$$" ]; then rm -f "$RUN_QUEUE_WAITER" 2>/dev/null; fi
+    RUN_QUEUE_WAITER=""
+  fi
+  [ -n "$RUN_QUEUE_MARK" ] || return 0
+  if [ "$(run_queue_field "$RUN_QUEUE_MARK" pid)" = "$$" ]; then rm -f "$RUN_QUEUE_MARK" 2>/dev/null; fi
+  RUN_QUEUE_MARK=""
+  return 0
+}
 
 # run_queue_alive <pid>   0 if <pid> is running. One line, exactly: DV-1's sed
 # expression targets it.
@@ -124,8 +237,10 @@ run_queue_link() {
   while [ "$n" -lt 2 ]; do
     n=$((n+1))
     # A lock path that is there and is not a regular file - a directory, say -
-    # is unusable: GNU ln would link the record INTO a directory and report
-    # success. Refused before the record is written, so nothing is left in it.
+    # is unusable: ln would link the record INTO a directory and report
+    # success. Checked here, before the record is written, so the ordinary
+    # case leaves nothing in it; checked again after ln, below, for a path
+    # that became a directory in between.
     if [ -e "$2" ] && [ ! -f "$2" ]; then return 2; fi
     RUN_QUEUE_TMP="$1"
     if ! printf 'pid\t%s\nstarted\t%s\ncommand\t%s\nroot\t%s\n' \
@@ -133,11 +248,24 @@ run_queue_link() {
       rm -f "$1" 2>/dev/null; RUN_QUEUE_TMP=""
       return 2
     fi
-    if ln "$1" "$2" 2>/dev/null; then rm -f "$1"; RUN_QUEUE_TMP=""; return 0; fi
+    if ln "$1" "$2" 2>/dev/null; then
+      # ln returned 0 onto a directory: it made <lock>/<tmp's name>, not the
+      # lock. Remove that one name - nothing else, and never the directory,
+      # which is not this run's - and give up without a second try.
+      if [ -d "$2" ]; then
+        rm -f "$2/${1##*/}" 2>/dev/null
+        rm -f "$1"; RUN_QUEUE_TMP=""
+        return 2
+      fi
+      rm -f "$1"; RUN_QUEUE_TMP=""; return 0
+    fi
     rm -f "$1"; RUN_QUEUE_TMP=""
-    [ -e "$2" ] && return 1
-    # ln failed and no lock is there: a holder released in that instant, or
-    # the directory takes no links. One more try tells them apart.
+    [ -f "$2" ] && return 1
+    # ln failed. A regular file there is a lock: 1, read its record. A
+    # directory there has no record, is never waited behind or reclaimed, and
+    # nothing in it is this run's (ln made nothing): the check at the top of
+    # the next pass returns 2 for it. Nothing there: a holder released in that
+    # instant, or the directory takes no links. One more try tells them apart.
   done
   return 2
 }
@@ -157,11 +285,7 @@ run_queue_acquire() {
   local root="$1" self="$2" dir lock tmp pid queued=0 t0 last command started where
   local poll="${HARNESS_RUN_QUEUE_POLL:-5}" beat="${HARNESS_RUN_QUEUE_HEARTBEAT:-60}"
 
-  if [ -n "${HARNESS_RUN_QUEUE_DIR:-}" ]; then
-    dir="$HARNESS_RUN_QUEUE_DIR"
-  elif [ -n "${HOME:-}" ]; then
-    dir="$HOME/.cache/agentic-harness"
-  else
+  if ! dir="$(run_queue_dir)"; then
     run_queue_without 'neither HARNESS_RUN_QUEUE_DIR nor HOME is set' "$self"
     return 0
   fi
@@ -186,12 +310,14 @@ run_queue_acquire() {
   while :; do
     run_queue_link "$tmp" "$lock" "$self" "$root"
     case $? in
-      0) run_queue_took "$lock"
+      0) run_queue_unmark
+         run_queue_took "$lock"
          if [ "$queued" = 1 ]; then
            printf 'run-queue: starting %s after waiting %s.\n' "$self" "$(run_queue_span $(( SECONDS - t0 )))" >&2
          fi
          return 0 ;;
-      2) run_queue_without "cannot use $dir" "$self"
+      2) run_queue_unmark
+         run_queue_without "cannot use $dir" "$self"
          return 0 ;;
     esac
 
@@ -203,6 +329,7 @@ run_queue_acquire() {
       where="$(run_queue_field "$lock" root)"
       if [ "$queued" = 0 ]; then
         queued=1
+        run_queue_mark "$root" "$self"
         printf 'run-queue: queued: %s waits for another harness run on this machine to finish.\n' "$self" >&2
         printf 'run-queue:   behind pid %s, started %s, in %s: %s\n' "$pid" "$started" "$where" "$command" >&2
         printf 'run-queue: this is waiting, not hanging: it starts by itself when that run ends. If pid %s is not that run, delete %s and it starts.\n' "$pid" "$lock" >&2
@@ -228,6 +355,7 @@ run_queue_acquire() {
     rm -f "$lock" 2>/dev/null
     if [ -e "$lock" ] && [ "$(run_queue_pid "$lock")" = "$pid" ]; then
       # It could not be removed; trying again would print that line for ever.
+      run_queue_unmark
       run_queue_without "cannot use $dir" "$self"
       return 0
     fi
@@ -239,6 +367,7 @@ run_queue_acquire() {
 run_queue_release() {
   [ "${BASHPID:-$$}" = "$$" ] || return 0
   if [ -n "$RUN_QUEUE_TMP" ]; then rm -f "$RUN_QUEUE_TMP" 2>/dev/null; RUN_QUEUE_TMP=""; fi
+  run_queue_unmark
   [ "$RUN_QUEUE_HELD" = 1 ] || return 0
   RUN_QUEUE_HELD=0
   if [ "$(run_queue_field "$RUN_QUEUE_FILE" pid)" = "$$" ]; then rm -f "$RUN_QUEUE_FILE"; fi

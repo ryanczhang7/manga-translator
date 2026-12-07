@@ -354,4 +354,21 @@ assert_not_contains "HARNESS-102 AC-8: story-authoring's SKILL.md no longer says
 assert_contains "HARNESS-102 AC-8: story-authoring's SKILL.md says the finding is adjudicated by a \`fable\` dispatch" "fable" "$sa_par"
 assert_contains "HARNESS-102 AC-8: story-authoring's SKILL.md names the ADJUDICATE row" "ADJUDICATE" "$sa_par"
 
+# ---------------------------------------------------------------------------
+describe "HARNESS-142 AC-2: the Model guidance comment says the record under Resolved is kept"
+
+# Since HARNESS-139, `plan.sh write` replaces the plan ABOVE `**Resolved:**`
+# and keeps the lines UNDER it; the template still said the write "replaces
+# the section". Story C-4: one value, four counts. The first three are whole
+# lines, anchored and with their five-space indent, so a reflowed or
+# half-written sentence does not count; the fourth is the old wording's
+# absence, which rides with three counts only the new text satisfies. Not
+# `rather than appending`: the template splits those words across two lines,
+# so no line holds them and that count is 0 before and after.
+h142_l1='     again after amending the contract: the plan above `**Resolved:**` is'
+h142_l2='     replaced on every run, and the lines under `**Resolved:**` are kept.'
+h142_l3='     What you add BY HAND is the other half, and it goes UNDER `**Resolved:**`,'
+assert_eq "HARNESS-142 AC-2: a new story's Model guidance comment says the plan above Resolved is replaced, the lines under it kept, hand-written lines go under it - and no line says the write replaces the section" \
+  "1/1/1/0" "$(grep -cxF -- "$h142_l1" "$STORY" || true)/$(grep -cxF -- "$h142_l2" "$STORY" || true)/$(grep -cxF -- "$h142_l3" "$STORY" || true)/$(grep -cF -- 'it replaces the section' "$STORY" || true)"
+
 summary "new-story"

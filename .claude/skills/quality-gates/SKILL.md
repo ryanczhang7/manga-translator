@@ -29,7 +29,7 @@ does not declare is refused, exit 2, so a typo cannot quietly put the gate back
 in the first job. It refuses `--gate`, `--fast` and `--required`, and like them
 it is never recorded into a story: the record comes from a full local run.
 Prefer this to marking the gate `slow`, which also takes it out of the
-`--fast` runs RED and GREEN rely on.
+`--fast` runs that close RED and give GREEN its quick looks.
 
 Failures write their output to `.claude/state/gate-logs/<gate>.log`.
 
@@ -49,8 +49,24 @@ hardware is slower again. So a suite can pass RED, pass GREEN, pass every gate
 on a developer machine, and fail a required gate in CI - which has happened, on
 a property test at 2,644 ms instrumented against a 5,000 ms default timeout.
 
-`--fast` is the primitive that lets RED and GREEN ask the gates whether the
-tests are even admissible, without paying for a release bundle on every loop. In
+**When the coverage gate already runs the unit tests.** A project whose
+`coverage` command is its `unit` command with more arguments can say so with a
+`repeated-by | unit | coverage` line in `project.conf`, and a run holding both
+then runs the tests once: `unit`'s turn follows `coverage`'s, and when
+`coverage` passes, `unit` reads `PASS ... (not run separately: ...)`. When
+`coverage` does not pass, `unit` runs its own command after it, so the pair of
+verdicts still means what it did. `coverage` failing and `unit` passing points
+at the instrumented run - a timeout, a coverage threshold - not at the tests;
+both failing points at the tests. What a green run no longer sees is a test
+that passes only with instrumentation on, since the plain run never happens. To
+look, run `gates.sh` with `--separately`, which runs every gate's own command,
+or with `--gate <id>` for the one gate. `--audit`
+refuses a `repeated-by` line it cannot judge a repeat; the rules are in
+`reference/configuring.md`.
+
+`--fast` is the primitive that lets RED, and GREEN while it works, ask the
+gates whether the tests are even admissible, without paying for a release
+bundle on every loop. RED closes with it; GREEN closes with the full run. In
 RED it is read for the shape of the failure, not for a pass: lint and typecheck
 green, test gates red with the story's assertion. Anything else - a timeout, a
 config error, a lint rule the test file trips - means the tests are not
@@ -335,8 +351,9 @@ in `project.conf` said which paths a gate exercises. Now something does:
     covers | integration | src/render/**
 
 With any `covers` line present and a story active, every run - `--fast`
-included, because GREEN ends with `--fast` and GREEN is where the source first
-exists - takes the story's changed source paths, the diff against `main`
+included, because GREEN is where the source first exists and its quick looks
+are `--fast`, so a path no required gate reads fails there, not first at the
+full run that closes the phase - takes the story's changed source paths, the diff against `main`
 committed or not, and matches them. A path only optional gates read **fails
 the run** and names the fix: `required_gates` in the story, or a `covers` line
 for a required gate that reads it. A path no gate claims **warns**: the

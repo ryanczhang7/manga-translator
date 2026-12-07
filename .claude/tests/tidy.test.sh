@@ -57,7 +57,11 @@ OLD=202001010000
 # Every worktree any fixture made, so the trap can remove each through git.
 cleanup() {
   local m p
-  for m in "$WORK"/a "$WORK"/b "$WORK"/c "$WORK"/d "$WORK"/e "$WORK"/z; do
+  # HARNESS-122: the rule-6 fixture is chmod 000 on hosts that honour it, and
+  # rm -rf cannot descend into it until it is readable again.
+  chmod -R u+rwx "$WORK/h122" 2>/dev/null
+  for m in "$WORK"/a "$WORK"/b "$WORK"/c "$WORK"/d "$WORK"/e "$WORK"/z \
+           "$WORK"/h122/ac1/main "$WORK"/h122/ac3/main "$WORK"/h122/ac4/main; do
     [ -d "$m/.git" ] || continue
     for p in $(awk '/^worktree / { print substr($0, 10) }' <<< "$(git -C "$m" worktree list --porcelain 2>/dev/null)"); do
       git -C "$m" worktree unlock "$p" >/dev/null 2>&1
@@ -72,11 +76,13 @@ trap cleanup EXIT
 # --- helpers -----------------------------------------------------------------
 
 # new_repo <name>   $WORK/<name>.git (bare, the origin) and $WORK/<name> (the
-# main checkout, on `main`, pushed). Identity and autocrlf are set in the
-# repository's own config, which every linked worktree shares. scripts/ and
+# main checkout, on `main`, pushed). [origin] puts the bare repository
+# elsewhere (HARNESS-122: a parent holding nothing but what a criterion names).
+# Identity and autocrlf are set in the repository's own config, which every
+# linked worktree shares. scripts/ and
 # .claude/hooks/ are copied in UNTRACKED, so no worktree carries them.
 new_repo() {
-  local m="$WORK/$1" o="$WORK/$1.git"
+  local m="$WORK/$1" o="${2:-$WORK/$1.git}"
   git init -q --bare "$o"
   git init -q "$m"
   git -C "$m" symbolic-ref HEAD refs/heads/main
@@ -720,5 +726,488 @@ whole "AC-5: --apply prints the same report and acts on no orphan" "$EXPECT_D" "
 assert_eq "AC-5: --apply leaves every orphan and every file in it on disk" same \
   "$([ "$SNAP_D" = "$(find "$W" | LC_ALL=C sort)" ] && printf same || printf changed)"
 assert_eq "AC-5: orphans do not change the exit status: report 0, --apply 0" "0|0" "$rc_report|$rc_apply"
+
+# ===========================================================================
+# HARNESS-122 - STRAY: a folder beside the main checkout that holds nothing a
+# checkout would, which tidy now reports (story Contract C-1 to C-8). Every
+# criterion is mechanical (C-9): whole reports, whole lines, exit statuses, a
+# before-and-after listing.
+#
+# EVERY PARENT HERE IS A DIRECTORY OF ITS OWN, $WORK/h122/<case>/, never $WORK.
+# Every fixture above keeps its main checkout directly in $WORK, so $WORK is
+# the parent tidy reads for all of them, and a stray-shaped folder there would
+# move their whole-report assertions (C-8). Origins go to $WORK/h122/origins/
+# and link targets to $WORK/h122/targets/, so each parent holds exactly what
+# its criterion names - which the first fact of each case asserts. Nothing the
+# fixtures above leave in $WORK is stray-shaped: d-outside is empty (no ignored
+# top-level directory, C-2 rule 3), the bare origins and every main hold files,
+# and so does h122 itself.
+#
+# LINKS UNDER GIT FOR WINDOWS (measured by this story's RED, MINGW64, Windows
+# 11, 2026-11-23, no Developer Mode): `ln -s` to a missing target fails with
+# "No such file or directory"; `ln -s` to an existing file COPIES it (a regular
+# file, which `find -type l` does not see); with MSYS=winsymlinks:nativestrict
+# it fails "Operation not permitted", and `mklink` for a file needs a privilege
+# the host lacks. `cmd /c mklink /J` makes a junction: `find -type l` lists it,
+# `[ -L ]` is true, and once its target is removed `[ -e ]` is false. So a
+# dangling link here is a junction whose target was removed (the kind C-8 says
+# the measured folders hold), and a resolving link is a file symlink where the
+# host can make one, else a junction to a directory. That second fixture is the
+# one place the suite differs by host, and its fact assertion says which kind it
+# made. Every fixture's shape is asserted before tidy runs (h_shape).
+#
+# RULE 6 (a folder that cannot be read is never STRAY) is pinned only where a
+# directory CAN be made unreadable: a probe chmod 000s a scratch directory and
+# asks `find` to read it. Under Git for Windows chmod 000 changes nothing and
+# the probe says so, and as root nothing is unreadable; on a non-root Linux or
+# macOS runner (CI) the case runs. It is not a skipped test: where the probe
+# says no, the fixture cannot exist, so there is nothing to assert about it.
+
+H122="$WORK/h122"
+mkdir -p "$H122/origins" "$H122/targets"
+
+# h_parent <case>   $WORK/h122/<case>/main, its origin under h122/origins/.
+h_parent() {
+  mkdir -p "$H122/$1"
+  new_repo "h122/$1/main" "$H122/origins/$1.git"
+}
+
+# h_link_dangling <link>   A link whose target does not exist.
+h_link_dangling() {
+  local t="$1.gone"
+  if [ "$WIN" = 1 ]; then
+    mkdir -p "$t"
+    MSYS_NO_PATHCONV=1 cmd /c mklink /J "$(cygpath -w "$1")" "$(cygpath -w "$t")" >/dev/null 2>&1
+    rmdir "$t"
+  else
+    ln -s "$t" "$1"
+  fi
+}
+
+# h_link_resolving <link> <file>   A link that resolves to <file>, which is
+# outside the folder. Prints the kind made: `file`, or `directory` (a junction
+# to <file>'s directory) where the host cannot make a file symlink.
+h_link_resolving() {
+  if [ "$WIN" = 1 ]; then
+    if MSYS=winsymlinks:nativestrict ln -s "$2" "$1" 2>/dev/null && [ -L "$1" ]; then printf file; return 0; fi
+    MSYS_NO_PATHCONV=1 cmd /c mklink /J "$(cygpath -w "$1")" "$(cygpath -w "${2%/*}")" >/dev/null 2>&1
+    printf directory
+  else
+    ln -s "$2" "$1"; printf file
+  fi
+}
+
+# h_strays <parent> <dirs-name> <link-name>   The two stray-shaped folders of
+# AC-1: one holding directories only, one also holding a dangling link.
+h_strays() {
+  mkdir -p "$1/$2/node_modules/a/b" "$1/$2/node_modules/c" "$1/$3/node_modules/a/b"
+  h_link_dangling "$1/$3/node_modules/a/dead"
+}
+
+# h_ls <dir>   Its top-level entries, sorted, comma-joined; `-` when none.
+h_ls() {
+  ( cd "$1" && ls -A ) | LC_ALL=C sort | awk '{ s = s (NR > 1 ? "," : "") $0 } END { print (NR ? s : "-") }'
+}
+
+# h_shape <main> <dir>   The facts that make a folder stray-shaped, as
+#   git|listed|files=N|links=N|resolving=N|top=..|ignored=..|nested=N
+# `git` when it has a .git entry; `listed` when `git worktree list` names it;
+# files and links counted by find at every depth, `resolving` the links for
+# which [ -e ] is true; top its top-level entries; ignored those top-level
+# directories `git -C <main> check-ignore` matches; nested the directories
+# below the top level. Stray-shaped is nogit, unlisted, files=0, any number of
+# links with resolving=0, an ignored top-level directory, and nested above 0.
+h_shape() {
+  local m="$1" d="$2" g=nogit li=unlisted f l=0 r=0 x ig="" n
+  if [ -e "$d/.git" ] || [ -L "$d/.git" ]; then g=git; fi
+  while IFS= read -r x; do
+    [ -n "$x" ] || continue
+    if [ "$x" -ef "$d" ]; then li=listed; fi
+  done <<< "$(porc_paths "$m")"
+  f="$(find "$d" -type f 2>/dev/null | awk 'END { print NR }')"
+  while IFS= read -r x; do
+    [ -n "$x" ] || continue
+    l=$((l + 1)); if [ -e "$x" ]; then r=$((r + 1)); fi
+  done <<< "$(find "$d" -type l 2>/dev/null)"
+  for x in $(cd "$d" && ls -A); do
+    if [ -d "$d/$x" ] && [ ! -L "$d/$x" ] && git -C "$m" check-ignore -q -- "$x/" 2>/dev/null; then ig="$ig${ig:+,}$x"; fi
+  done
+  n="$(find "$d" -mindepth 2 -type d 2>/dev/null | awk 'END { print NR }')"
+  printf '%s|%s|files=%s|links=%s|resolving=%s|top=%s|ignored=%s|nested=%s' \
+    "$g" "$li" "$f" "$l" "$r" "$(h_ls "$d")" "${ig:--}" "$n"
+}
+
+# h_pair <path>   The STRAY pair for <path>, as C-3 and the criteria spell it.
+h_pair() { printf 'STRAY %s  empty\n  remove it: %s' "$1" "$(remove_cmd "$1")"; }
+
+# h_pairs_of <text> <path>   How many times the STRAY pair for <path> appears
+# as two consecutive whole lines.
+h_pairs_of() {
+  awk 'BEGIN { s = ARGV[2]; c = ARGV[3]; ARGV[2] = ""; ARGV[3] = "" }
+       prev == s && $0 == c { n++ } { prev = $0 } END { print n + 0 }' \
+    - "STRAY $2  empty" "  remove it: $(remove_cmd "$2")" <<< "$1"
+}
+
+# h_stray_names <text> <path>   How many lines beginning `STRAY ` name <path>
+# or anything under it: the rest of the line is <path>, or begins `<path> ` or
+# `<path>/`.
+h_stray_names() {
+  awk 'BEGIN { p = ARGV[2]; ARGV[2] = "" }
+       index($0, "STRAY ") == 1 { r = substr($0, 7)
+         if (r == p || index(r, p " ") == 1 || index(r, p "/") == 1) c++ }
+       END { print c + 0 }' - "$2" <<< "$1"
+}
+
+# h_listing <dir>   Every entry under <dir>, as find lists it, sorted.
+h_listing() { find "$1" | LC_ALL=C sort; }
+
+# h_link_where <link>   inside or outside <link>'s top folder, by its target.
+h_link_where() {
+  local t; t="$(readlink "$1")"
+  case "$t" in '') printf unread ;; *"$2"*) printf inside ;; *) printf outside ;; esac
+}
+
+STRAY_DIRS="nogit|unlisted|files=0|links=0|resolving=0|top=node_modules|ignored=node_modules|nested=3"
+STRAY_LINK="nogit|unlisted|files=0|links=1|resolving=0|top=node_modules|ignored=node_modules|nested=2"
+
+# ===========================================================================
+describe "HARNESS-122 AC-1: two stray-shaped folders beside the main checkout are each reported STRAY, with the command to remove them"
+
+h_parent ac1
+H1="$H122/ac1"; M1="$H1/main"
+h_strays "$H1" s-dirs s-link
+G1="$(line_no "$(porc_paths "$M1")" 1)"; P1="${G1%/*}"
+
+assert_eq "fixture h122/ac1: the parent holds the main checkout and the two folders, nothing else" \
+  "main,s-dirs,s-link" "$(h_ls "$H1")"
+assert_eq "fixture h122/ac1: git lists only the main checkout" 1 "$(porc_paths "$M1" | awk 'END { print NR }')"
+assert_eq "fixture s-dirs: stray-shaped - no .git, unlisted, no file, no link, one top-level entry node_modules (ignored), three nested directories" \
+  "$STRAY_DIRS" "$(h_shape "$M1" "$H1/s-dirs")"
+assert_eq "fixture s-link: stray-shaped, and also holds one link, which is dangling" \
+  "$STRAY_LINK" "$(h_shape "$M1" "$H1/s-link")"
+
+EXPECT_H1="$(h_pair "$P1/s-dirs")
+$(h_pair "$P1/s-link")
+$(census 0 0 0 0)"
+out="$(T "$M1" "$M1")"; rc=$?
+whole "HARNESS-122 AC-1: the whole report is the STRAY pair for each stray-shaped folder, sorted by name, then the unchanged census" \
+  "$EXPECT_H1" "$out"
+assert_eq "HARNESS-122 AC-1: and report mode exits 0" 0 "$rc"
+
+# ===========================================================================
+describe "HARNESS-122 AC-2: a folder that differs from stray-shaped in one fact is never STRAY"
+
+# (a) one regular file, three levels down; (i) a stray-shaped folder inside (a).
+mkdir -p "$H1/c-file/node_modules/a/b" "$H1/c-file/s-inner/node_modules/p/q"
+printf 'x\n' > "$H1/c-file/node_modules/a/b/f.txt"
+# (b) a .git file; a .git directory.
+mkdir -p "$H1/c-gitfile/node_modules/a/b" "$H1/c-gitdir/node_modules/a/b" "$H1/c-gitdir/.git"
+printf 'gitdir: %s\n' "$H122/no-such-gitdir" > "$H1/c-gitfile/.git"
+# (c) a live linked worktree; (d) one git still lists, reduced by hand to the
+# stray shape - everything in it removed, its .git file included.
+git -C "$M1" worktree add -q --detach "$H1/c-live" main >/dev/null 2>&1
+git -C "$M1" worktree add -q --detach "$H1/c-reduced" main >/dev/null 2>&1
+find "$H1/c-reduced" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+mkdir -p "$H1/c-reduced/node_modules/a/b"
+# (e) a link that resolves, to a target outside the folder.
+printf 'x\n' > "$H122/targets/t.txt"
+mkdir -p "$H1/c-goodlink/node_modules/a/b"
+E_KIND="$(h_link_resolving "$H1/c-goodlink/node_modules/a/ok" "$H122/targets/t.txt")"
+# (f) only top-level entry src, which the repository does not ignore.
+mkdir -p "$H1/c-src/src/a/b"
+# (g) a completely empty folder; (h) a regular file in the parent.
+mkdir -p "$H1/c-empty"
+printf 'x\n' > "$H1/c-plain"
+# C-2 rule 6, where the host can make a directory unreadable (see the header).
+RO=0
+mkdir -p "$H122/ro-probe/x"; chmod 000 "$H122/ro-probe"
+if ! find "$H122/ro-probe" >/dev/null 2>&1; then RO=1; fi
+chmod 755 "$H122/ro-probe"; rmdir "$H122/ro-probe/x" "$H122/ro-probe"
+if [ "$RO" = 1 ]; then
+  mkdir -p "$H1/c-unreadable/node_modules/a/b"
+  chmod 000 "$H1/c-unreadable/node_modules/a"
+fi
+
+assert_eq "fixture (a) c-file: differs from stray-shaped only by one regular file, three levels down (and holds (i))" \
+  "nogit|unlisted|files=1|links=0|resolving=0|top=node_modules,s-inner|ignored=node_modules|nested=5|node_modules/a/b/f.txt" \
+  "$(h_shape "$M1" "$H1/c-file")|$(cd "$H1/c-file" && find . -type f | awk '{ sub(/^\.\//, ""); print }')"
+assert_eq "fixture (i) c-file/s-inner: stray-shaped, one level further down than the parent" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=node_modules|ignored=node_modules|nested=2" "$(h_shape "$M1" "$H1/c-file/s-inner")"
+assert_eq "fixture (b) c-gitfile: differs from stray-shaped only by a .git file (itself a regular file)" \
+  "git|unlisted|files=1|links=0|resolving=0|top=.git,node_modules|ignored=node_modules|nested=2" "$(h_shape "$M1" "$H1/c-gitfile")"
+assert_eq "fixture (b) c-gitdir: differs from stray-shaped only by an empty .git directory" \
+  "git|unlisted|files=0|links=0|resolving=0|top=.git,node_modules|ignored=node_modules|nested=2" "$(h_shape "$M1" "$H1/c-gitdir")"
+assert_eq "fixture (c) c-live: a live linked worktree, listed, merged, clean, unlocked and recent" \
+  "listed|merged|clean|unlocked|recent" "$(h_shape "$M1" "$H1/c-live" | awk -F'|' '{ print $2 }')|$(facts "$M1" "$H1/c-live")"
+assert_eq "fixture (d) c-reduced: stray-shaped in every fact but one - git still lists it" \
+  "nogit|listed|files=0|links=0|resolving=0|top=node_modules|ignored=node_modules|nested=2" "$(h_shape "$M1" "$H1/c-reduced")"
+assert_eq "fixture (e) c-goodlink: differs from stray-shaped only by its one link resolving, to a $E_KIND outside the folder" \
+  "nogit|unlisted|files=0|links=1|resolving=1|top=node_modules|ignored=node_modules|nested=2|outside" \
+  "$(h_shape "$M1" "$H1/c-goodlink")|$(h_link_where "$H1/c-goodlink/node_modules/a/ok" c-goodlink)"
+assert_eq "fixture (f) c-src: differs from stray-shaped only by its top-level entry, src, which the repository does not ignore" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=src|ignored=-|nested=2" "$(h_shape "$M1" "$H1/c-src")"
+assert_eq "fixture (g) c-empty: a completely empty folder - nothing at all, so no ignored top-level directory" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=-|ignored=-|nested=0" "$(h_shape "$M1" "$H1/c-empty")"
+assert_eq "fixture (h) c-plain: a regular file in the parent, not a folder" \
+  "file" "$([ -f "$H1/c-plain" ] && [ ! -d "$H1/c-plain" ] && printf file || printf other)"
+if [ "$RO" = 1 ]; then
+  assert_eq "fixture (rule 6) c-unreadable: stray-shaped as far as it can be read, and find cannot read all of it" \
+    "nogit|unlisted|files=0|links=0|resolving=0|top=node_modules|ignored=node_modules|nested=1|unreadable" \
+    "$(h_shape "$M1" "$H1/c-unreadable")|$(find "$H1/c-unreadable" >/dev/null 2>&1 && printf readable || printf unreadable)"
+fi
+
+out="$(T "$M1" "$M1")"
+for pair in "c-file:(a) a folder holding one regular file" \
+            "c-gitfile:(b) a folder with a .git file" \
+            "c-gitdir:(b) a folder with a .git directory" \
+            "c-live:(c) a live linked worktree" \
+            "c-reduced:(d) a listed worktree reduced by hand to the stray shape" \
+            "c-goodlink:(e) a folder holding a link that resolves" \
+            "c-src:(f) a folder whose only top-level entry is src, not ignored" \
+            "c-empty:(g) a completely empty folder" \
+            "c-plain:(h) a regular file in the parent" \
+            "c-file/s-inner:(i) a stray-shaped folder one level further down" \
+            "main:the main checkout"; do
+  n="${pair%%:*}"; what="${pair#*:}"
+  assert_eq "HARNESS-122 AC-2 $what is never named on a STRAY line" 0 "$(h_stray_names "$out" "$P1/$n")"
+done
+if [ "$RO" = 1 ]; then
+  assert_eq "HARNESS-122 AC-2 (C-2 rule 6) a folder find cannot read is never named on a STRAY line" 0 "$(h_stray_names "$out" "$P1/c-unreadable")"
+fi
+assert_eq "HARNESS-122 AC-2: AC-1's s-dirs still gets its STRAY pair" 1 "$(h_pairs_of "$out" "$P1/s-dirs")"
+assert_eq "HARNESS-122 AC-2: AC-1's s-link still gets its STRAY pair" 1 "$(h_pairs_of "$out" "$P1/s-link")"
+assert_eq "HARNESS-122 AC-2: and those are the only two STRAY lines, in any spelling" 2 "$(starts "$out" 'STRAY ')"
+has_line "HARNESS-122 AC-2 (c): the live worktree gets the worktree line it gets today" "KEEP $(wtp "$M1" c-live)  recent" "$out"
+
+# ===========================================================================
+describe "HARNESS-122 C-2 rule 3: a folder with several top-level directories is STRAY when ANY of them is ignored, not only the first"
+
+# R-1 (diff review round 1, finding 1). Every reported fixture above has
+# node_modules as its ONLY top-level directory, so nothing failed when rule 3
+# passed every top-level directory to one `check-ignore -q` (which git refuses
+# with more than one path: exit 128, hidden by 2>/dev/null), nor when only the
+# first directory was judged. Its own parent, because the criteria's parents
+# hold nothing but what each criterion names, and AC-1/AC-2 name "stray-shaped"
+# folders as holding the ONE top-level entry node_modules. r3-two holds aaa/
+# (not ignored) before node_modules/ (ignored) in glob order; r3-none holds two
+# directories neither of which is ignored, the control that a "two or more
+# directories" shortcut would report.
+#
+# HARNESS-123 AC-3. Rule 3 hands each top-level name to check-ignore as
+# ./<name>/ (tidy.sh :208), and nothing failed when the ./ was dropped.
+# c-magic's only entry is a directory named :(top)node_modules: bare, git reads
+# it as pathspec magic for node_modules/, which is ignored; behind ./ it is a
+# path nothing ignores. Its fact assertion records both readings, from this
+# main checkout, so the fixture proves it discriminates on the host it runs on
+# (Git for Windows included: the story's Notes, "The Git Bash probe").
+h_parent r3
+HR="$H122/r3"; MR="$HR/main"
+mkdir -p "$HR/r3-two/aaa/x" "$HR/r3-two/node_modules/a/b" "$HR/r3-none/aaa/x" "$HR/r3-none/src/y" "$HR/c-magic/:(top)node_modules/a/b"
+GR="$(line_no "$(porc_paths "$MR")" 1)"; PR="${GR%/*}"
+
+assert_eq "fixture h122/r3: the parent holds the main checkout and the three folders c-magic, r3-none, r3-two, nothing else" \
+  "c-magic,main,r3-none,r3-two" "$(h_ls "$HR")"
+assert_eq "fixture r3-two: no .git, unlisted, no file, no link, two top-level directories aaa then node_modules, only node_modules ignored" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=aaa,node_modules|ignored=node_modules|nested=3" "$(h_shape "$MR" "$HR/r3-two")"
+assert_eq "fixture r3-none: no .git, unlisted, no file, no link, two top-level directories aaa and src, neither ignored" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=aaa,src|ignored=-|nested=2" "$(h_shape "$MR" "$HR/r3-none")"
+# h_shape's ignored field asks git about the bare name, which is the magic
+# reading, so c-magic's shape is h_shape's first six fields and the two exit
+# statuses spelled out.
+assert_eq "fixture c-magic (HARNESS-123 AC-3): no .git, unlisted, no file, no link, its only top-level entry :(top)node_modules; check-ignore exits 0 on the bare name (magic) and 1 on ./ before it (a path)" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=:(top)node_modules|bare=0|prefixed=1" \
+  "$(h_shape "$MR" "$HR/c-magic" | awk -F'|' '{ print $1 "|" $2 "|" $3 "|" $4 "|" $5 "|" $6 }')|bare=$(git -C "$MR" check-ignore -q -- ':(top)node_modules/' 2>/dev/null; printf '%s' "$?")|prefixed=$(git -C "$MR" check-ignore -q -- './:(top)node_modules/' 2>/dev/null; printf '%s' "$?")"
+
+out="$(T "$MR" "$MR")"; rc=$?
+assert_eq "HARNESS-122 C-2 rule 3: a folder whose ignored top-level directory is its second, not its first, gets its STRAY pair" \
+  1 "$(h_pairs_of "$out" "$PR/r3-two")"
+assert_eq "HARNESS-122 C-2 rule 3: a folder with two top-level directories, neither ignored, is never named on a STRAY line" \
+  0 "$(h_stray_names "$out" "$PR/r3-none")"
+assert_eq "HARNESS-123 AC-3: a folder whose only top-level directory is named :(top)node_modules is never named on a STRAY line - the name is a path, not pathspec magic" \
+  0 "$(h_stray_names "$out" "$PR/c-magic")"
+whole "HARNESS-122 C-2 rule 3, HARNESS-123 AC-3: the whole report is r3-two's STRAY pair, then the unchanged census - c-magic and r3-none are not in it" \
+  "$(h_pair "$PR/r3-two")
+$(census 0 0 0 0)" "$out"
+assert_eq "HARNESS-122 C-2 rule 3: and report mode exits 0" 0 "$rc"
+
+# ===========================================================================
+describe "HARNESS-122 C-1 and C-2 rule 3: dot names count - a hidden folder is a candidate, and a hidden top-level directory is evidence"
+
+# R-2 (diff review round 2, finding 1). C-1 makes every directory in the
+# parent a candidate, "dot names included", and rule 3 judges every top-level
+# directory, hidden ones too. No fixture above has a dot-named folder, and the
+# fixtures' .gitignore holds only node_modules/, so dropping the dot globs
+# from either loop left the suite green. Its own parent, for R-1's reason.
+# .hidden is stray-shaped under a name starting with a dot; v-hidden's only
+# top-level directory is .venv, which this parent's main checkout (and only
+# it) ignores, committed so its tree is clean.
+#
+# HARNESS-123 AC-2. .hidden and .venv start with one dot and a non-dot, so only
+# the .[!.]* glob matches them, and dropping ..?* from the parent loop
+# (tidy.sh :193) or from rule 3's loop (:207) left this block green. ..two is
+# stray-shaped under a name starting with two dots (lost when the parent loop
+# stops seeing such names); w-two has a plain name and its only top-level
+# directory is ..cache, which this main checkout also ignores, in the same
+# commit as .venv (lost when rule 3's loop stops seeing them).
+h_parent dot
+HD="$H122/dot"; MD="$HD/main"
+printf '.venv/\n..cache/\n' >> "$MD/.gitignore"
+git -C "$MD" commit -qam 'ignore .venv and ..cache' >/dev/null 2>&1
+mkdir -p "$HD/.hidden/node_modules/a/b" "$HD/v-hidden/.venv/a/b" "$HD/..two/node_modules/a/b" "$HD/w-two/..cache/a/b"
+GD="$(line_no "$(porc_paths "$MD")" 1)"; PD="${GD%/*}"
+
+assert_eq "fixture h122/dot: the parent holds the main checkout and the four folders ..two, .hidden, v-hidden, w-two, nothing else" \
+  "..two,.hidden,main,v-hidden,w-two" "$(h_ls "$HD")"
+assert_eq "fixture .hidden: stray-shaped under a name that starts with a dot - no .git, unlisted, no file, no link, node_modules ignored" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=node_modules|ignored=node_modules|nested=2" "$(h_shape "$MD" "$HD/.hidden")"
+assert_eq "fixture v-hidden: no .git, unlisted, no file, no link, its only top-level directory .venv, which this parent's main checkout ignores" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=.venv|ignored=.venv|nested=2" "$(h_shape "$MD" "$HD/v-hidden")"
+assert_eq "fixture ..two (HARNESS-123 AC-2): stray-shaped under a name that starts with two dots - no .git, unlisted, no file, no link, node_modules ignored" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=node_modules|ignored=node_modules|nested=2" "$(h_shape "$MD" "$HD/..two")"
+assert_eq "fixture w-two (HARNESS-123 AC-2): no .git, unlisted, no file, no link, its only top-level directory ..cache, which this parent's main checkout ignores" \
+  "nogit|unlisted|files=0|links=0|resolving=0|top=..cache|ignored=..cache|nested=2" "$(h_shape "$MD" "$HD/w-two")"
+
+out="$(T "$MD" "$MD")"; rc=$?
+assert_eq "HARNESS-122 C-1: a stray-shaped folder whose own name starts with a dot gets its STRAY pair" \
+  1 "$(h_pairs_of "$out" "$PD/.hidden")"
+assert_eq "HARNESS-122 C-2 rule 3: a folder whose only ignored top-level directory is hidden (.venv) gets its STRAY pair" \
+  1 "$(h_pairs_of "$out" "$PD/v-hidden")"
+assert_eq "HARNESS-123 AC-2: a stray-shaped folder whose own name starts with two dots (..two) gets its STRAY pair" \
+  1 "$(h_pairs_of "$out" "$PD/..two")"
+assert_eq "HARNESS-123 AC-2: a folder whose only ignored top-level directory starts with two dots (..cache) gets its STRAY pair" \
+  1 "$(h_pairs_of "$out" "$PD/w-two")"
+whole "HARNESS-122 C-1 and C-2 rule 3, HARNESS-123 AC-2: the whole report is the STRAY pairs of ..two, .hidden, v-hidden, w-two in LC_ALL=C order, then the unchanged census" \
+  "$(h_pair "$PD/..two")
+$(h_pair "$PD/.hidden")
+$(h_pair "$PD/v-hidden")
+$(h_pair "$PD/w-two")
+$(census 0 0 0 0)" "$out"
+assert_eq "HARNESS-122 C-1 and C-2 rule 3: and report mode exits 0" 0 "$rc"
+
+# ===========================================================================
+describe "HARNESS-122 AC-3: STRAY pairs follow every ORPHAN line and precede every DELETABLE line, and the census does not count them"
+
+h_parent ac3
+H3="$H122/ac3"; M3="$H3/main"
+merged_branch "$M3" story/h3-done
+git -C "$M3" push -q origin main >/dev/null 2>&1
+git -C "$M3" worktree add -q --detach "$H3/h3-rm" main >/dev/null 2>&1
+age "$H3/h3-rm" "$OLD"
+mkdir -p "$M3/.claude/worktrees/o-h3"
+G3="$(line_no "$(porc_paths "$M3")" 1)"; P3="${G3%/*}"
+
+assert_eq "fixture h3-rm: its facts are merged|clean|unlocked|idle" "merged|clean|unlocked|idle" "$(facts "$M3" "$H3/h3-rm")"
+assert_eq "fixture story/h3-done: merged, checked out nowhere, no origin copy" "merged|in|noremote" \
+  "$(git -C "$M3" merge-base --is-ancestor story/h3-done origin/main 2>/dev/null && printf merged || printf unmerged)|$(case "$(git -C "$M3" worktree list --porcelain)" in *"branch refs/heads/story/h3-done"*) printf out ;; *) printf in ;; esac)|$(git -C "$M3" rev-parse -q --verify refs/remotes/origin/story/h3-done >/dev/null 2>&1 && printf remote || printf noremote)"
+assert_eq "fixture o-h3: an empty folder under .claude/worktrees/ that git does not list" "0|unlisted" \
+  "$(find "$M3/.claude/worktrees/o-h3" -mindepth 1 | awk 'END { print NR }')|$(h_shape "$M3" "$M3/.claude/worktrees/o-h3" | awk -F'|' '{ print $2 }')"
+
+out="$(T "$M3" "$M3")"
+CENSUS_BEFORE="$(awk 'END { print }' <<< "$out")"
+assert_eq "HARNESS-122 AC-3: with the two folders absent, the census is 1 / 1 / 0 / 1" "$(census 1 1 0 1)" "$CENSUS_BEFORE"
+
+# Z-dirs before a-link: LC_ALL=C order, which a locale-aware sort reverses.
+h_strays "$H3" Z-dirs a-link
+assert_eq "fixture h122/ac3: the parent holds the main checkout, the worktree and the two folders" \
+  "Z-dirs,a-link,h3-rm,main" "$(h_ls "$H3")"
+assert_eq "fixture Z-dirs: stray-shaped, directories only" "$STRAY_DIRS" "$(h_shape "$M3" "$H3/Z-dirs")"
+assert_eq "fixture a-link: stray-shaped, with one dangling link" "$STRAY_LINK" "$(h_shape "$M3" "$H3/a-link")"
+
+EXPECT_H3="REMOVABLE $(wtp "$M3" h3-rm)
+ORPHAN $G3/.claude/worktrees/o-h3  empty
+  remove it: $(remove_cmd "$G3/.claude/worktrees/o-h3")
+$(h_pair "$P3/Z-dirs")
+$(h_pair "$P3/a-link")
+DELETABLE story/h3-done
+$(census 1 1 0 1)"
+out="$(T "$M3" "$M3")"; rc=$?
+whole "HARNESS-122 AC-3: the whole report is the worktree line, the ORPHAN pair, the two STRAY pairs in LC_ALL=C order, the DELETABLE line, then the census" \
+  "$EXPECT_H3" "$out"
+assert_eq "HARNESS-122 AC-3/C-4: the census is the one printed with the two folders absent" "$CENSUS_BEFORE" "$(awk 'END { print }' <<< "$out")"
+assert_eq "HARNESS-122 AC-3: and report mode exits 0" 0 "$rc"
+
+# ===========================================================================
+describe "HARNESS-122 AC-4: nothing is deleted, in report mode or with --apply"
+
+h_parent ac4
+H4="$H122/ac4"; M4="$H4/main"
+h_strays "$H4" s-dirs s-link
+G4="$(line_no "$(porc_paths "$M4")" 1)"; P4="${G4%/*}"
+assert_eq "fixture s-dirs (ac4): stray-shaped, directories only" "$STRAY_DIRS" "$(h_shape "$M4" "$H4/s-dirs")"
+assert_eq "fixture s-link (ac4): stray-shaped, with one dangling link" "$STRAY_LINK" "$(h_shape "$M4" "$H4/s-link")"
+
+LS_DIRS="$(h_listing "$H4/s-dirs")"; LS_LINK="$(h_listing "$H4/s-link")"
+EXPECT_H4="$(h_pair "$P4/s-dirs")
+$(h_pair "$P4/s-link")
+$(census 0 0 0 0)"
+out="$(T "$M4" "$M4")"; rc_r=$?
+out_a="$(T "$M4" "$M4" --apply)"; rc_a=$?
+whole "HARNESS-122 AC-4: report mode prints the two STRAY pairs, then the census" "$EXPECT_H4" "$out"
+whole "HARNESS-122 AC-4/C-5: --apply prints the same STRAY pairs and acts on neither" "$EXPECT_H4" "$out_a"
+assert_eq "HARNESS-122 AC-4: every entry under each stray folder is still there after both runs, find listing identical" "same|same" \
+  "$([ "$LS_DIRS" = "$(h_listing "$H4/s-dirs")" ] && printf same || printf changed)|$([ "$LS_LINK" = "$(h_listing "$H4/s-link")" ] && printf same || printf changed)"
+assert_eq "HARNESS-122 AC-4/C-5: STRAY folders do not change the exit status: report 0, --apply 0" "0|0" "$rc_r|$rc_a"
+
+# ===========================================================================
+describe "HARNESS-122 AC-5: --help states the STRAY rule (Contract C-6)"
+
+help="$(T "$WORK/z" "$WORK/z" --help)"
+C6_1="then one STRAY line per folder beside the main checkout that holds no"
+C6_2="regular file and no link that resolves, has no .git, is not a listed"
+C6_3="worktree, and has a top-level directory this repository ignores, each"
+C6_4="followed by the command to remove it (printed, never run),"
+C6_5="A STRAY folder is reported and never removed, with or without --apply."
+has_line "HARNESS-122 AC-5: --help has the whole line: $C6_1" "$C6_1" "$help"
+has_line "HARNESS-122 AC-5: --help has the whole line: $C6_2" "$C6_2" "$help"
+has_line "HARNESS-122 AC-5: --help has the whole line: $C6_3" "$C6_3" "$help"
+has_line "HARNESS-122 AC-5: --help has the whole line: $C6_4" "$C6_4" "$help"
+has_line "HARNESS-122 AC-5: --help has the whole line: $C6_5" "$C6_5" "$help"
+assert_eq "HARNESS-122 AC-5: the four lines of the STRAY rule are consecutive, in C-6's order" 1 \
+  "$(awk 'BEGIN { for (i = 2; i <= 5; i++) { w[i - 1] = ARGV[i]; ARGV[i] = "" } }
+          { l[NR] = $0 } END { for (i = 1; i + 3 <= NR; i++) if (l[i] == w[1] && l[i+1] == w[2] && l[i+2] == w[3] && l[i+3] == w[4]) c++; print c + 0 }' \
+        - "$C6_1" "$C6_2" "$C6_3" "$C6_4" <<< "$help")"
+
+# ===========================================================================
+# HARNESS-123 AC-1 - ORPHAN sees dot names. tidy.sh reads .claude/worktrees/
+# with `* .[!.]* ..?*` (:171), and no fixture above has a folder there whose
+# name starts with a dot, so dropping both dot globs left the suite green.
+# .o-hid starts with one dot and a non-dot (only .[!.]* matches it); ..o-two
+# starts with two dots and one more character (only ..?* matches it); o-plain
+# matches *, the control that the loop still runs. A parent of its own, so no
+# STRAY line can appear, and not fixture d, whose whole report is HARNESS-066's.
+describe "HARNESS-123 AC-1: ORPHAN sees folders under .claude/worktrees/ whose names start with one dot or two"
+
+h_parent orph
+HO="$H122/orph"; MO="$HO/main"; WO="$MO/.claude/worktrees"
+mkdir -p "$WO/.o-hid" "$WO/..o-two/x" "$WO/o-plain"
+printf '1\n' > "$WO/..o-two/x/f"
+GO="$(line_no "$(porc_paths "$MO")" 1)"
+
+# h_opair <path> <tail>   The ORPHAN pair for <path>: `ORPHAN <path>  <tail>`
+# and its remove-it line, as C-2 of HARNESS-066 spells them.
+h_opair() { printf 'ORPHAN %s  %s\n  remove it: %s' "$1" "$2" "$(remove_cmd "$1")"; }
+# h_opairs_of <text> <path> <tail>   How many times that pair appears as two
+# consecutive whole lines.
+h_opairs_of() {
+  awk 'BEGIN { s = ARGV[2]; c = ARGV[3]; ARGV[2] = ""; ARGV[3] = "" }
+       prev == s && $0 == c { n++ } { prev = $0 } END { print n + 0 }' \
+    - "ORPHAN $2  $3" "  remove it: $(remove_cmd "$2")" <<< "$1"
+}
+
+assert_eq "fixture h122/orph: .claude/worktrees/ holds ..o-two, .o-hid, o-plain, git lists no worktree under it, they hold 1, 0, 0 files, and the parent holds the main checkout only" \
+  "..o-two,.o-hid,o-plain|listed=0|1|0|0|main" \
+  "$(h_ls "$WO")|listed=$(awk 'index($0, "/.claude/worktrees/") { c++ } END { print c + 0 }' <<< "$(porc_paths "$MO")")|$(find "$WO/..o-two" -type f | awk 'END { print NR }')|$(find "$WO/.o-hid" -type f | awk 'END { print NR }')|$(find "$WO/o-plain" -type f | awk 'END { print NR }')|$(h_ls "$HO")"
+
+out="$(T "$MO" "$MO")"; rc=$?
+assert_eq "HARNESS-123 AC-1: an empty orphan whose name starts with one dot (.o-hid) gets its ORPHAN pair, ORPHAN <path>  empty" \
+  1 "$(h_opairs_of "$out" "$GO/.claude/worktrees/.o-hid" empty)"
+assert_eq "HARNESS-123 AC-1: an orphan holding one file whose name starts with two dots (..o-two) gets its ORPHAN pair, ORPHAN <path>  1 file(s)" \
+  1 "$(h_opairs_of "$out" "$GO/.claude/worktrees/..o-two" '1 file(s)')"
+whole "HARNESS-123 AC-1: the whole report is the ORPHAN pairs of ..o-two, .o-hid, o-plain in LC_ALL=C order, then the census 0 / 0 / 0 / 0" \
+  "$(h_opair "$GO/.claude/worktrees/..o-two" '1 file(s)')
+$(h_opair "$GO/.claude/worktrees/.o-hid" empty)
+$(h_opair "$GO/.claude/worktrees/o-plain" empty)
+$(census 0 0 0 0)" "$out"
+assert_eq "HARNESS-123 AC-1: and report mode exits 0" 0 "$rc"
 
 summary "tidy"

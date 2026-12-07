@@ -141,22 +141,97 @@ has_pasted_output() {
 # story_field <file|-> <key>   A frontmatter value.
 story_field() { frontmatter_value "$1" "$2"; }   # lib.sh
 
-# --- 1. Story files are well formed ----------------------------------------
-story_fail_start=$fail
+# The story files, as globbed, and the same list as awk may read it: a path
+# that is not a readable regular file (a directory named *.md, say) is handed
+# over as /dev/null, which reads as empty - "missing YAML frontmatter", in its
+# place in the order - rather than as itself, which one awk would skip (gawk)
+# or stop at (mawk, CI's), silencing every story after it.
+stories=(); story_args=()
 for f in docs/backlog/stories/*.md; do
   [ -e "$f" ] || continue
-  base=$(basename "$f" .md)
-  awk 'NR == 1 { ok = ($0 ~ /^---/); exit } END { exit !ok }' "$f" || { problem "$f: missing YAML frontmatter"; continue; }
-  for key in id title type status phase; do
-    grep -qE "^$key:" "$f" || problem "$f: frontmatter missing '$key'"
-  done
-  fid=$(story_field "$f" id)
-  [ "$fid" = "$base" ] || problem "$f: frontmatter id '$fid' does not match filename '$base'"
-  ph=$(story_field "$f" phase)
-  grep -qE "^[[:space:]]*$ph[[:space:]]*\|" .claude/harness/phases.conf \
-    || problem "$f: unknown phase '$ph'"
-  grep -q '^## Acceptance criteria' "$f" || problem "$f: no '## Acceptance criteria' section"
+  stories+=("$f")
+  if [ -f "$f" ] && [ -r "$f" ]; then story_args+=("$f"); else story_args+=(/dev/null); fi
 done
+
+# story_base   An awk function: a story path's name without directory or
+# `.md`, as `basename "$f" .md` gives it (which leaves a bare `.md` alone).
+story_base='function story_base(p) {
+  sub(/.*\//, "", p)
+  if (length(p) > 3 && substr(p, length(p) - 2) == ".md") p = substr(p, 1, length(p) - 3)
+  return p
+}'
+
+# --- 1. Story files are well formed ----------------------------------------
+#
+# ONE awk over phases.conf and every story file, not a program per question per
+# file (it was 11 per story: a basename, an awk, five greps for the keys, two
+# frontmatter_value awks, a grep against phases.conf and one for the criteria
+# heading). Per file, in this order, with the text they always had:
+#   1. the first line does not begin `---`, or there is none: missing YAML
+#      frontmatter, and nothing else about that file;
+#   2. each of id title type status phase that no line of the WHOLE file
+#      begins with, followed by a colon;
+#   3. the frontmatter id (frontmatter_value's reading, lib.sh: the first
+#      `key:` line between the opening `---` and the next, the value with
+#      everything from the first `#` removed) is not the file's name;
+#   4. the frontmatter phase names no row of phases.conf;
+#   5. no line begins `## Acceptance criteria`.
+# It prints one record per finding, `<ARGV index> TAB <kind> TAB <text>`, all
+# at the end and in argument order, because an empty file has no line to hang
+# a rule on and is found only from ARGV. Kind P is a problem to report; kind G
+# is a phase value outside [A-Za-z0-9_-] (empty included), which the awk does
+# not judge - it would have to build a regular expression from it, and a
+# malformed one would kill the awk and silence the block - so the shell asks
+# the same grep it always did, for that one file, in that file's place.
+# The records go to a scratch file and are replayed in this shell, so `problem`
+# sets `fail` here rather than in a pipeline's subshell.
+story_fail_start=$fail
+if [ "${#stories[@]}" -gt 0 ]; then
+  phases=.claude/harness/phases.conf
+  { [ -f "$phases" ] && [ -r "$phases" ]; } || phases=/dev/null
+  srec="$ROOT/.claude/state/check-boundaries/stories-$$.txt"
+  awk "$story_base"'
+    BEGIN { nk = split("id title type status phase", key, " ") }
+    FNR == 1 { a++; while (a < ARGC && (ARGV[a] "") != (FILENAME "")) a++ }
+    a == 1 {
+      i = index($0, "|")
+      if (i) { s = substr($0, 1, i - 1); sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); known[s] = 1 }
+      next
+    }
+    FNR == 1 { seen[a] = 1; first[a] = inf = ($0 ~ /^---/); gid = gph = 0; next }
+    {
+      for (k = 1; k <= nk; k++) if (index($0, key[k] ":") == 1) has[a, k] = 1
+      if (index($0, "## Acceptance criteria") == 1) crit[a] = 1
+      if (!inf) next
+      if ($0 ~ /^---/) { inf = 0; next }
+      if (!gid && index($0, "id:") == 1) { gid = 1; v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); sub(/[[:space:]]*#.*/, "", v); fid[a] = v }
+      if (!gph && index($0, "phase:") == 1) { gph = 1; v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); sub(/[[:space:]]*#.*/, "", v); fph[a] = v }
+    }
+    END {
+      for (p = 2; p < ARGC; p++) {
+        if (!seen[p] || !first[p]) { print p "\tP\tmissing YAML frontmatter"; continue }
+        for (k = 1; k <= nk; k++) if (!((p, k) in has)) print p "\tP\tfrontmatter missing '"'"'" key[k] "'"'"'"
+        b = story_base(ARGV[p])
+        if ((fid[p] "") != (b "")) print p "\tP\tfrontmatter id '"'"'" fid[p] "'"'"' does not match filename '"'"'" b "'"'"'"
+        v = fph[p] ""
+        if (v !~ /^[A-Za-z0-9_-]+$/) print p "\tG\t" v
+        else if (!(v in known)) print p "\tP\tunknown phase '"'"'" v "'"'"'"
+        if (!crit[p]) print p "\tP\tno '"'"'## Acceptance criteria'"'"' section"
+      }
+    }' "$phases" "${story_args[@]}" > "$srec"
+  srec_rc=$?
+  while IFS= read -r rec; do
+    p=${rec%%$'\t'*}; rest=${rec#*$'\t'}; kind=${rest%%$'\t'*}; text=${rest#*$'\t'}
+    f=${stories[p - 2]}
+    case "$kind" in
+      P) problem "$f: $text" ;;
+      G) grep -qE "^[[:space:]]*$text[[:space:]]*\|" .claude/harness/phases.conf \
+           || problem "$f: unknown phase '$text'" ;;
+    esac
+  done < "$srec"
+  # A dead awk would otherwise read as a clean tree: fail closed.
+  [ "$srec_rc" -eq 0 ] || problem "could not validate the story files: awk exited $srec_rc"
+fi
 [ "$fail" -eq "$story_fail_start" ] && ok "story files validated"
 
 # --- 2. Runtime state must never be committed -------------------------------
@@ -202,12 +277,24 @@ br="${GITHUB_HEAD_REF:-$(git rev-parse --abbrev-ref HEAD 2>/dev/null)}"
 sid=$(printf '%s' "$br" | sed -nE 's|^story/([A-Za-z0-9]+-[0-9]+).*|\1|p')
 if [ -n "$sid" ] && [ ! -f "docs/backlog/stories/$sid.md" ]; then sid=""; fi
 if [ -z "$sid" ] && [ -n "$br" ]; then
+  # One awk over every readable story file (block 1's list), not a
+  # frontmatter_value and a basename per file: the name of each whose
+  # frontmatter `branch` value, read as frontmatter_value reads it, is the
+  # branch. The branch goes in through the environment, because -v would
+  # interpret backslash escapes in it.
   claimants=""
-  for f in docs/backlog/stories/*.md; do
-    [ -e "$f" ] || continue
-    [ "$(story_field "$f" branch)" = "$br" ] || continue
-    claimants="$claimants $(basename "$f" .md)"
-  done
+  readable=()
+  for f in ${story_args[@]+"${story_args[@]}"}; do [ "$f" = /dev/null ] || readable+=("$f"); done
+  if [ "${#readable[@]}" -gt 0 ]; then
+    claimants=$(CB_BRANCH="$br" awk "$story_base"'
+      FNR == 1 { inf = ($0 ~ /^---/); got = 0; next }
+      !inf || got { next }
+      /^---/ { inf = 0; next }
+      index($0, "branch:") == 1 {
+        got = 1; v = $0; sub(/^[^:]*:[[:space:]]*/, "", v); sub(/[[:space:]]*#.*/, "", v)
+        if ((v "") == ENVIRON["CB_BRANCH"]) print story_base(FILENAME)
+      }' "${readable[@]}")
+  fi
   set -- $claimants
   case $# in
     0) ;;
@@ -764,7 +851,10 @@ NEEDLES
 }
 
 # suppression_hits   stdin: the needle table, a `--8<-- diff` line, then one
-# file's `git show --unified=0` diff. Prints `<line no>|<rule id>|<line, trimmed>`
+# file's `git show --unified=0` diff. The diff is asked for with `--no-color`,
+# because every anchor below (`^diff --git `, `^@@ `, `^\+`) is a start-of-line
+# match and a colour escape sits before the first character of each of those
+# lines. Prints `<line no>|<rule id>|<line, trimmed>`
 # per rule id an ADDED line matches, in table order; a second row of an id
 # already printed for the line prints nothing more. Only lines after the
 # first `@@` are hunk lines, so the `+++` header is skipped as a header and an
@@ -1109,7 +1199,7 @@ for c in $(git rev-list "$BASE"..HEAD 2>/dev/null); do
       done <<< "$sup_hits"
       continue
     fi
-    if ! git show --format= --unified=0 "$c" -- "$f" > "$dp" 2>/dev/null; then
+    if ! git show --no-color --format= --unified=0 "$c" -- "$f" > "$dp" 2>/dev/null; then
       sup_refused=1
       problem "story $sid: commit $c7 ($ph_at) changed '$f', and its diff could not be read, so nothing can say the lines it added are not suppressions."
       continue

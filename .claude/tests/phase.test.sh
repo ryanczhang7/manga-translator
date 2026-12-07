@@ -210,7 +210,11 @@ phase clear >/dev/null
 # the instructions the orchestrator follows at the moment a story closes, and
 # each must tell it to relay the report by naming the command that prints it.
 for doc in .claude/commands/advance-story.md .claude/commands/complete-story.md .claude/agents/lead-po.md; do
-  if grep -qF 'bash scripts/plan.sh after' "$REPO_ROOT/$doc"; then got=names; else got=silent; fi
+  # HARNESS-136: advance-story.md is read through procedure_view (_lib.sh), which
+  # adds .claude/harness/procedure.md, where its procedure text now lives.
+  if [ "$doc" = .claude/commands/advance-story.md ]; then txt="$(procedure_view "$REPO_ROOT")"
+  else txt="$(< "$REPO_ROOT/$doc")"; fi
+  case "$txt" in *'bash scripts/plan.sh after'*) got=names ;; *) got=silent ;; esac
   assert_eq "AC-6: $doc names bash scripts/plan.sh after" "names" "$got"
 done
 

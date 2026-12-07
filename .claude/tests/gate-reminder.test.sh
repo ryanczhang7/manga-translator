@@ -350,4 +350,253 @@ set_phase "$FIX" GATES
 stamp_run pass no
 assert_blocks "a partial run in GATES, on the story's branch" "partial"
 
+# --- a gate run already in flight (HARNESS-118) ------------------------------
+describe "HARNESS-118: a gate run in flight is waited for, not demanded"
+
+# Field report, fantasy-world-builder WORLD-055: one full gates.sh run, ten to
+# fifteen minutes, and the hook blocked six times demanding `bash
+# scripts/gates.sh` while that run held .claude/state/run.lock. gates.sh writes
+# the stamp at the END of a run, so a run in flight looks exactly like no run.
+# A second one would be refused by the run lock with exit 2.
+#
+# The live pid is a background sleep the suite owns and kills; the dead one is
+# a sleep that has already been reaped, so kill -0 on it fails.
+LOCK="$FIX/.claude/state/run.lock"
+sleep 600 </dev/null >/dev/null 2>&1 & H118_LIVE=$!
+sleep 0 </dev/null >/dev/null 2>&1 & H118_DEAD=$!
+wait "$H118_DEAD" 2>/dev/null
+trap 'kill "$H118_LIVE" 2>/dev/null; rm -rf "$FIX"' EXIT
+
+# h118_lock <pid> <command>   Writes the lock as run-lock.sh writes it.
+h118_lock() {
+  printf 'pid\t%s\nstarted\t2026-11-19T21:00:00Z\ncommand\t%s\n' "$1" "$2" > "$LOCK"
+}
+
+# assert_lock_untouched <label> <pid> <command>   AC-9.
+assert_lock_untouched() {
+  local want got
+  want="$(printf 'pid\t%s\nstarted\t2026-11-19T21:00:00Z\ncommand\t%s\nx' "$2" "$3")"
+  if [ -f "$LOCK" ]; then got="$(cat "$LOCK"; printf x)"; else got="(no lock file)"; fi
+  assert_eq "the hook left the lock as written: $1" "$want" "$got"
+}
+
+# assert_continues <label>   The raw output carries continue:true and no decision.
+assert_continues() {
+  local out; out="$(hook)"
+  case "$out" in
+    *'"decision"'*) _bad "continues: $1" "it carries a decision: $out" ;;
+    *'"continue":true'*) _ok "continues: $1" ;;
+    *) _bad "continues: $1" "no continue:true in: $out" ;;
+  esac
+}
+
+# AC-1: the case the report measured.
+set_phase "$FIX" GREEN
+rm -f "$STAMP"
+h118_lock "$H118_LIVE" "scripts/gates.sh"
+assert_warns "AC-1: no stamp, a live gates lock" "in flight"
+assert_continues "AC-1: no stamp, a live gates lock"
+w="$(warned)"
+assert_contains "AC-1: the message names the pid" "pid $H118_LIVE" "$w"
+assert_contains "AC-1: and when it started" "2026-11-19T21:00:00Z" "$w"
+assert_contains "AC-1: and its command" "scripts/gates.sh" "$w"
+assert_contains "AC-1: and that its record lands when it exits" "when it exits" "$w"
+assert_contains "AC-1: and what it would otherwise have said" "has not been run" "$w"
+assert_lock_untouched "AC-1" "$H118_LIVE" "scripts/gates.sh"
+
+# AC-2: the other two blocks.
+set_phase "$FIX" GATES
+stamp_run pass
+phase_moved
+h118_lock "$H118_LIVE" "scripts/gates.sh"
+assert_warns "AC-2: a stamp older than GATES, a live gates lock" "in flight"
+assert_continues "AC-2: a stamp older than GATES, a live gates lock"
+# R-1 (diff review round 1, finding 1): a FULL run in flight in GATES is the
+# run GATES owes, so it must not be called partial.
+w="$(warned)"
+case "$w" in
+  *"will not discharge"*) _bad "AC-2: a full run in flight in GATES is not called partial" "$w" ;;
+  *"in flight"*) _ok "AC-2: a full run in flight in GATES is not called partial" ;;
+  *) _bad "AC-2: a full run in flight in GATES is not called partial" "no in-flight message: $w" ;;
+esac
+
+set_phase "$FIX" GATES
+stamp_run pass no
+h118_lock "$H118_LIVE" "scripts/gates.sh"
+assert_warns "AC-2: a partial stamp in GATES, a live full run" "in flight"
+assert_lock_untouched "AC-2" "$H118_LIVE" "scripts/gates.sh"
+
+# AC-3: a partial run in flight in GATES is waited for, and named as partial.
+set_phase "$FIX" GATES
+rm -f "$STAMP"
+h118_lock "$H118_LIVE" "scripts/gates.sh --fast"
+assert_warns "AC-3: a live --fast run in GATES" "in flight"
+w="$(warned)"
+assert_contains "AC-3: and it says that run will not discharge GATES" "will not discharge GATES" "$w"
+assert_contains "AC-3: and names the command with its argument" "scripts/gates.sh --fast" "$w"
+
+# The same --fast run in GREEN is what GREEN asks for: no partial sentence.
+set_phase "$FIX" GREEN
+rm -f "$STAMP"
+h118_lock "$H118_LIVE" "scripts/gates.sh --fast"
+w="$(warned)"
+case "$w" in
+  *"will not discharge"*) _bad "AC-3: in GREEN a --fast run is not called partial" "$w" ;;
+  *"in flight"*) _ok "AC-3: in GREEN a --fast run is not called partial" ;;
+  *) _bad "AC-3: in GREEN a --fast run is not called partial" "no in-flight message: $w" ;;
+esac
+
+# AC-4: a dead pid is a stale lock, not a run.
+set_phase "$FIX" GREEN
+rm -f "$STAMP"
+h118_lock "$H118_DEAD" "scripts/gates.sh"
+assert_blocks "AC-4: a gates lock whose pid is not running" "has not been run"
+assert_lock_untouched "AC-4" "$H118_DEAD" "scripts/gates.sh"
+
+# AC-5: a self-test holding the lock writes no gate stamp.
+h118_lock "$H118_LIVE" "scripts/selftest.sh"
+assert_blocks "AC-5: a live lock held by selftest.sh" "has not been run"
+h118_lock "$H118_LIVE" "scripts/gates.shx"
+assert_blocks "AC-5: a command that only starts with the gates name" "has not been run"
+assert_lock_untouched "AC-5" "$H118_LIVE" "scripts/gates.shx"
+
+# AC-6: a lock with no usable pid.
+printf 'pid\t\nstarted\t2026-11-19T21:00:00Z\ncommand\tscripts/gates.sh\n' > "$LOCK"
+assert_blocks "AC-6: a lock recording no pid" "has not been run"
+printf 'pid\t%sx\nstarted\t2026-11-19T21:00:00Z\ncommand\tscripts/gates.sh\n' "$H118_LIVE" > "$LOCK"
+assert_blocks "AC-6: a lock whose pid is not a number" "has not been run"
+printf 'garbage\n' > "$LOCK"
+assert_blocks "AC-6: a lock that is not a record at all" "has not been run"
+
+# AC-7: no lock, as before.
+rm -f "$LOCK"
+assert_blocks "AC-7: no lock file" "has not been run"
+[ -e "$LOCK" ] && _bad "AC-9: the hook created no lock" "$LOCK exists" || _ok "AC-9: the hook created no lock"
+
+# AC-8: a lock never makes the hook say something it would not otherwise say.
+set_phase "$FIX" GREEN
+stamp_run pass
+h118_lock "$H118_LIVE" "scripts/gates.sh"
+assert_silent "AC-8: a passing run in this phase, with a live gates lock"
+assert_lock_untouched "AC-8" "$H118_LIVE" "scripts/gates.sh"
+rm -f "$LOCK"
+
+kill "$H118_LIVE" 2>/dev/null
+
+# --- a full run made before GATES, on the tree GATES holds (HARNESS-134) ------
+describe "HARNESS-134 AC-3: in GATES a full run on the unchanged tree stands, whenever it was made"
+
+# GREEN now closes with the full gate run, and the move to GATES rewrites
+# current-story.env after it, so every stop in GATES would be blocked with
+# "happened before the story entered GATES". The phase change stood in for
+# "has this phase's code been judged"; the stamp's TREE line is the real
+# answer. The main case is red until the hook reads it. The five controls are
+# the cases where any doubt must still block, with the message it blocks with
+# today; they pass on arrival, and DV-1 (GATES) earns the main case by putting
+# the clock back.
+#
+# The hash is computed here by the REAL lib.sh over the fixture, exactly as the
+# hook will compute it, and refused if it is not a hash: two empty strings, or
+# two `unavailable`s, are equal and prove nothing.
+
+# rhash   gate_tree_hash over FIX, or `unavailable`.
+rhash() { ( cd "$FIX" && CLAUDE_PROJECT_DIR="$FIX" bash -c '. "$1/.claude/hooks/lib.sh" && gate_tree_hash' _ "$REPO_ROOT" 2>/dev/null ); }
+H134_HASH='^[0-9a-f]{40}([0-9a-f]{24})?$'
+
+# stamp134 <full> <tree-lines> [result]   A finished run (a pass unless
+# <result> says otherwise), made BEFORE the phase
+# changed: everything settles into 2020, the stamp lands in mid-2020 with
+# FULL=<full> and <tree-lines> (printf-expanded, may be empty), and the state
+# file moves to 2021. stamp_run and phase_moved, with the TREE line added.
+stamp134() {
+  find "$FIX" -type f -exec touch -t 202001010000 {} + 2>/dev/null
+  printf 'RESULT=%s\nWHEN=2020-06-01T00:00:00Z\nFULL=%s\n%b' "${3:-pass}" "$1" "$2" > "$STAMP"
+  touch -t 202006010000 "$STAMP"
+  phase_moved
+}
+
+git -C "$FIX" checkout -q -B story/T-1-fixture 2>/dev/null
+rm -f "$LOCK"
+set_phase "$FIX" GATES
+H134_T="$(rhash)"
+if [[ $H134_T =~ $H134_HASH ]]; then _ok "AC-3 fixture precondition: gate_tree_hash over the fixture is a hash"
+else _bad "AC-3 fixture precondition: gate_tree_hash over the fixture is a hash" "got: [$H134_T]"; fi
+
+stamp134 yes "TREE=$H134_T\n"
+assert_eq "AC-3 fixture precondition: the stamp is older than current-story.env" yes \
+  "$([ "$STATE" -nt "$STAMP" ] && printf yes || printf no)"
+assert_allows "AC-3: GATES, FULL=yes, TREE equal to gate_tree_hash now, the run made before the phase change"
+stamp134 yes "TREE=$H134_T\n"
+assert_silent "AC-3 (C-2): and with a passing run and nothing changed since, it says nothing either"
+
+# (a) A tracked gated file edited since the run: TREE no longer matches.
+stamp134 yes "TREE=$H134_T\n"
+printf 'export const x = 134\n' > "$FIX/src/main.ts"
+assert_blocks "AC-3 control (a): a tracked source file edited since the run" "before the story entered GATES"
+printf 'export const x = 1\n' > "$FIX/src/main.ts"
+assert_eq "AC-3 control (a): restoring the file restores the hash (fixture precondition)" "$H134_T" "$(rhash)"
+
+# (b) The same matching TREE on a partial run.
+stamp134 no "TREE=$H134_T\n"
+assert_blocks "AC-3 control (b): the same TREE with FULL=no" "before the story entered GATES"
+
+# (c) A stamp an older gates.sh wrote: no TREE line; and one with TREE empty.
+stamp134 yes ""
+assert_blocks "AC-3 control (c): a full stamp with no TREE line" "before the story entered GATES"
+stamp134 yes "TREE=\n"
+assert_blocks "AC-3 control (c): a full stamp whose TREE is empty" "before the story entered GATES"
+
+# (d) GREEN is excluded: on a return from GATES the code is about to change.
+set_phase "$FIX" GREEN
+stamp134 yes "TREE=$H134_T\n"
+assert_blocks "AC-3 control (d): the same matching stamp while the phase is GREEN" "before the story entered GREEN"
+set_phase "$FIX" GATES
+
+# (e) The hash unavailable: no repository. Twice - with the TREE the run
+# recorded, and with TREE=unavailable, which is EQUAL to what gate_tree_hash
+# prints with no repository and must still block.
+mv "$FIX/.git" "$FIX/.git-h134"
+export GIT_CEILING_DIRECTORIES="${FIX%/*}"
+assert_eq "AC-3 control (e): with .git moved away gate_tree_hash prints unavailable (fixture precondition)" \
+  unavailable "$(rhash)"
+stamp134 yes "TREE=$H134_T\n"
+assert_blocks "AC-3 control (e): no repository, the stamp's TREE a real hash" "before the story entered GATES"
+stamp134 yes "TREE=unavailable\n"
+assert_blocks "AC-3 control (e): no repository, TREE=unavailable equal to what the hash prints" "before the story entered GATES"
+unset GIT_CEILING_DIRECTORIES
+mv "$FIX/.git-h134" "$FIX/.git"
+
+# TREE=unavailable with the repository back: unavailable is never a match.
+stamp134 yes "TREE=unavailable\n"
+assert_blocks "AC-3 control: TREE=unavailable with a repository present" "before the story entered GATES"
+
+# A carried-over full run that did NOT pass is said, not hidden (C-2; diff
+# review round 1, finding 2; R-1). The same matching FULL=yes stamp, older
+# than the phase change, with RESULT=fail and then RESULT=blocked:
+# full_run_stands is true, so the block is skipped, and the existing
+# non-blocking note must still be printed. An early "exit 0 when
+# full_run_stands" keeps every case above green and fails these. The needle is
+# the note's own opening, anchored at the start of the message: a floating
+# "FAILED" or "BLOCKED" would also match a later note that merely mentions it.
+
+# assert_note_opens <label> <prefix>   What the hook said begins with <prefix>.
+assert_note_opens() {
+  local w; w="$(warned)"
+  case "$w" in
+    "$2"*) _ok "$1" ;;
+    *) _bad "$1" "expected to begin with: $2
+actual:                $w" ;;
+  esac
+}
+stamp134 yes "TREE=$H134_T\n" fail
+assert_warns "R-1: GATES, a matching full run made before the phase change that FAILED" "FAILED"
+stamp134 yes "TREE=$H134_T\n" fail
+assert_note_opens "R-1: and the FAILED note is said as it is today, not hidden by the stamp standing" \
+  "The last gate run for story T-1 FAILED, and that result is recorded in the story."
+stamp134 yes "TREE=$H134_T\n" blocked
+assert_warns "R-1: GATES, a matching full run made before the phase change that was BLOCKED" "BLOCKED"
+stamp134 yes "TREE=$H134_T\n" blocked
+assert_note_opens "R-1: and the BLOCKED note is said as it is today, not hidden by the stamp standing" \
+  "The last gate run for story T-1 reported BLOCKED: the environment refused to launch a required gate"
+
 summary "gate-reminder"

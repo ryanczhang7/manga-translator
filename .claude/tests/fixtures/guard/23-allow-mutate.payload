@@ -1,0 +1,1 @@
+{"tool_name":"Bash","tool_input":{"command":"bash scripts/mutate.sh src/main.ts 's/a/b/' -- bash .claude/tests/x.test.sh"}}

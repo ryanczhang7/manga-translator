@@ -50,6 +50,14 @@
 # compliant `--changed` clause (full option, conditions and header included)
 # and write_complete to the bare `--changed` span, so each keeps its verdict.
 #
+# HARNESS-135 adds two entries both commands' allowed-tools must carry, each a
+# whole command the orchestrator now runs itself through attest.sh:
+# `Bash(bash scripts/attest.sh -- bash scripts/gates.sh:*)` and
+# `Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh:*)`
+# (Contract C-4, C-6 S-6), one `allowed-tools lacks` line per missing entry, as
+# HARNESS-095's are. GOOD_TOOLS and NEW_TOOLS carry both, so every earlier case
+# keeps its verdict. Who runs the runs is dispatch.test.sh's to pin.
+#
 # Matching is pure bash (mapfile, case, [ = ]): no grep or awk fork per needle.
 # HARNESS-023 measured 109 s against 10.6 s for the same output on Windows.
 
@@ -60,6 +68,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 # --- the sites and needles (Contract C-2, C-3: settled, read out) ------------
 ADVANCE=".claude/commands/advance-story.md"
+# HARNESS-136: the procedure text is in .claude/harness/procedure.md; the guards
+# read it with the command file through procedure_view (_lib.sh).
 COMPLETE=".claude/commands/complete-story.md"
 
 TOOL_SELFTEST='Bash(bash scripts/selftest.sh:*)'
@@ -86,6 +96,11 @@ FULL_WHEN=('`every suite`' 'cannot name the suite' 'had not selected')
 STEP_BACK='`bash scripts/phase.sh set $1 GATES`'
 TOOL_FULL='Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh:*)'
 TOOL_CHANGED='Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh --changed:*)'
+# HARNESS-135 (Contract C-4, C-6 S-6: settled, read out). The two attested runs
+# the orchestrator now makes itself, each a whole entry naming one command; the
+# second covers the `--changed` run and the full run.
+TOOL_RUN_GATES='Bash(bash scripts/attest.sh -- bash scripts/gates.sh:*)'
+TOOL_RUN_SELFTEST='Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh:*)'
 STEP_PHASE='`bash scripts/phase.sh set $1 REVIEW`'
 STEP_BOUNDARIES='`bash scripts/check-boundaries.sh`'
 # HARNESS-075 appends `skip`: the step says a `skip` is pasted into `## Notes`.
@@ -273,6 +288,10 @@ check_tools() {
   for t in "$TOOL_FULL" "$TOOL_CHANGED"; do
     has_entry "$t" || printf '%s: allowed-tools lacks `%s`\n' "$f" "$t"
   done
+  # HARNESS-135 (AC-3, C-6 S-6): the two attested runs, one line per entry.
+  for t in "$TOOL_RUN_GATES" "$TOOL_RUN_SELFTEST"; do
+    has_entry "$t" || printf '%s: allowed-tools lacks `%s`\n' "$f" "$t"
+  done
   return 0
 }
 
@@ -332,7 +351,7 @@ procedure_problems() {
   if [ ! -f "$root/$ADVANCE" ]; then
     printf '%s: file is missing\n' "$ADVANCE"
   else
-    load "$root/$ADVANCE"
+    load <(procedure_view "$root")
     check_tools "$ADVANCE"
     gates_steps
     if [ "$HAS_PARA" = 0 ]; then
@@ -467,11 +486,13 @@ procedure_problems() {
 # is nobody's contract; GREEN writes the real files (Contract C-6).
 
 # HARNESS-095 adds the full-run pattern (which the real files already carry)
-# and the `--changed` pattern, as the last two entries.
-GOOD_TOOLS='allowed-tools: Bash(bash scripts/phase.sh:*), Bash(bash scripts/gates.sh:*), Bash(bash scripts/check-boundaries.sh:*), Bash(bash scripts/selftest.sh:*), Bash(bash scripts/selftest-needed.sh:*), Bash(bash scripts/ci-local.sh:*), Bash(git:*), Read, Task, Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh --changed:*)'
+# and the `--changed` pattern; HARNESS-135 then the two attested runs (C-4),
+# as the last two entries.
+GOOD_TOOLS='allowed-tools: Bash(bash scripts/phase.sh:*), Bash(bash scripts/gates.sh:*), Bash(bash scripts/check-boundaries.sh:*), Bash(bash scripts/selftest.sh:*), Bash(bash scripts/selftest-needed.sh:*), Bash(bash scripts/ci-local.sh:*), Bash(git:*), Read, Task, Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh --changed:*), Bash(bash scripts/attest.sh -- bash scripts/gates.sh:*), Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh:*)'
 # NEW_TOOLS   The two HARNESS-095 entries, appended to the hand-written
 # allowed-tools lines of the earlier cases so each keeps its exact verdict.
-NEW_TOOLS=", $TOOL_FULL, $TOOL_CHANGED"
+# HARNESS-135 appends its two (C-4) to both, for the same reason.
+NEW_TOOLS=", $TOOL_FULL, $TOOL_CHANGED, $TOOL_RUN_GATES, $TOOL_RUN_SELFTEST"
 
 # The review step (HARNESS-068), step 1. Its routing words sit on its
 # continuation lines, so the compliant fixture proves continuation lines count
@@ -656,7 +677,7 @@ assert_eq "both commands that reach REVIEW exist in this repository" "" "$missin
 assert_eq "the diff-review skill exists in this repository (HARNESS-068 AC-4)" \
   "" "$([ -f "$REPO_ROOT/$SKILL" ] || printf '%s' "$SKILL")"
 
-assert_eq "procedure_problems over the real tree prints nothing: both commands permit selftest.sh and ci-local.sh, the diff-review step comes before the full self-test, which comes before the phase change, complete-story names the review before the self-test, and the diff-review skill carries its rules; and (HARNESS-075 AC-4) both commands permit selftest-needed.sh, step 2 names it before the self-test and says \`skip\`, and complete-story's bullet names it before the self-test; and (HARNESS-095) step 2 and the bullet name the \`--changed\` run, step 2 names the full run with its three conditions, the backticked \`every suite\` (R-1) and its route back \`bash scripts/phase.sh set \$1 GATES\` (AM-1) and the header line, and both commands permit the \`--changed\` pattern beside the full-run one" \
+assert_eq "procedure_problems over the real tree prints nothing: both commands permit selftest.sh and ci-local.sh, the diff-review step comes before the full self-test, which comes before the phase change, complete-story names the review before the self-test, and the diff-review skill carries its rules; and (HARNESS-075 AC-4) both commands permit selftest-needed.sh, step 2 names it before the self-test and says \`skip\`, and complete-story's bullet names it before the self-test; and (HARNESS-095) step 2 and the bullet name the \`--changed\` run, step 2 names the full run with its three conditions, the backticked \`every suite\` (R-1) and its route back \`bash scripts/phase.sh set \$1 GATES\` (AM-1) and the header line, and both commands permit the \`--changed\` pattern beside the full-run one; and (HARNESS-135 AC-3) both commands permit \`Bash(bash scripts/attest.sh -- bash scripts/gates.sh:*)\` and \`Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh:*)\`" \
   "" "$(procedure_problems "$REPO_ROOT")"
 
 # ---------------------------------------------------------------------------
@@ -1680,6 +1701,80 @@ $CH_NO_STEP
 $CH_LACKS_C
 $CH_NO_BULLET" "$(procedure_problems "$d")"
 
+# ---------------------------------------------------------------------------
+# HARNESS-135 AC-3 (Contract C-4, C-6 S-6): the orchestrator runs the full
+# gates and the self-test itself, so both commands pre-approve exactly those
+# two attested runs, each a whole entry naming one command. Neither is the
+# prefix entry `Bash(bash scripts/attest.sh:*)` that HARNESS-084 A-1 removed;
+# attest.test.sh still refuses that one beside them (check_attest_tool). The
+# expected lines are the Contract's text written out literally.
+RUN_LACKS_GA='.claude/commands/advance-story.md: allowed-tools lacks `Bash(bash scripts/attest.sh -- bash scripts/gates.sh:*)`'
+RUN_LACKS_SA='.claude/commands/advance-story.md: allowed-tools lacks `Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh:*)`'
+RUN_LACKS_GC='.claude/commands/complete-story.md: allowed-tools lacks `Bash(bash scripts/attest.sh -- bash scripts/gates.sh:*)`'
+RUN_LACKS_SC='.claude/commands/complete-story.md: allowed-tools lacks `Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh:*)`'
+# The allowed-tools line both commands carry at release 154 (main at 196bacf),
+# VERBATIM: the "today" control. Never refreshed from the tree.
+R154_TOOLS_A='allowed-tools: Bash(bash scripts/phase.sh:*), Bash(bash scripts/gates.sh:*), Bash(bash scripts/attest.sh check:*), Bash(bash scripts/check-boundaries.sh:*), Bash(bash scripts/selftest.sh:*), Bash(bash scripts/selftest-needed.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh --changed:*), Bash(bash scripts/ci-local.sh:*), Bash(bash scripts/task.sh:*), Bash(bash scripts/story.sh:*), Bash(bash scripts/run-status.sh:*), Bash(git:*), Read, Grep, Glob, Edit, Write, Task'
+R154_TOOLS_C="$R154_TOOLS_A"
+
+describe "HARNESS-135 AC-3: both commands' allowed-tools carry the two attested runs, each a whole entry"
+
+fresh_case run-tools-gates-advance
+write_advance "$d" "${GOOD_TOOLS//", $TOOL_RUN_GATES"/}" "$GOOD_STEPS"
+assert_eq "control: advance-story without the attested full-gates entry gives exactly one line naming it" \
+  "$RUN_LACKS_GA" "$(procedure_problems "$d")"
+
+fresh_case run-tools-selftest-advance
+write_advance "$d" "${GOOD_TOOLS//", $TOOL_RUN_SELFTEST"/}" "$GOOD_STEPS"
+assert_eq "control: advance-story without the attested self-test entry gives exactly one line naming it" \
+  "$RUN_LACKS_SA" "$(procedure_problems "$d")"
+
+fresh_case run-tools-gates-complete
+write_complete "$d" "${GOOD_TOOLS//", $TOOL_RUN_GATES"/}" "$GOOD_BULLET"
+assert_eq "control: complete-story without the attested full-gates entry gives exactly one line naming it" \
+  "$RUN_LACKS_GC" "$(procedure_problems "$d")"
+
+fresh_case run-tools-selftest-complete
+write_complete "$d" "${GOOD_TOOLS//", $TOOL_RUN_SELFTEST"/}" "$GOOD_BULLET"
+assert_eq "control: complete-story without the attested self-test entry gives exactly one line naming it" \
+  "$RUN_LACKS_SC" "$(procedure_problems "$d")"
+
+fresh_case run-tools-prefix-instead
+t="${GOOD_TOOLS//", $TOOL_RUN_GATES"/}"; t="${t//", $TOOL_RUN_SELFTEST"/}"
+write_advance "$d" "$t, Bash(bash scripts/attest.sh:*)" "$GOOD_STEPS"
+assert_eq "the prefix entry \`Bash(bash scripts/attest.sh:*)\` in their place is neither of them: the two lines, full gates first" \
+  "$RUN_LACKS_GA
+$RUN_LACKS_SA" "$(procedure_problems "$d")"
+
+fresh_case run-tools-changed-only
+write_complete "$d" "${GOOD_TOOLS//"$TOOL_RUN_SELFTEST"/Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh --changed:*)}" "$GOOD_BULLET"
+assert_eq "an entry narrowed to the \`--changed\` run is not the C-4 entry, which covers the full run too: one line" \
+  "$RUN_LACKS_SC" "$(procedure_problems "$d")"
+
+fresh_case run-tools-no-star
+write_advance "$d" "${GOOD_TOOLS//"$TOOL_RUN_GATES"/Bash(bash scripts/attest.sh -- bash scripts/gates.sh)}" "$GOOD_STEPS"
+assert_eq "the full-gates entry spelled without \`:*\` does not count" \
+  "$RUN_LACKS_GA" "$(procedure_problems "$d")"
+
+fresh_case run-tools-in-body
+write_complete "$d" "${GOOD_TOOLS//", $TOOL_RUN_GATES"/}" "$GOOD_BULLET" "It may also run $TOOL_RUN_GATES."
+assert_eq "the full-gates entry only in the body, not the allowed-tools line, does not count" \
+  "$RUN_LACKS_GC" "$(procedure_problems "$d")"
+
+fresh_case run-tools-spaced
+write_advance "$d" "${GOOD_TOOLS//", $TOOL_RUN_GATES"/ ,   $TOOL_RUN_GATES  }" "$GOOD_STEPS"
+assert_eq "entries are trimmed: extra spaces around the comma still permit, silent" \
+  "" "$(procedure_problems "$d")"
+
+fresh_case run-tools-r154
+write_advance "$d" "${R154_TOOLS_A}" "$GOOD_STEPS"
+write_complete "$d" "${R154_TOOLS_C}" "$GOOD_BULLET"
+assert_eq "both allowed-tools lines as they are at release 154 give the four lines, the full-gates entry first in each file" \
+  "$RUN_LACKS_GA
+$RUN_LACKS_SA
+$RUN_LACKS_GC
+$RUN_LACKS_SC" "$(procedure_problems "$d")"
+
 
 # ===========================================================================
 # HARNESS-101 AC-5: every diff-review finding carries a route, and the
@@ -1809,7 +1904,7 @@ route_problems() {
   if [ ! -f "$root/$ADVANCE" ]; then
     printf '%s: file is missing\n' "$ADVANCE"
   else
-    load "$root/$ADVANCE"
+    load <(procedure_view "$root")
     gates_steps
     k1=-1
     for k in "${!SN[@]}"; do [ "${SN[$k]}" = 1 ] && { k1=$k; break; }; done
@@ -2063,5 +2158,683 @@ for f in "$SKILL" "$ADVANCE"; do
   assert_eq "HARNESS-101 AC-5: a missing $f gives only \`file is missing\`" \
     "$f: file is missing" "$(route_problems "$d")"
 done
+
+
+# ===========================================================================
+# HARNESS-136. /advance-story injects only the current phase's procedure.
+#
+# The procedure's text moves out of .claude/commands/advance-story.md into
+# .claude/harness/procedure.md, byte for byte plus one paragraph (Contract
+# C-3), and scripts/procedure.sh prints the parts an invocation needs (C-1,
+# C-2). The command file keeps its frontmatter and a five-line body (C-4).
+#
+# THE ORACLES (C-7) are all mechanical. AC-1 and AC-2 compare the script's
+# stdout BYTE FOR BYTE (`cmp`) against parts this suite cuts itself, with
+# its own awk over C-2's nine markers - never the script's cut. AC-3's
+# reasons are C-1's table, read out. AC-4's 1,200 bytes and 60% are settled
+# numbers (C-7, C-8), read out and not tuned. A byte comparison against an
+# expected text that came out EMPTY is refused, not passed: in RED the real
+# procedure file does not exist, and two empty files are equal.
+#
+# Every case below runs unconditionally, so the executed count is the same
+# in RED and in GREEN.
+
+PROC=".claude/harness/procedure.md"
+PROC_SH="scripts/procedure.sh"
+LEADPO=".claude/agents/lead-po.md"
+TOOL_PROC='Bash(bash scripts/procedure.sh:*)'
+# C-2, in part order. `|` occurs in none of them.
+H136_PARTS=(head PLANNED RED GREEN GATES REVIEW returns rules finish)
+H136_MARKS=('Act as the **lead-po** orchestrator' '**PLANNED → RED.**' '**RED → GREEN.**' \
+  '**GREEN → GATES.**' '**GATES → REVIEW.**' '**REVIEW → DONE.**' \
+  '**Returning to RED from GREEN or GATES.**' 'Rules for you as orchestrator:' 'Finish by reporting')
+H136_MARKS_J="$(IFS='|'; printf '%s' "${H136_MARKS[*]}")"
+H136_PHASES=(PLANNED RED GREEN GATES REVIEW)
+H136_OPEN='procedure: printing every block: '
+# C-4's two command lines and complete-story's (AC-4, AC-6), whole lines.
+H136_SHOW_LINE='!`bash scripts/phase.sh show`'
+H136_PROC_LINE='!`bash scripts/procedure.sh $1`'
+H136_CS_LINE='!`bash scripts/procedure.sh $1 --parts phase,returns,rules`'
+H136_CS_SPAN='`bash scripts/procedure.sh $1 --parts phase`'
+H136_CS_SET='bash scripts/phase.sh set'
+
+# The frontmatter of advance-story.md on a655175 (release 155), read out
+# (AC-4). The new file's is this with one allowed-tools entry added.
+H136_FM_155="$(cat <<'EOF'
+---
+description: Move one story forward by exactly one phase
+model: opus
+argument-hint: <story-id>
+allowed-tools: Bash(bash scripts/phase.sh:*), Bash(bash scripts/gates.sh:*), Bash(bash scripts/attest.sh check:*), Bash(bash scripts/attest.sh -- bash scripts/gates.sh:*), Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(bash scripts/check-boundaries.sh:*), Bash(bash scripts/selftest.sh:*), Bash(bash scripts/selftest-needed.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh --changed:*), Bash(bash scripts/ci-local.sh:*), Bash(bash scripts/task.sh:*), Bash(bash scripts/story.sh:*), Bash(bash scripts/run-status.sh:*), Bash(git:*), Read, Grep, Glob, Edit, Write, Task
+---
+EOF
+)"
+# C-4's body, which the AC-5 fixtures below use as the short command file.
+H136_SHORT_BODY="$(cat <<'EOF'
+Story: $1
+
+Current harness state:
+!`bash scripts/phase.sh show`
+
+The procedure for the phase this story is in:
+!`bash scripts/procedure.sh $1`
+EOF
+)"
+
+# h136_cut <file> <id> <parts>   The named parts of <file>, comma-separated,
+# in the order given, `all` the whole file; each part from its marker line
+# (a column-0 prefix) to the line before the next marker in C-2's order,
+# `finish` to the end. Every `$1` becomes <id> when <id> is not empty. Lines
+# are printed as read, a CR included, each with its newline.
+h136_cut() {
+  awk -v id="$2" -v want="$3" -v marks="$H136_MARKS_J" '
+    function rep(s,   out, k) {
+      if (id == "") return s
+      out = ""
+      while ((k = index(s, "$1")) > 0) { out = out substr(s, 1, k - 1) id; s = substr(s, k + 2) }
+      return out s
+    }
+    BEGIN { n = split(marks, M, "|"); split("head PLANNED RED GREEN GATES REVIEW returns rules finish", P, " ") }
+    { L[NR] = $0; for (i = 1; i <= n; i++) if (!(i in S) && substr($0, 1, length(M[i])) == M[i]) S[i] = NR }
+    END {
+      # `(i + 1) in S`, never S[i + 1] bare: reading an absent element
+      # creates it, and a part cut from a file without its markers would then
+      # print a stray empty line instead of nothing.
+      for (i = 1; i <= n; i++) E[i] = (i < n && (i + 1) in S ? S[i + 1] - 1 : NR)
+      k = split(want, W, ",")
+      for (j = 1; j <= k; j++) {
+        if (W[j] == "all") { for (x = 1; x <= NR; x++) print rep(L[x]); continue }
+        for (i = 1; i <= n; i++) if (P[i] == W[j] && (i in S)) for (x = S[i]; x <= E[i]; x++) print rep(L[x])
+      }
+    }' "$1" 2>/dev/null
+}
+
+# The tree the script runs in: a copy of the real scripts/ and .claude/hooks/
+# (scripts/procedure.sh finds its tree as scripts/story.sh does, from its own
+# path), the stories below, and a procedure file swapped in per case.
+H136_T="$WORK/h136-tree"
+mkdir -p "$H136_T/.claude/harness" "$H136_T/docs/backlog/stories"
+cp -r "$REPO_ROOT/scripts" "$H136_T/scripts"
+cp -r "$REPO_ROOT/.claude/hooks" "$H136_T/.claude/hooks"
+H136_REAL="$WORK/h136-real-procedure.md"
+cp "$REPO_ROOT/$PROC" "$H136_REAL" 2>/dev/null || : > "$H136_REAL"
+
+# h136_story <id> <type> [phase]   A story file; no third argument, no
+# `phase:` line at all.
+h136_story() {
+  {
+    printf -- '---\nid: %s\ntitle: Fixture story\ntype: %s\nstatus: in-progress\n' "$1" "$2"
+    [ "$#" -ge 3 ] && printf 'phase: %s\n' "$3"
+    printf -- 'branch: story/%s-fixture\n---\n\n## Acceptance criteria\n\n- **AC-1** - it works.\n' "$1"
+  } > "$H136_T/docs/backlog/stories/$1.md"
+}
+for p in "${H136_PHASES[@]}"; do h136_story "F-$p" feature "$p"; done
+h136_story FIX-1 fix GREEN
+h136_story F-DONE feature DONE
+h136_story F-SCAF feature SCAFFOLD
+h136_story F-NOPH feature
+h136_story F-EMPTYPH feature ''
+h136_story C-BOOT bootstrap SCAFFOLD
+h136_story C-CHORE chore GREEN
+h136_story C-SPIKE spike RED
+
+# h136_use <file>   Make <file> the tree's procedure file; `-` removes it.
+h136_use() {
+  if [ "$1" = - ]; then rm -f "$H136_T/$PROC"; else cp "$1" "$H136_T/$PROC"; fi
+}
+
+# h136_run [args...]   Run the tree's script from the tree. RC := exit
+# status; stdout in H136_OUT, stderr in H136_ERR (files, so bytes survive).
+H136_OUT="$WORK/h136.out"; H136_ERR="$WORK/h136.err"; H136_EXP="$WORK/h136.exp"
+h136_run() {
+  ( cd "$H136_T" && bash "$PROC_SH" "$@" ) > "$H136_OUT" 2> "$H136_ERR"
+  RC=$?
+}
+
+# h136_same   `same` when stdout equals H136_EXP byte for byte AND the
+# expectation is not empty; otherwise a short account of the difference.
+h136_same() {
+  if [ ! -s "$H136_EXP" ]; then printf 'the expected text is empty (no procedure file to cut)'
+  elif cmp -s "$H136_EXP" "$H136_OUT"; then printf same
+  else printf 'differs: expected %s bytes, got %s; first lines: %s' "$(wc -c < "$H136_EXP" | tr -d ' ')" \
+         "$(wc -c < "$H136_OUT" | tr -d ' ')" "$(head -n 2 "$H136_OUT" | tr '\n' '|')"
+  fi
+}
+h136_first() { local l=""; IFS= read -r l < "$H136_OUT"; printf '%s' "${l%$'\r'}"; }
+# h136_has_line <line>   How many stdout lines are exactly <line> (CR stripped).
+h136_has_line() { awk -v l="$1" '{ sub(/\r$/, "") } $0 == l { c++ } END { print c + 0 }' "$H136_OUT"; }
+h136_err_lines() { awk 'END { print NR }' "$H136_ERR"; }
+
+# h136_expect_parts <label> <procedure-file> <id> <parts> [args...]
+# Exit 0 and stdout byte-equal to h136_cut of <parts>.
+h136_expect_parts() {
+  local label="$1" pf="$2" id="$3" parts="$4"; shift 4
+  h136_cut "$pf" "$id" "$parts" > "$H136_EXP"
+  h136_run "$@"
+  assert_eq "$label: exits 0" 0 "$RC"
+  assert_eq "$label: stdout is, byte for byte, the parts $parts as this suite cuts them" same "$(h136_same)"
+}
+
+# h136_expect_open <label> <procedure-file> <reason> <id-for-$1> [args...]
+# Exit 0, the first line `procedure: printing every block: <reason>`, then
+# the whole file, byte for byte; every `$1` replaced by <id-for-$1> unless
+# that is empty.
+h136_expect_open() {
+  local label="$1" pf="$2" why="$3" id="$4"; shift 4
+  { printf '%s%s\n' "$H136_OPEN" "$why"; h136_cut "$pf" "$id" all; } > "$H136_EXP"
+  h136_run "$@"
+  assert_eq "$label: exits 0" 0 "$RC"
+  assert_eq "$label: the first line is the reason, exactly" "$H136_OPEN$why" "$(h136_first)"
+  assert_eq "$label: then the whole file, byte for byte" same "$(h136_same)"
+}
+
+# h136_expect_usage <label> [args...]   Exit 2, nothing on stdout, exactly
+# one stderr line, and it begins `usage:`.
+h136_expect_usage() {
+  local label="$1" l=""; shift
+  h136_run "$@"
+  assert_eq "$label: exits 2" 2 "$RC"
+  assert_eq "$label: prints nothing on stdout" 0 "$(wc -c < "$H136_OUT" | tr -d ' ')"
+  IFS= read -r l < "$H136_ERR"
+  assert_eq "$label: one stderr line, beginning \`usage:\`" "1 usage:" "$(h136_err_lines) ${l:0:6}"
+}
+
+# The synthetic procedure for AC-3 and the marker cases: every C-2 marker
+# once, `$1` in every part, and two lines beginning `**` that are not
+# markers - one inside GREEN, and `**Returning to RED from REVIEW`, which
+# shares a prefix with the `returns` marker and belongs to that part.
+H136_SYN="$WORK/h136-syn.md"
+cat > "$H136_SYN" <<'EOF'
+Act as the **lead-po** orchestrator for $1, one phase only.
+Read `bash scripts/story.sh frontmatter $1` first.
+
+**PLANNED → RED.** Dispatch the test-developer for $1.
+**Pin the contract** before it starts.
+
+**RED → GREEN.** Check the record for $1.
+
+**GREEN → GATES.** Run `bash scripts/attest.sh -- bash scripts/gates.sh` for $1.
+**The stamp covers tracked files.**
+
+**GATES → REVIEW.** Then, in this order:
+
+1. Review $1.
+2. `bash scripts/phase.sh set $1 REVIEW`
+
+**REVIEW → DONE.** Only once the PR for $1 is merged.
+
+**Returning to RED from GREEN or GATES.** Set $1 back to RED.
+
+**Returning to RED from REVIEW is the same return** for $1.
+
+Rules for you as orchestrator:
+
+- Never edit a test of $1.
+
+Finish by reporting what is true of $1, then `bash scripts/plan.sh $1`.
+EOF
+
+# h136_variant <i> <missing|twice>   H136_VAR := the synthetic file with
+# marker <i> (0-based, C-2 order) moved off column 0, or repeated once more
+# as a line of its own at the end of the file.
+H136_VAR="$WORK/h136-var.md"
+h136_variant() {
+  awk -v m="${H136_MARKS[$1]}" -v how="$2" '
+    substr($0, 1, length(m)) == m && how == "missing" { print " " $0; next }
+    { print }
+    END { if (how == "twice") print m " (again)" }' "$H136_SYN" > "$H136_VAR"
+}
+
+# R-1 (return to RED, diff review round 1, finding 1). Every marker present
+# once is not enough: a part runs to the line before the NEXT marker in C-2's
+# order, so a block moved above an earlier one cuts as nothing, or as two
+# parts under one name, with exit 0 and no reason line.
+#
+# h136_move <i> <j>   H136_VAR := the synthetic file with part <i> (0-based,
+# C-2 order; never `finish`) taken out and put back just before marker <j>'s
+# line. Every marker still begins exactly one line at column 0.
+h136_move() {
+  h136_cut "$H136_SYN" "" "${H136_PARTS[$1]}" > "$WORK/h136-block.md"
+  awk -v blk="$WORK/h136-block.md" -v p="${H136_MARKS[$1]}" -v q="${H136_MARKS[$(($1 + 1))]}" \
+      -v m="${H136_MARKS[$2]}" '
+    substr($0, 1, length(p)) == p { skip = 1 }
+    substr($0, 1, length(q)) == q { skip = 0 }
+    substr($0, 1, length(m)) == m { while ((getline l < blk) > 0) print l; close(blk) }
+    !skip { print }' "$H136_SYN" > "$H136_VAR"
+}
+
+# h136_order <file>   `in order` when each of C-2's nine markers first begins
+# a line after the one before it does; otherwise `missing: <marker>` or
+# `out of order: <marker>` for the first, in C-2's order, that is not.
+h136_order() {
+  awk -v marks="$H136_MARKS_J" '
+    BEGIN { n = split(marks, M, "|") }
+    { for (i = 1; i <= n; i++) if (!(i in F) && substr($0, 1, length(M[i])) == M[i]) F[i] = NR }
+    END {
+      for (i = 1; i <= n; i++) {
+        if (!(i in F)) { print "missing: " M[i]; exit }
+        if (i > 1 && F[i] <= F[i - 1]) { print "out of order: " M[i]; exit }
+      }
+      print "in order"
+    }' "$1" 2>/dev/null
+}
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-136 the real tree: the procedure file and the script exist"
+
+assert_eq "HARNESS-136: the real tree has $PROC" yes "$([ -f "$REPO_ROOT/$PROC" ] && printf yes || printf no)"
+assert_eq "HARNESS-136: the real tree has $PROC_SH" yes "$([ -f "$REPO_ROOT/$PROC_SH" ] && printf yes || printf no)"
+H136_MARK_COUNTS=""
+for m in "${H136_MARKS[@]}"; do
+  H136_MARK_COUNTS="$H136_MARK_COUNTS$(awk -v m="$m" 'substr($0, 1, length(m)) == m { c++ } END { print c + 0 }' "$H136_REAL" 2>/dev/null)"
+done
+assert_eq "HARNESS-136 C-2: each of the nine marker lines begins exactly one line of the real procedure file" \
+  111111111 "$H136_MARK_COUNTS"
+# R-1. Counting is not ordering: the real file must also carry the nine in
+# C-2's order. h136_order is earned in this suite by its controls below
+# ("R-1 control"), which run it over the synthetic file (in order) and over
+# each reordered variant (out of order).
+assert_eq "HARNESS-136 C-2 (R-1): the nine marker lines occur in the real procedure file in C-2's order" \
+  "in order" "$(h136_order "$H136_REAL")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-136 AC-1: for a story in each phase, the head, that phase's block, returns, rules and finish"
+
+h136_use "$H136_REAL"
+for p in "${H136_PHASES[@]}"; do
+  h136_expect_parts "AC-1 a feature story at $p" "$H136_REAL" "F-$p" "head,$p,returns,rules,finish" "F-$p"
+  cp "$H136_OUT" "$WORK/h136-phase-$p.out"
+  others=""
+  for i in 1 2 3 4 5; do
+    [ "${H136_PARTS[$i]}" = "$p" ] && continue
+    first="$(h136_cut "$H136_REAL" "F-$p" "${H136_PARTS[$i]}" | awk 'NR == 1 { sub(/\r$/, ""); print }')"
+    [ -n "$first" ] && [ "$(h136_has_line "$first")" != 0 ] && others="$others ${H136_PARTS[$i]}"
+  done
+  assert_eq "AC-1 control, a story at $p: the first line of each of the other four phase blocks is absent" "" "$others"
+  case "$(h136_first)" in
+    procedure:*) _bad "AC-1 control, a story at $p: the first line does not begin \`procedure:\`" "it does: $(h136_first)" ;;
+    *) _ok "AC-1 control, a story at $p: the first line does not begin \`procedure:\`" ;;
+  esac
+done
+h136_expect_parts "AC-1 a \`fix\` story at GREEN is not a fail-open case: it gets its block" "$H136_REAL" FIX-1 \
+  "head,GREEN,returns,rules,finish" FIX-1
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-136 AC-2: --parts prints exactly the named parts, in the order given"
+
+for p in "${H136_PHASES[@]}"; do
+  h136_expect_parts "AC-2 --parts phase for a story at $p" "$H136_REAL" "F-$p" "$p" "F-$p" --parts phase
+done
+h136_expect_parts "AC-2 --parts phase,returns,rules for a story at GATES" "$H136_REAL" F-GATES \
+  "GATES,returns,rules" F-GATES --parts phase,returns,rules
+h136_expect_parts "AC-2 --parts GATES for a story at RED is the GATES block, whatever the story's phase" "$H136_REAL" F-RED \
+  GATES F-RED --parts GATES
+h136_expect_parts "AC-2 --parts finish,head prints them in the order given" "$H136_REAL" F-RED \
+  "finish,head" F-RED --parts finish,head
+h136_expect_parts "AC-2 --parts all is the whole file" "$H136_REAL" F-RED all F-RED --parts all
+cp "$H136_OUT" "$WORK/h136-all.out"
+h136_use "$H136_SYN"
+h136_expect_parts "AC-2 --parts all for a DONE story is the whole file, with no reason line" "$H136_SYN" F-DONE \
+  all F-DONE --parts all
+h136_variant 4 missing; h136_use "$H136_VAR"
+h136_expect_parts "AC-2 --parts all over a file whose GATES marker is missing is the whole file, with no reason line" \
+  "$H136_VAR" F-GREEN all F-GREEN --parts all
+
+h136_use "$H136_SYN"
+h136_expect_usage "AC-2 an unknown part name" F-GREEN --parts bogus
+h136_expect_usage "AC-2 an unknown part beside a known one" F-GREEN --parts phase,bogus
+h136_expect_usage "AC-2 a part name in the wrong case" F-GREEN --parts gates
+h136_expect_usage "AC-2 all combined with another part" F-GREEN --parts all,GATES
+h136_expect_usage "AC-2 an unknown option" F-GREEN --bogus
+h136_expect_usage "AC-2 an unknown part with no id is still a usage error (step 1 first)" "" --parts bogus
+h136_use -
+h136_expect_usage "AC-2 an unknown part with no procedure file is still a usage error (step 1 first)" F-GREEN --parts bogus
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-136 AC-3: every doubtful case prints every block, with the reason first"
+
+h136_use "$H136_SYN"
+for a in "" "--parts phase,returns,rules"; do
+  w="${a:-no --parts}"
+  # shellcheck disable=SC2086 # $a is one option and its list, or nothing
+  h136_expect_open "AC-3 [$w] an empty id" "$H136_SYN" 'no story id was given' '' "" $a
+  h136_expect_open "AC-3 [$w] an id that is not one path component (../x), \$1 left as it is" "$H136_SYN" \
+    'the id is not one path component' '' ../x $a
+  h136_expect_open "AC-3 [$w] an id with a slash (a/b)" "$H136_SYN" 'the id is not one path component' '' a/b $a
+  h136_expect_open "AC-3 [$w] an id with no story file" "$H136_SYN" 'NOPE-1 has no story file' NOPE-1 NOPE-1 $a
+  h136_expect_open "AC-3 [$w] a story at DONE" "$H136_SYN" \
+    'F-DONE is in phase DONE, which has no block of its own' F-DONE F-DONE $a
+  h136_expect_open "AC-3 [$w] a story at SCAFFOLD" "$H136_SYN" \
+    'F-SCAF is in phase SCAFFOLD, which has no block of its own' F-SCAF F-SCAF $a
+  h136_expect_open "AC-3 [$w] a story with no phase: line" "$H136_SYN" \
+    'F-NOPH is in phase (none), which has no block of its own' F-NOPH F-NOPH $a
+  h136_expect_open "AC-3 [$w] a story with an empty phase:" "$H136_SYN" \
+    'F-EMPTYPH is in phase (none), which has no block of its own' F-EMPTYPH F-EMPTYPH $a
+  h136_expect_open "AC-3 [$w] a bootstrap story (at SCAFFOLD: the type is asked first)" "$H136_SYN" \
+    'C-BOOT is a bootstrap story' C-BOOT C-BOOT $a
+  h136_expect_open "AC-3 [$w] a chore story at GREEN" "$H136_SYN" 'C-CHORE is a chore story' C-CHORE C-CHORE $a
+  h136_expect_open "AC-3 [$w] a spike story at RED" "$H136_SYN" 'C-SPIKE is a spike story' C-SPIKE C-SPIKE $a
+done
+h136_expect_open "AC-3 no argument at all" "$H136_SYN" 'no story id was given' ''
+h136_expect_open "AC-3 --parts first, as \`bash scripts/procedure.sh \$1 --parts ...\` runs when \$1 expands to nothing" \
+  "$H136_SYN" 'no story id was given' '' --parts phase,returns,rules
+h136_expect_open "AC-3 an empty id with --parts GATES" "$H136_SYN" 'no story id was given' '' "" --parts GATES
+
+for i in 0 1 2 3 4 5 6 7 8; do
+  m="${H136_MARKS[$i]}"
+  h136_variant "$i" missing; h136_use "$H136_VAR"
+  h136_expect_open "AC-3 the ${H136_PARTS[$i]} marker missing (moved off column 0)" "$H136_VAR" \
+    "the line beginning \`$m\` is missing" F-GREEN F-GREEN
+  h136_variant "$i" twice; h136_use "$H136_VAR"
+  h136_expect_open "AC-3 the ${H136_PARTS[$i]} marker twice" "$H136_VAR" \
+    "the line beginning \`$m\` appears 2 times" F-GREEN F-GREEN
+done
+h136_variant 3 twice; h136_use "$H136_VAR"
+h136_expect_open "AC-3 [--parts phase] the GREEN marker twice" "$H136_VAR" \
+  "the line beginning \`**GREEN → GATES.**\` appears 2 times" F-GREEN F-GREEN --parts phase
+h136_variant 7 missing; h136_use "$H136_VAR"
+h136_expect_open "AC-3 [--parts phase,returns,rules] the rules marker missing" "$H136_VAR" \
+  "the line beginning \`Rules for you as orchestrator:\` is missing" F-GREEN F-GREEN --parts phase,returns,rules
+
+h136_use "$H136_SYN"
+h136_expect_parts "AC-3 control: a feature story at GREEN in the same fixture gets its parts and no reason line" \
+  "$H136_SYN" F-GREEN "head,GREEN,returns,rules,finish" F-GREEN
+assert_eq "AC-3 control: and its first line is the file's first line, not a reason" \
+  'Act as the **lead-po** orchestrator for F-GREEN, one phase only.' "$(h136_first)"
+
+h136_use -
+for a in F-GREEN "" "F-GREEN --parts all"; do
+  # shellcheck disable=SC2086
+  h136_run $a
+  assert_eq "AC-3 no procedure file [${a:-no id}]: exits 1" 1 "$RC"
+  assert_eq "AC-3 no procedure file [${a:-no id}]: prints nothing on stdout" 0 "$(wc -c < "$H136_OUT" | tr -d ' ')"
+  assert_eq "AC-3 no procedure file [${a:-no id}]: one stderr line, naming $PROC" "1 yes" \
+    "$(h136_err_lines) $(grep -qF "$PROC" "$H136_ERR" && printf yes || printf no)"
+done
+h136_use "$H136_SYN"
+
+# ---------------------------------------------------------------------------
+# R-1: every marker once, but one not after the marker before it in C-2's
+# order. The reason names the FIRST marker, in C-2's order, whose line is not
+# after its predecessor's (Contract C-1, amended in R-1) - the moved block's
+# own marker when it moves up, the marker after its old place when it moves
+# down. Each row: <part moved> <before marker> <named marker> <story id>.
+describe "HARNESS-136 AC-3 (R-1): markers present once but out of order print every block, with the reason first"
+
+h136_use "$H136_SYN"
+h136_order "$H136_SYN" > "$WORK/h136-order.txt"
+assert_eq "R-1 control: h136_order reads the synthetic file as in order" "in order" "$(cat "$WORK/h136-order.txt")"
+# The rows come in on fd 3, so nothing the loop runs can read them as stdin.
+while read -r mv before named sid label <&3; do
+  h136_move "$mv" "$before"; h136_use "$H136_VAR"
+  m="${H136_MARKS[$named]}"
+  assert_eq "R-1 control: h136_order reads the file with $label as out of order at \`$m\`" \
+    "out of order: $m" "$(h136_order "$H136_VAR")"
+  for a in "" "--parts phase" "--parts phase,returns,rules"; do
+    # shellcheck disable=SC2086 # $a is one option and its list, or nothing
+    h136_expect_open "AC-3 (R-1) [${a:-no --parts}] $label" "$H136_VAR" \
+      "the line beginning \`$m\` is out of order" "$sid" "$sid" $a
+  done
+done 3<<'MOVES'
+7 6 7 F-GREEN the rules part moved above the returns part
+4 3 4 F-GATES the GATES block moved above the GREEN block
+3 6 4 F-GREEN the GREEN block moved below the REVIEW block
+1 0 1 F-PLANNED the PLANNED block moved above the head
+MOVES
+
+# The reviewer's two observations, as cases: --parts returns printed nothing
+# and --parts rules printed rules plus returns, each with exit 0 and no
+# reason line. And the phase block that moved, asked for by name.
+h136_move 7 6; h136_use "$H136_VAR"
+h136_expect_open "AC-3 (R-1) [--parts returns] the rules part above the returns part" "$H136_VAR" \
+  "the line beginning \`Rules for you as orchestrator:\` is out of order" F-GREEN F-GREEN --parts returns
+h136_expect_open "AC-3 (R-1) [--parts rules] the rules part above the returns part" "$H136_VAR" \
+  "the line beginning \`Rules for you as orchestrator:\` is out of order" F-GREEN F-GREEN --parts rules
+h136_move 4 3; h136_use "$H136_VAR"
+h136_expect_open "AC-3 (R-1) [--parts GATES] the GATES block above the GREEN block" "$H136_VAR" \
+  "the line beginning \`**GATES → REVIEW.**\` is out of order" F-GATES F-GATES --parts GATES
+h136_use "$H136_SYN"
+
+# ---------------------------------------------------------------------------
+# HARNESS-138 AC-6 (Contract C-11). The last marker out of order. Marker 9 of
+# 9, `Finish by reporting`, is the one an order loop that stops at `i < n`
+# never compares, and no row above moves it: h136_move cuts a part up to the
+# NEXT marker, and `finish` has none. With `finish` directly above `rules`,
+# the `rules` part runs from its marker to the line before the `finish`
+# marker, which is above it - no lines - so a script that skipped the last
+# comparison would print `--parts rules` as nothing, exit 0, no reason line.
+# The shipped script is right; these pass on arrival and are earned by DV-3
+# (the loop made one short through scripts/mutate.sh), pasted in the story.
+describe "HARNESS-138 AC-6: the last marker out of order (finish above rules) prints every block, with the reason first"
+
+# h138_finish_up   H136_VAR := the synthetic file with the `finish` part (the
+# line beginning `Finish by reporting` to the end of the file) taken from the
+# end and put back directly before the line beginning `Rules for you as
+# orchestrator:`. Every marker still begins exactly one line at column 0.
+h138_finish_up() {
+  awk -v f="${H136_MARKS[8]}" -v r="${H136_MARKS[7]}" '
+    substr($0, 1, length(f)) == f { fin = 1 }
+    fin { B[++b] = $0; next }
+    { L[++n] = $0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        if (substr(L[i], 1, length(r)) == r) for (j = 1; j <= b; j++) print B[j]
+        print L[i]
+      }
+    }' "$H136_SYN" > "$H136_VAR"
+}
+h138_finish_up; h136_use "$H136_VAR"
+assert_eq "HARNESS-138 AC-6: precondition: the variant has the synthetic file's lines, in another order" \
+  "same reordered" \
+  "$(if [ "$(LC_ALL=C sort "$H136_SYN")" = "$(LC_ALL=C sort "$H136_VAR")" ]; then printf same; else printf differs; fi) $(if cmp -s "$H136_SYN" "$H136_VAR"; then printf unmoved; else printf reordered; fi)"
+assert_eq "HARNESS-138 AC-6: precondition: h136_order reads the variant as out of order at \`Finish by reporting\`" \
+  "out of order: Finish by reporting" "$(h136_order "$H136_VAR")"
+for a in "" "--parts phase" "--parts phase,returns,rules" "--parts rules" "--parts finish"; do
+  # shellcheck disable=SC2086 # $a is one option and its list, or nothing
+  h136_expect_open "HARNESS-138 AC-6 [${a:-no --parts}] the finish part above the rules part" "$H136_VAR" \
+    "the line beginning \`Finish by reporting\` is out of order" F-GREEN F-GREEN $a
+done
+h136_use "$H136_SYN"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-136 AC-4: the command file is short, and each phase's print is at most 60% of the whole"
+
+A136="$ADVANCE"
+# h136_cmd_problems <file>   One line per AC-4 clause the command file fails.
+h136_cmd_problems() {
+  local f="$1" fm body bytes
+  fm="$(awk '{ sub(/\r$/, "") } NR == 1 && $0 != "---" { exit } { print } NR > 1 && $0 == "---" { exit }' "$f")"
+  h136_fm_ok "$fm" || printf '%s: its frontmatter is not the one on a655175 with `%s` added\n' "$A136" "$TOOL_PROC"
+  body="$WORK/h136-body"
+  awk 'f { print; next } NR > 1 && ($0 == "---" || $0 == "---\r") { f = 1 }' "$f" > "$body"
+  [ "$(awk -v l="$H136_SHOW_LINE" '{ sub(/\r$/, "") } $0 == l { c++ } END { print c + 0 }' "$body")" = 1 ] \
+    || printf '%s: its body does not carry `%s` exactly once\n' "$A136" "$H136_SHOW_LINE"
+  [ "$(awk -v l="$H136_PROC_LINE" '{ sub(/\r$/, "") } $0 == l { c++ } END { print c + 0 }' "$body")" = 1 ] \
+    || printf '%s: its body does not carry `%s` exactly once\n' "$A136" "$H136_PROC_LINE"
+  [ "$(awk -v marks="$H136_MARKS_J" 'BEGIN { n = split(marks, M, "|") }
+         { for (i = 1; i <= n; i++) if (substr($0, 1, length(M[i])) == M[i]) c++ } END { print c + 0 }' "$f")" = 0 ] \
+    || printf '%s: carries a marker line of the procedure\n' "$A136"
+  bytes="$(wc -c < "$body" | tr -d ' ')"
+  [ "$bytes" -le 1200 ] || printf '%s: its body is over 1,200 bytes\n' "$A136"
+  return 0
+}
+# h136_fm_ok <frontmatter>   Every line equal to H136_FM_155's in order,
+# except allowed-tools, whose entries are the old ones in order with
+# TOOL_PROC added once, anywhere.
+h136_fm_ok() {
+  local -a new old ne oe keep
+  local i e
+  mapfile -t new <<<"$1"; mapfile -t old <<<"$H136_FM_155"
+  [ "${#new[@]}" = "${#old[@]}" ] || return 1
+  for i in "${!old[@]}"; do
+    case "${old[$i]}" in
+      allowed-tools:*)
+        case "${new[$i]}" in allowed-tools:*) ;; *) return 1 ;; esac
+        IFS=',' read -r -a oe <<<"${old[$i]#allowed-tools:}"
+        IFS=',' read -r -a ne <<<"${new[$i]#allowed-tools:}"
+        keep=(); local added=0
+        for e in "${ne[@]}"; do
+          trim "$e"
+          if [ "$T" = "$TOOL_PROC" ] && [ "$added" = 0 ]; then added=1; continue; fi
+          keep+=("$T")
+        done
+        [ "$added" = 1 ] && [ "${#keep[@]}" = "${#oe[@]}" ] || return 1
+        for e in "${!oe[@]}"; do trim "${oe[$e]}"; [ "$T" = "${keep[$e]}" ] || return 1; done ;;
+      *) [ "${new[$i]}" = "${old[$i]}" ] || return 1 ;;
+    esac
+  done
+  return 0
+}
+# h136_share_ok <part-bytes> <whole-bytes>   At most 60% of the whole, and
+# neither empty: an empty print is no evidence of a cut.
+h136_share_ok() { [ "$1" -gt 0 ] && [ "$2" -gt 0 ] && [ $((100 * $1)) -le $((60 * $2)) ]; }
+
+assert_eq "AC-4 h136_cmd_problems over the real advance-story.md prints nothing: a655175's frontmatter plus \`$TOOL_PROC\`, the two \`!\` lines once each, no marker line, a body of at most 1,200 bytes" \
+  "" "$(h136_cmd_problems "$REPO_ROOT/$ADVANCE")"
+H136_WHOLE="$(wc -c < "$WORK/h136-all.out" | tr -d ' ')"
+for p in "${H136_PHASES[@]}"; do
+  b="$(wc -c < "$WORK/h136-phase-$p.out" | tr -d ' ')"
+  assert_eq "AC-4 the print for a story at $p ($b bytes) is at most 60% of --parts all ($H136_WHOLE bytes)" yes \
+    "$(h136_share_ok "$b" "$H136_WHOLE" && printf yes || printf no)"
+done
+assert_eq "AC-4 control: --parts all is 100% of itself, over the 60% line" no \
+  "$(h136_share_ok "$H136_WHOLE" "$H136_WHOLE" && printf yes || printf no)"
+assert_eq "AC-4 control: an empty print is not a share under the line" no \
+  "$(h136_share_ok 0 "$H136_WHOLE" && printf yes || printf no)"
+# The command file as it was on a655175: that frontmatter, its six preamble
+# lines, then the procedure from the `Act as` line on - read from the
+# procedure file when there is one, else from the command file, which in RED
+# is still a655175's.
+H136_OLD="$WORK/h136-old-advance.md"
+H136_SRC="$REPO_ROOT/$PROC"; [ -f "$H136_SRC" ] || H136_SRC="$REPO_ROOT/$ADVANCE"
+{ printf '%s\n\nStory: $1\n\nCurrent harness state:\n%s\n\n' "$H136_FM_155" "$H136_SHOW_LINE"
+  awk -v m="${H136_MARKS[0]}" 'f || substr($0, 1, length(m)) == m { f = 1; print }' "$H136_SRC"; } > "$H136_OLD"
+assert_eq "AC-4 control: the command file as on a655175 fails the frontmatter, procedure-line, marker and size clauses, one line each" \
+  "$A136: its frontmatter is not the one on a655175 with \`$TOOL_PROC\` added
+$A136: its body does not carry \`$H136_PROC_LINE\` exactly once
+$A136: carries a marker line of the procedure
+$A136: its body is over 1,200 bytes" "$(h136_cmd_problems "$H136_OLD")"
+H136_SHORT="$WORK/h136-short-advance.md"
+{ awk '{ print } NR > 1 && $0 == "---" { exit }' <<<"$H136_FM_155" | sed '/^allowed-tools:/ s/$/, Bash(bash scripts\/procedure.sh:*)/'
+  printf '\n%s\n' "$H136_SHORT_BODY"; } > "$H136_SHORT"
+assert_eq "AC-4 control: C-4's command file, built here from a655175's frontmatter, is silent" "" "$(h136_cmd_problems "$H136_SHORT")"
+{ sed '/^allowed-tools:/ s/, Read,/, Bash(bash scripts\/procedure.sh:*), Read, Bash(git:*),/' <<<"$H136_FM_155"
+  printf '\n%s\n' "$H136_SHORT_BODY"; } > "$H136_SHORT.x"
+assert_eq "AC-4 control: the new entry plus a second, unasked-for entry is not a655175's frontmatter plus one" \
+  "$A136: its frontmatter is not the one on a655175 with \`$TOOL_PROC\` added" "$(h136_cmd_problems "$H136_SHORT.x")"
+{ printf '%s\n\n%s\n%s\n' "$(cat "$H136_SHORT" | awk 'NR > 1 && $0 == "---" { print; exit } { print }')" \
+    "$H136_SHORT_BODY" "$H136_PROC_LINE"; } > "$H136_SHORT.x"
+assert_eq "AC-4 control: the procedure line twice is reported" \
+  "$A136: its body does not carry \`$H136_PROC_LINE\` exactly once" "$(h136_cmd_problems "$H136_SHORT.x")"
+{ cat "$H136_SHORT"; printf '\n**GATES → REVIEW.** kept here by mistake.\n'; } > "$H136_SHORT.x"
+assert_eq "AC-4 control: one marker line left in the short file is reported" \
+  "$A136: carries a marker line of the procedure" "$(h136_cmd_problems "$H136_SHORT.x")"
+{ cat "$H136_SHORT"; awk 'BEGIN { for (i = 0; i < 11; i++) printf "%0100d\n", 0 }'; } > "$H136_SHORT.x"
+assert_eq "AC-4 control: a body pushed past 1,200 bytes is reported" \
+  "$A136: its body is over 1,200 bytes" "$(h136_cmd_problems "$H136_SHORT.x")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-136 AC-5: the guards read the procedure through procedure_view"
+
+# h136_split <dir>   Move the fixture's self-contained command file apart as
+# the story moves the real one: the frontmatter and C-4's body stay in the
+# command file, everything after the frontmatter goes into the procedure file.
+h136_split() {
+  mkdir -p "$1/.claude/harness"
+  awk 'NR > 1 && ($0 == "---" || $0 == "---\r") && !f { f = 1; next } f { print }' "$1/$ADVANCE" > "$1/$PROC"
+  { awk '{ print } NR > 1 && ($0 == "---" || $0 == "---\r") { exit }' "$1/$ADVANCE"
+    printf '\n%s\n' "$H136_SHORT_BODY"; } > "$1/$ADVANCE.h136"
+  mv "$1/$ADVANCE.h136" "$1/$ADVANCE"
+}
+
+fresh_case h136-split
+h136_split "$d"
+assert_eq "AC-5: the compliant fixture moved apart (short command file, procedure file) is still silent" \
+  "" "$(procedure_problems "$d")"
+fresh_case h136-short
+h136_split "$d"; rm -f "$d/$PROC"
+assert_eq "AC-5 control: the short command file and no procedure file reports the GATES → REVIEW paragraph missing, and nothing else" \
+  "$A: has no \`**GATES → REVIEW.**\` paragraph" "$(procedure_problems "$d")"
+fresh_case h136-split-regressed
+write_advance "$d" "$GOOD_TOOLS" "${GOOD_STEPS//"$STEP_PHASE"/'`bash scripts/phase.sh show`'}"
+h136_split "$d"
+assert_eq "AC-5: a regression inside the moved text is still reported, under the command file's name" \
+  "$(no_step "$STEP_PHASE")" "$(procedure_problems "$d")"
+fresh_case h136-split-tools
+write_advance "$d" "${GOOD_TOOLS//"$TOOL_NEEDED"/Read}" "$GOOD_STEPS"
+h136_split "$d"
+assert_eq "AC-5: the allowed-tools are still read from the command file's frontmatter" \
+  "$A: allowed-tools lacks \`$TOOL_NEEDED\`" "$(procedure_problems "$d")"
+rt_case h136-split
+h136_split "$d"
+assert_eq "AC-5: the HARNESS-101 fixture moved apart is still silent for route_problems" "" "$(route_problems "$d")"
+rt_case h136-short
+h136_split "$d"; rm -f "$d/$PROC"
+assert_eq "AC-5 control: for route_problems, the short command file alone has no step 1" \
+  "$RL_NO_STEP1" "$(route_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-136 AC-6: complete-story reads the phase's block, and lead-po says where the procedure is"
+
+# h136_ac6_problems <root>   One line per AC-6 clause.
+h136_ac6_problems() {
+  local root="$1" para hit=0
+  load "$root/$COMPLETE"
+  allowed_tools
+  has_entry "$TOOL_PROC" || printf '%s: allowed-tools lacks `%s`\n' "$COMPLETE" "$TOOL_PROC"
+  local n=0 l
+  for l in "${LN[@]}"; do [ "$l" = "$H136_CS_LINE" ] && n=$((n + 1)); done
+  [ "$n" = 1 ] || printf '%s: its body does not carry `%s` exactly once\n' "$COMPLETE" "$H136_CS_LINE"
+  para=""
+  for l in "${LN[@]}" ""; do
+    if blank "$l"; then
+      squash "$para"
+      case "$Q" in *"$H136_CS_SPAN"*) case "$Q" in *"$H136_CS_SET"*) hit=1 ;; esac ;; esac
+      para=""
+    else para="$para $l"; fi
+  done
+  [ "$hit" = 1 ] || printf '%s: does not say to read each phase'"'"'s block with %s on entering it, after `%s`\n' \
+    "$COMPLETE" "$H136_CS_SPAN" "$H136_CS_SET"
+  load "$root/$LEADPO"
+  local on=0 sec=""
+  for l in "${LN[@]}"; do
+    case "$l" in
+      '## Orchestrating'*) on=1; continue ;;
+      '## '*) [ "$on" = 1 ] && break ;;
+    esac
+    [ "$on" = 1 ] && sec="$sec $l"
+  done
+  squash "$sec"
+  case "$Q" in *'bash scripts/procedure.sh'*) ;; *) printf '%s: its `## Orchestrating` does not name `bash scripts/procedure.sh`\n' "$LEADPO" ;; esac
+  return 0
+}
+
+assert_eq "AC-6 h136_ac6_problems over the real tree prints nothing: complete-story permits \`$TOOL_PROC\`, carries \`$H136_CS_LINE\` once and says to read each phase's block with $H136_CS_SPAN after \`$H136_CS_SET\`; lead-po's \`## Orchestrating\` names \`bash scripts/procedure.sh\`" \
+  "" "$(h136_ac6_problems "$REPO_ROOT")"
+# The control: each file as on a655175. Every `procedure.sh` in the real
+# files is made `nothing.sh`, which in RED changes nothing (a655175 names no
+# procedure.sh) and after GREEN takes out exactly what the story added.
+d="$WORK/h136-ac6-old"; mkdir -p "$d/.claude/commands" "$d/.claude/agents"
+for f in "$COMPLETE" "$LEADPO"; do
+  awk '{ while ((k = index($0, "procedure.sh")) > 0) $0 = substr($0, 1, k - 1) "nothing.sh" substr($0, k + 12); print }' \
+    "$REPO_ROOT/$f" > "$d/$f"
+done
+assert_eq "AC-6 control: the files as on a655175 are reported, one line per missing clause (complete-story three, lead-po one)" \
+  "$COMPLETE: allowed-tools lacks \`$TOOL_PROC\`
+$COMPLETE: its body does not carry \`$H136_CS_LINE\` exactly once
+$COMPLETE: does not say to read each phase's block with $H136_CS_SPAN on entering it, after \`$H136_CS_SET\`
+$LEADPO: its \`## Orchestrating\` does not name \`bash scripts/procedure.sh\`" "$(h136_ac6_problems "$d")"
+d="$WORK/h136-ac6-new"; mkdir -p "$d/.claude/commands" "$d/.claude/agents"
+{ printf -- '---\ndescription: x\nallowed-tools: Read, %s\n---\n\nStory: $1\n\n%s\n%s\n\n' "$TOOL_PROC" "$H136_SHOW_LINE" "$H136_CS_LINE"
+  printf 'Follow exactly the same per-phase procedure as `/advance-story`. On entering\n'
+  printf 'each later phase, after `bash scripts/phase.sh set`, read its block with\n'
+  printf '`bash scripts/procedure.sh $1\n--parts phase`.\n'; } > "$d/$COMPLETE"
+printf '# lead-po\n\n## Orchestrating\n\nThe procedure lives in %s; `bash scripts/procedure.sh <id>`\nprints it.\n\n## Next\n' \
+  "$PROC" > "$d/$LEADPO"
+assert_eq "AC-6 fixture: complete-story and lead-po as C-4 and C-5 word them, the span wrapped, are silent" \
+  "" "$(h136_ac6_problems "$d")"
+printf '# lead-po\n\n## Orchestrating\n\nSee advance-story.\n\n## Elsewhere\n\n`bash scripts/procedure.sh <id>`\n' > "$d/$LEADPO"
+assert_eq "AC-6 fixture: lead-po naming the script outside \`## Orchestrating\` is reported" \
+  "$LEADPO: its \`## Orchestrating\` does not name \`bash scripts/procedure.sh\`" "$(h136_ac6_problems "$d")"
 
 summary "procedure"

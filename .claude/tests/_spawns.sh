@@ -48,6 +48,28 @@ spawn_trace() {
       >"$5.out" 2>"$5"
 }
 
+# spawn_trace_payload <fixture> <payload> <trace-file> [NAME=value ...]
+# (HARNESS-128) spawn_trace for a hook input given WHOLE, as raw bytes, with
+# extra environment for the hook: the input is <payload> exactly as written
+# (no JSON is composed here, so a key order or a missing `tool_input` is
+# expressible), and each NAME=value is set in the hook's environment. The
+# hook's stdout goes to <trace-file>.out and its exit status to
+# <trace-file>.rc.
+#
+# HARNESS_GUARD_NO_FASTPATH is REMOVED from the inherited environment first,
+# so "the switch unset" means unset even when the suite itself runs under it
+# (HARNESS-128 DV-3 runs whole suites that way); a NAME=value argument puts it
+# back. `env` runs outside the traced shell, so it is not counted.
+spawn_trace_payload() {
+  local fx="$1" payload="$2" tf="$3"
+  shift 3
+  printf '%s' "$payload" \
+    | env -u HARNESS_GUARD_NO_FASTPATH "$@" CLAUDE_PROJECT_DIR="$fx" \
+      bash -c 'PS4="$0"; set -x; . "$1"' "$SPAWN_PS4" "$REPO_ROOT/.claude/hooks/phase-guard.sh" \
+      >"$tf.out" 2>"$tf"
+  printf '%s' "$?" > "$tf.rc"
+}
+
 # spawn_trace_fn <fixture> <trace-file> <shell text>   The same instrument around
 # an arbitrary snippet run with lib.sh sourced - for a single classify call.
 spawn_trace_fn() {

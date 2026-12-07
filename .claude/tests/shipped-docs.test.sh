@@ -31,6 +31,10 @@
 # docs/backlog/epics/ or docs/backlog/stories/ is invisible to this rule.
 #
 # Portable awk only (CI runs mawk): no gensub, no --re-interval, no \<.
+#
+# fixture-only: CLAUDE.md
+#   writes its fixture's own copy, to pin that it is not scanned; never reads
+#   the real one.
 
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
@@ -42,8 +46,8 @@ CONF=".claude/harness/docs-shipped.conf"
 # --- the rule ----------------------------------------------------------------
 
 # scanned_files <root>   The files whose docs/ references are judged, relative
-# to <root>, sorted: .claude/commands/*.md, .claude/agents/*.md and every .md
-# under .claude/skills. README.md and CLAUDE.md describe the harness rather than
+# to <root>, sorted: .claude/commands/*.md, .claude/agents/*.md, the procedure
+# file when it exists (HARNESS-136), and every .md under .claude/skills. README.md and CLAUDE.md describe the harness rather than
 # instruct an agent, and are deliberately not scanned.
 scanned_files() {
   local root="$1" f
@@ -51,6 +55,9 @@ scanned_files() {
     for f in "$root"/.claude/commands/*.md "$root"/.claude/agents/*.md; do
       [ -f "$f" ] && printf '%s\n' "${f#"$root"/}"
     done
+    # HARNESS-136: /advance-story's procedure text lives here, not in the
+    # command file, so it is scanned as the command file was.
+    [ -f "$root/.claude/harness/procedure.md" ] && printf '%s\n' .claude/harness/procedure.md
     if [ -d "$root/.claude/skills" ]; then
       ( cd "$root" && find .claude/skills -type f -name '*.md' )
     fi
@@ -172,7 +179,9 @@ REFS
 # suite_docs_reads <root>   One line `<file>:<line number>` per line of a
 # scanned file that is not a whole-line comment (first non-blank character `#`)
 # and matches SDR_RE: one of the two names _lib.sh gives the real checkout,
-# REPO_ROOT or TESTS_DIR/../.., then optionally `%/` (the root with one
+# REPO_ROOT or TESTS_DIR/../.. (any of `}` and `"` may stand between
+# TESTS_DIR and its /../.., so the braced and the quoted spellings of that
+# name count: HARNESS-113), then optionally `%/` (the root with one
 # trailing slash stripped, still the root; nothing else may follow the `%`),
 # then any of `}` and `"` (so the braced and the quoted-root spellings count),
 # then one or more `/` (the shell collapses a doubled slash), then docs as a
@@ -195,6 +204,9 @@ REFS
 # ("$REPO_ROOT"/"docs"/a). None occurs in the tree. The assertion headed
 # HARNESS-110 below pins these three, so widening the pattern means moving its
 # line and correcting this sentence (HARNESS-110, D-1).
+# For the second root name the same `/./` ("$TESTS_DIR/../.././docs/a") is
+# not seen, nor a `%/` on the name itself ("${TESTS_DIR%/}/../../docs/a");
+# the assertion headed HARNESS-113 below pins both (HARNESS-113, D-1).
 #
 # This suite is one of the files it scans, and its fixtures below hold
 # offending lines as data. So the two root names are spelled in pieces
@@ -202,7 +214,7 @@ REFS
 # exempted by name, this suite included. The real-tree assertion is the check
 # that this was done.
 # [.] rather than \. because awk -v processes backslash escapes.
-SDR_RE='(REPO''_ROOT|TESTS''_DIR/[.][.]/[.][.])(%/)?[}"]*/+docs([^A-Za-z0-9_.-]|$)'
+SDR_RE='(REPO''_ROOT|TESTS''_DIR[}"]*/[.][.]/[.][.])(%/)?[}"]*/+docs([^A-Za-z0-9_.-]|$)'
 suite_docs_files() {
   local root="$1" f
   for f in "$root"/.claude/tests/*.sh; do
@@ -315,6 +327,24 @@ printf 'Copy docs/wiki/design/tokens.md.\n' >> "$d/.claude/skills/story-authorin
 assert_eq "a skill reference file two levels down is scanned" \
   ".claude/skills/story-authoring/reference/epics.md: names docs/wiki/design/tokens.md, which docs-shipped.conf neither ships nor declares written" \
   "$(shipped_docs_problems "$d")"
+
+# HARNESS-136 AC-5. /advance-story's procedure text moved out of the command
+# file into .claude/harness/procedure.md, so a literal docs/ path in it is
+# judged there, as it was in the command file. Scanned only when it exists:
+# the compliant fixture above has none, and its extraction is unchanged.
+d="$(fresh_case regressed-procedure)"
+printf 'Act as the orchestrator.\nRecord it in docs/wiki/h136-not-shipped.md.\n' > "$d/.claude/harness/procedure.md"
+assert_eq "HARNESS-136 AC-5: the procedure file is scanned when it exists, and a docs/ path it names that no row covers is reported, naming that file and that path" \
+  ".claude/harness/procedure.md: names docs/wiki/h136-not-shipped.md, which docs-shipped.conf neither ships nor declares written" \
+  "$(shipped_docs_problems "$d")"
+assert_eq "HARNESS-136 AC-5: scanned_files lists the procedure file beside the command and agent files, in sorted place" \
+  ".claude/agents/lead-po.md
+.claude/commands/audit-mutations.md
+.claude/harness/procedure.md
+.claude/skills/story-authoring/SKILL.md
+.claude/skills/story-authoring/reference/epics.md" "$(scanned_files "$d")"
+printf 'Record it in docs/wiki/product-brief.md.\n' > "$d/.claude/harness/procedure.md"
+assert_eq "HARNESS-136 AC-5: a procedure file naming only a declared path is silent" "" "$(shipped_docs_problems "$d")"
 
 # Out of scope, pinned cheaply: README.md and CLAUDE.md describe the harness and
 # are not scanned.
@@ -460,5 +490,59 @@ q="$WORK/suite-limit"; mkdir -p "$q/.claude/tests"
 } > "$q/.claude/tests/b.test.sh"
 assert_eq "HARNESS-110 AC-1: the written limit: an expansion of the root other than %/, a /./ before docs and a separately quoted docs are not reported, while the plain read beside them in the same file is" \
   ".claude/tests/b.test.sh:5" "$(suite_docs_reads "$q")"
+
+# ---------------------------------------------------------------------------
+describe "the second root name, braced and quoted (HARNESS-113)"
+
+# The header above SDR_RE promises the braced and the quoted spellings of the
+# second root name too. Lines 2-4 are those spellings, line 5 the plain one;
+# lines 6-8 are near misses (one level up, the suites' own fixtures, a
+# docs-prefixed name) and lines 9-10 the written limit for this name (a /./
+# before docs, a %/ on the name itself). The name is spelled in pieces with
+# $SDR_T from the HARNESS-106 block, so no line of this suite is an offending
+# line. One whole-output comparison carries both directions.
+t="$WORK/suite-second-root"; mkdir -p "$t/.claude/tests"
+{
+  printf '%s\n' '#!/usr/bin/env bash'
+  printf '%s\n' "cat \"\${$SDR_T}/../../docs/a\""
+  printf '%s\n' "cat \"\$$SDR_T\"/../../docs/a"
+  printf '%s\n' "n=\$(ls \${$SDR_T}/../../docs)"
+  printf '%s\n' "cat \"\$$SDR_T/../../docs/a\""
+  printf '%s\n' "cat \"\${$SDR_T}/../docs/a\""
+  printf '%s\n' "cat \"\${$SDR_T}/fixtures/docs/a\""
+  printf '%s\n' "cat \"\$$SDR_T\"/../../docsy/a"
+  printf '%s\n' "cat \"\$$SDR_T/../.././docs/a\""
+  printf '%s\n' "cat \"\${$SDR_T%/}/../../docs/a\""
+} > "$t/.claude/tests/c.test.sh"
+assert_eq "HARNESS-113 AC-1: the braced and the quoted-root spellings of the second root name are reported, as the plain one is, while a path one level up, one under the suites' fixtures, a docs-prefixed name, a /./ before docs and a %/ on the name are not" \
+  ".claude/tests/c.test.sh:2
+.claude/tests/c.test.sh:3
+.claude/tests/c.test.sh:4
+.claude/tests/c.test.sh:5" "$(suite_docs_reads "$t")"
+
+# ---------------------------------------------------------------------------
+describe "a run of brace and quote after a root name (HARNESS-114)"
+
+# The header above SDR_RE promises any run of } and " at both places the
+# class stands: after the second root name, before /../.., and before /docs.
+# Lines 2 and 3 put a closing brace then a closing quote there, lines 4 and 5
+# a closing quote then a closing brace (a quoted root as the default of
+# another expansion); lines 2 and 4 at the first place, 3 and 5 at the second.
+# Narrowing either class to at most one character loses one pair, and turns
+# this assertion red. The names are spelled with $SDR_R and $SDR_T from the
+# HARNESS-106 block, so no line of this suite is an offending line.
+u="$WORK/suite-run"; mkdir -p "$u/.claude/tests"
+{
+  printf '%s\n' '#!/usr/bin/env bash'
+  printf '%s\n' "cat \"\${$SDR_T}\"/../../docs/a"
+  printf '%s\n' "cat \"\${$SDR_R}\"/docs/a"
+  printf '%s\n' "cat \"\${D:-\"\$$SDR_T\"}/../../docs/a\""
+  printf '%s\n' "cat \"\${D:-\"\$$SDR_R\"}/docs/a\""
+} > "$u/.claude/tests/d.test.sh"
+assert_eq "HARNESS-114 AC-1: a root name followed by both a closing brace and a closing quote, in either order, is reported at both positions, after the second root name and before docs" \
+  ".claude/tests/d.test.sh:2
+.claude/tests/d.test.sh:3
+.claude/tests/d.test.sh:4
+.claude/tests/d.test.sh:5" "$(suite_docs_reads "$u")"
 
 summary "shipped-docs"

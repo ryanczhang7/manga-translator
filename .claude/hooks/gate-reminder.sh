@@ -65,7 +65,46 @@ if [ -n "$CHECKOUT_BRANCH" ] && [ -n "${BRANCH:-}" ] && [ "$CHECKOUT_BRANCH" != 
   OTHER_SESSION=1
 fi
 
+# --- a gate run already in flight (HARNESS-118) ------------------------------
+# gates.sh writes the stamp at the END of a run, so while one is running the
+# stamp is missing, older than the phase, or the previous partial run's - and
+# every block below fired on it. Measured downstream (fantasy-world-builder,
+# WORLD-055): six blocks in one 10-15 minute full run, each demanding the run
+# that already held the lock, which a second run could not have taken.
+#
+# The record of a run in flight is the run lock (scripts/run-lock.sh,
+# HARNESS-034): gates.sh takes <root>/.claude/state/run.lock before the first
+# gate and releases it on EXIT; --list and --audit never take it. The helpers
+# come from the hook's own tree, the lock from the tree being judged. Sourcing
+# run-lock.sh only defines functions and two globals: nothing here takes,
+# rewrites or releases the lock. Any doubt - no lock, no helpers, no numeric
+# pid, a pid that is gone, a lock held by another command - is "not in
+# flight", and the hook blocks exactly as before.
+gate_run_in_flight() {
+  local lock="$HARNESS_ROOT/.claude/state/run.lock" rl
+  rl="$(dirname "${BASH_SOURCE[0]}")/../../scripts/run-lock.sh"
+  [ -f "$lock" ] && [ -f "$rl" ] || return 1
+  . "$rl" 2>/dev/null || return 1
+  INFLIGHT_PID="$(run_lock_field "$lock" pid)"
+  case "$INFLIGHT_PID" in ''|*[!0-9]*) return 1 ;; esac
+  INFLIGHT_COMMAND="$(run_lock_field "$lock" command)"
+  case "$INFLIGHT_COMMAND" in scripts/gates.sh|'scripts/gates.sh '*) ;; *) return 1 ;; esac
+  run_lock_alive "$INFLIGHT_PID" || return 1
+  INFLIGHT_STARTED="$(run_lock_field "$lock" started)"
+  return 0
+}
+
 block() {
+  if gate_run_in_flight; then
+    local partial=""
+    if [ "$PHASE" = GATES ] && ! run_lock_full "$INFLIGHT_COMMAND"; then
+      partial=" That run is partial, so it will not discharge GATES: a full bash scripts/gates.sh is still owed once it exits."
+    fi
+    warn "A gate run is in flight in this tree: pid ${INFLIGHT_PID}, started ${INFLIGHT_STARTED}: ${INFLIGHT_COMMAND}. Its record lands in the story when it exits, so there is nothing to run now - a second run would be refused by the run lock.${partial} If pid ${INFLIGHT_PID} is not that run, delete .claude/state/run.lock and run the gates.
+
+Once it has exited, this is what stands:
+$1"
+  fi
   if [ "$OTHER_SESSION" = 1 ]; then
     warn "$1
 
@@ -101,7 +140,35 @@ if [ ! -f "$GATE_STAMP" ]; then
 A phase does not close on the claim that the code is fine."
 fi
 
-if [ ! "$GATE_STAMP" -nt "$STATE_FILE" ]; then
+# In GATES the clock is a stand-in for "has this phase's code been judged"
+# (HARNESS-134). GREEN now closes with the full run, made before the phase
+# change; it stands in GATES when the stamp says FULL=yes and its TREE is the
+# gate tree hash of the tree as it is now. Any doubt - another phase, a partial
+# run, no TREE line, an unavailable hash on either side, a tree that moved -
+# falls through to the block. The hash is computed only here, so no other stop
+# pays for it. GREEN is excluded on purpose: on a return from GATES to GREEN the
+# code is about to change.
+full_run_stands() {
+  local t now
+  [ "$PHASE" = GATES ] && [ "$(stamp_value FULL)" = yes ] || return 1
+  t="$(stamp_value TREE)"
+  case "$t" in ''|unavailable) return 1 ;; esac
+  # Bounded below the Stop hook's 20 s (settings.json): a hash that does not
+  # come back in time, fails or prints nothing is unavailable, and blocks.
+  # `timeout` cannot call a shell function, so a child shell re-sources lib.sh;
+  # on TERM it removes the temporary index gate_tree_hash names after its $$.
+  # Without `timeout` (stock macOS) the fallback call below is unbounded.
+  if command -v timeout >/dev/null 2>&1; then
+    now="$(timeout 12 bash -c 'trap '\''rm -f "${HARNESS_ROOT:?}/.claude/state/.tree-index.$$"; exit 143'\'' TERM
+      . "$1" && set_harness_root "$2" && gate_tree_hash' _ \
+      "$(dirname "${BASH_SOURCE[0]}")/lib.sh" "$HARNESS_ROOT" 2>/dev/null)" || return 1
+  else
+    now="$(gate_tree_hash 2>/dev/null)" || return 1
+  fi
+  [ -n "$now" ] && [ "$now" = "$t" ]
+}
+
+if [ ! "$GATE_STAMP" -nt "$STATE_FILE" ] && ! full_run_stands; then
   block "The last gate run for story ${STORY_ID} happened before the story entered ${PHASE}, so nothing has judged the code this phase produced. Run the gates:
 
   bash scripts/gates.sh          in GATES: the full run, recorded in the story

@@ -60,21 +60,30 @@ time — and the two are one line each and look identical in a diff.
    decoration. Report any divergence in the story even when it is benign; RED
    often measured a candidate implementation and you are measuring the real
    one.
-6. Run `bash scripts/attest.sh -- bash scripts/gates.sh --fast` as soon as the tests are green.
-   It is the same suite under instrumentation, plus lint and types, and it is
-   what catches a test that passes the plain command and blows its timeout
-   under the gate that judges it. Slower here, slower again on CI. Through
+6. If this story added or changed a gate, break what it guards, watch it fail,
+   paste that into `## Gate probes`, and revert the probe. A gate that has never
+   been observed to fail is not a gate.
+7. Refactor once green, with the tests as your safety net, if the code you just
+   wrote would embarrass you in review.
+8. **Close GREEN with the full gate run.** First `git add` every file the story
+   created: with an active story, `gates.sh` refuses to record while a gated
+   file is untracked. Then run `bash scripts/attest.sh -- bash scripts/gates.sh`
+   on the final tree. It is the same suite under instrumentation, plus lint,
+   types and the `slow` gates, and it is what catches a test that passes the
+   plain command and blows its timeout under the gate that judges it. Slower
+   here, slower again on CI. It records itself in `## Gate results`, and when
+   the tree does not move before GATES, GATES does not run it again. It may
+   wait in the machine-wide run queue; that is waiting, not hanging. Through
    `attest.sh` the run is recorded against the tree it ran on, its output goes
    to a log and only the tail is printed; the orchestrator checks that record
    with `attest.sh check` instead of running it again, so report the record's
-   `exit:` and `last:` lines and the log path. Run your final test command the
-   same way, `bash scripts/attest.sh -- <test command>`, once it is green. Fix
-   what `--fast` reports. The full gate run is not yours in GREEN: GATES runs it.
-7. If this story added or changed a gate, break what it guards, watch it fail,
-   paste that into `## Gate probes`, and revert the probe. A gate that has never
-   been observed to fail is not a gate.
-8. Refactor once green, with the tests as your safety net, if the code you just
-   wrote would embarrass you in review.
+   `exit:` and `last:` lines and the log path. Fix what it reports. Your test
+   command goes through `bash scripts/attest.sh -- <test command>` too, unless
+   `bash scripts/gates.sh --list` shows it is, word for word, the command of a
+   configured gate the full run runs (not `ondemand`, not unconfigured): then
+   the full run already ran it, and you name that gate in your report instead.
+   `--fast` is still there for a quick look along the way; it is not GREEN's
+   closing run.
 
 **When you are dispatched for GATES**, you run `scripts/gates.sh` without
 `--fast`, and fix what it reports. It writes the summary into the story's
@@ -100,6 +109,15 @@ with a required gate failing, which you fix under this file's GATES rules
 (above) and then run again. Report the record's `exit:`, `last:`, `duration:`
 and `log:` lines and the model you resolved to, never the whole output; the
 caller checks the record with `attest.sh check` and reads the log itself.
+
+A full run may print `run-queue: queued:` and wait behind another tree's run
+in the machine-wide queue. That is waiting, not hanging:
+`bash scripts/run-status.sh` in the worktree says behind what, and you wait for
+it as for any long run. `run-status.sh` only reads, so it is the one command
+allowed in that worktree while the run is out: the one exception to the
+brief's "run nothing else in this worktree while it runs". Never stop a queued
+run to requeue it. When it was queued, the report adds how long, from the log's
+`run-queue: starting ... after waiting` line.
 
 ## Reuse before you write
 

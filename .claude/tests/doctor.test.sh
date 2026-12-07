@@ -98,8 +98,23 @@ describe "the harness says which version it is"
 # "already fixed in 2026-09-11" a comparison instead of an afternoon.
 out="$(doctor)"
 assert_contains "doctor prints the harness version" "harness ver" "$out"
-assert_contains "and it is the one in the file" \
-  "$(grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$REPO_ROOT/.claude/harness/VERSION" | head -1)" "$out"
+# HARNESS-116 (AC-4): "the one in the file" is the FIXTURE's file. The fixture
+# carries a stamp of its own, `1 (2000-01-01)`, which no real release can be,
+# so matching it on the `harness ver` row shows that doctor.sh reads the tree
+# it runs in. Before HARNESS-116 the fixture held a copy of the real file and
+# this compared doctor's output with the real stamp - which passed on an empty
+# needle when the real file was unstamped (PLANNED, run B). The real stamp is
+# read exactly as before, and an empty one fails here rather than matching
+# everything below.
+h116_real="$(grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$REPO_ROOT/.claude/harness/VERSION" | head -1)"
+case "$h116_real" in
+  '') _bad "HARNESS-116 AC-4: the real stamp is not empty" "got an empty first line from $REPO_ROOT/.claude/harness/VERSION" ;;
+  *) _ok "HARNESS-116 AC-4: the real stamp is not empty" ;;
+esac
+assert_eq "and it is the one in the file" \
+  "  ok       harness ver  1 (2000-01-01)" "$(printf '%s\n' "$out" | grep 'harness ver')"
+assert_not_contains "HARNESS-116 AC-4: and the real stamp appears nowhere in doctor's output" \
+  "${h116_real:-<the real stamp was empty>}" "$out"
 
 # Absent, it says so rather than printing an empty field. A blank where a
 # version should be reads as "no version", which is the one thing it must not
@@ -359,7 +374,9 @@ case "$out" in
   *unstamped*) _bad "and is not mistaken for unstamped" "called it unstamped: $out" ;;
   *) _ok "and is not mistaken for unstamped" ;;
 esac
-printf '%s\n' "$first" > "$FIX/.claude/harness/VERSION"
+# Put the FIXTURE's stamp back, not the real one (HARNESS-116, C-3): from here
+# on the fixture must never carry the real stamp.
+printf '1 (2000-01-01)\n' > "$FIX/.claude/harness/VERSION"
 
 # ============================================================================
 # HARNESS-024: doctor.sh and task.sh parse the manifest without a process per
@@ -576,5 +593,292 @@ run_doctor_eof
 assert_contains "AC-5: the discovery line after a stdin-reading one is still checked, and reported MISSING" \
   "MISSING  later" "$out"
 assert_eq "AC-5: and doctor exits 1 for it" "1" "$rc"
+
+# ---------------------------------------------------------------------------
+# HARNESS-126 AC-6. `selftest.sh --ci` skips the upstream suites on a pull
+# request that changes no harness path, and the only thing that then catches
+# a wrong skip is a scheduled full run. So a workflow using `--ci` with no
+# workflow that runs the self-test having `schedule` under its top-level `on:`
+# is a missing piece of CI (Contract C-4). `on:` is read in the three
+# spellings ci-local.sh's triggers_on_pull_request reads: the scalar or flow
+# sequence on the key's own line, or the first level of the block below it
+# (a mapping key or a sequence item).
+#
+# The MISSING line is pinned whole and anchored. The controls that keep the
+# reader honest: `schedule` in a comment, in an `if:`, one level too deep, on
+# the key line after a `#`, and on a workflow that does not run the self-test,
+# each still MISSING; and a `--ci` that appears only in a comment line is no
+# use of it.
+describe "HARNESS-126 AC-6: doctor names a --ci workflow with no scheduled self-test"
+
+write_conf "$FIX" <<'EOF'
+gate     | unit | required | . | printf 'Tests  1 passed (1)\n'
+evidence | unit | Tests +[1-9][0-9]* passed
+EOF
+rm -rf "$FIX/.github"
+mkdir -p "$FIX/.github/workflows"
+cat > "$FIX/.github/workflows/boundaries.yml" <<'YML'
+name: boundaries
+on: [pull_request]
+jobs:
+  boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - run: bash scripts/check-boundaries.sh origin/main
+YML
+
+H126_MISS='  MISSING  ci           scripts/selftest.sh --ci is used, and no workflow that runs the self-test has a schedule: trigger'
+
+# h126_gates <selftest run: value>   gates.yml with the `on:` block on stdin,
+# then a job running the given self-test command and gates.sh.
+h126_gates() {
+  { cat
+    printf 'jobs:\n  gates:\n    runs-on: ubuntu-latest\n    steps:\n'
+    printf '      - run: %s\n' "$1"
+    printf '      - run: bash scripts/gates.sh\n'
+  } > "$FIX/.github/workflows/gates.yml"
+}
+
+# h126_missing <label>   doctor reports the missing schedule, and counts it.
+h126_missing() {
+  run_doctor
+  assert_eq "AC-6 $1: the MISSING ci line for --ci without a schedule, exactly once" 1 \
+    "$(exact_lines "$H126_MISS" "$out")"
+  assert_eq "AC-6 $1: the line after it is indented and names --ci" yes \
+    "$(printf '%s\n' "$out" | awk -v l="$H126_MISS" 'f { print ((/^[ \t]+[^ \t]/ && index($0, "--ci")) ? "yes" : "no: " $0); exit } $0 == l { f = 1 }')"
+  assert_eq "AC-6 $1: the ok ci line is not printed" 0 "$(exact_lines "$ci_ok_line" "$out")"
+  assert_eq "AC-6 $1: it is counted: one thing missing" 1 "$(exact_lines '1 thing(s) missing.' "$out")"
+  assert_eq "AC-6 $1: and doctor exits 1" 1 "$rc"
+}
+
+# h126_ok <label>   the block is as it is today: the ok line, no MISSING ci.
+h126_ok() {
+  run_doctor
+  assert_eq "AC-6 $1: the ok ci line, exactly once" 1 "$(exact_lines "$ci_ok_line" "$out")"
+  assert_eq "AC-6 $1: no MISSING ci line" 0 \
+    "$(printf '%s\n' "$out" | awk 'index($0, "  MISSING  ci ") == 1 { n++ } END { print n + 0 }')"
+  assert_eq "AC-6 $1: and doctor exits 0" 0 "$rc"
+}
+
+# --- --ci, and no schedule: MISSING, in each spelling ----------------------
+printf 'name: gates\non: pull_request\n' | h126_gates 'bash scripts/selftest.sh --ci'
+h126_missing "scalar \`on: pull_request\`"
+printf 'name: gates\non: [push, pull_request]\n' | h126_gates 'bash scripts/selftest.sh --ci'
+h126_missing "flow \`on: [push, pull_request]\`"
+printf 'name: gates\non:\n  pull_request:\n  push:\n    branches: [main]\n' | h126_gates 'bash scripts/selftest.sh --ci'
+h126_missing "block mapping, pull_request and push"
+printf 'name: gates\non:\n  - pull_request\n  - push\n' | h126_gates 'bash scripts/selftest.sh --ci'
+h126_missing "block sequence, pull_request and push"
+
+# --- the controls: `schedule` that is not a trigger of the self-test --------
+printf 'name: gates\non: pull_request # schedule\n' | h126_gates 'bash scripts/selftest.sh --ci'
+h126_missing "control, \`schedule\` in a comment on the on: line"
+cat <<'YML' | h126_gates 'bash scripts/selftest.sh --ci'
+name: gates
+on:
+  # schedule: weekly, one day
+  pull_request:
+  push:
+    schedule:
+env:
+  WHEN: "${{ github.event_name == 'schedule' }}"
+YML
+h126_missing "control, \`schedule\` in a comment, one level too deep, and in an expression"
+printf 'name: gates\non: [pull_request]\n' | h126_gates 'bash scripts/selftest.sh --ci'
+cat > "$FIX/.github/workflows/boundaries.yml" <<'YML'
+name: boundaries
+on:
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1'
+jobs:
+  boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - run: bash scripts/check-boundaries.sh origin/main
+YML
+h126_missing "control, a schedule only on a workflow that does not run the self-test"
+cat > "$FIX/.github/workflows/boundaries.yml" <<'YML'
+name: boundaries
+on: [pull_request]
+jobs:
+  boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - run: bash scripts/check-boundaries.sh origin/main
+YML
+
+# --- --ci, and a schedule on the self-test's workflow: as today -------------
+printf 'name: gates\non: schedule\n' | h126_gates 'bash scripts/selftest.sh --ci'
+h126_ok "scalar \`on: schedule\`"
+printf 'name: gates\non: [pull_request, schedule]\n' | h126_gates 'bash scripts/selftest.sh --ci'
+h126_ok "flow \`on: [pull_request, schedule]\`"
+printf "name: gates\non:\n  pull_request:\n  schedule:\n    - cron: '0 6 * * 1'\n" | h126_gates 'bash scripts/selftest.sh --ci'
+h126_ok "block mapping with schedule:"
+printf 'name: gates\non:\n  - pull_request\n  - schedule\n' | h126_gates 'bash scripts/selftest.sh --ci'
+h126_ok "block sequence with - schedule"
+printf 'name: gates\non: [pull_request]\n' | h126_gates 'bash scripts/selftest.sh --ci'
+cat > "$FIX/.github/workflows/nightly.yml" <<'YML'
+name: nightly
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - run: bash scripts/selftest.sh
+YML
+h126_ok "the schedule on another workflow that runs the self-test"
+rm -f "$FIX/.github/workflows/nightly.yml"
+
+# --- no --ci: as today ------------------------------------------------------
+printf 'name: gates\non: [pull_request]\n' | h126_gates 'bash scripts/selftest.sh'
+h126_ok "no --ci, no schedule"
+printf 'name: gates\n# later: bash scripts/selftest.sh --ci\non: [pull_request]\n' | h126_gates 'bash scripts/selftest.sh'
+h126_ok "--ci only in a comment line, no schedule"
+
+# --- HARNESS-126 R-2 (diff review round 1, finding 2) -----------------------
+# Spellings the reader answered `ok` for with no scheduled self-test behind
+# the --ci step. Each MISSING case has an ok control with a schedule on the
+# self-test's own workflow, so the corrected reader cannot pass them by
+# answering MISSING to everything.
+#
+# (a) `schedule` as a branch name inside a flow mapping is not a trigger:
+#     only a first-level key of `on:`'s flow mapping is.
+printf 'name: gates\non: {pull_request: {branches: [schedule]}}\n' | h126_gates 'bash scripts/selftest.sh --ci'
+h126_missing "R-2, flow mapping, \`schedule\` only as a branch name under pull_request"
+printf "name: gates\non: {pull_request: {branches: [main]}, schedule: [{cron: '0 6 * * 1'}]}\n" | h126_gates 'bash scripts/selftest.sh --ci'
+h126_ok "R-2 control, flow mapping with a first-level schedule key"
+
+# (b) A scheduled workflow that names scripts/selftest.sh only in a comment
+#     line does not run the self-test.
+printf 'name: gates\non: [pull_request]\n' | h126_gates 'bash scripts/selftest.sh --ci'
+cat > "$FIX/.github/workflows/nightly.yml" <<'YML'
+name: nightly
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      # - run: bash scripts/selftest.sh
+      - run: bash scripts/gates.sh
+YML
+h126_missing "R-2, the scheduled workflow names scripts/selftest.sh only in a comment line"
+cat > "$FIX/.github/workflows/nightly.yml" <<'YML'
+name: nightly
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      # - run: bash scripts/selftest.sh
+      - run: bash scripts/selftest.sh
+YML
+h126_ok "R-2 control, the scheduled workflow runs scripts/selftest.sh on a step, beside a comment naming it"
+rm -f "$FIX/.github/workflows/nightly.yml"
+
+# (c) A quoted path is a use of --ci: `selftest.sh`, an optional quote, then
+#     spaces, then --ci.
+printf 'name: gates\non: [pull_request]\n' | h126_gates 'bash "scripts/selftest.sh" --ci'
+h126_missing "R-2, \`bash \"scripts/selftest.sh\" --ci\`, no schedule"
+printf 'name: gates\non: [pull_request, schedule]\n' | h126_gates 'bash "scripts/selftest.sh" --ci'
+h126_ok "R-2 control, \`bash \"scripts/selftest.sh\" --ci\` with a schedule"
+printf 'name: gates\non: [pull_request]\n' | h126_gates "bash 'scripts/selftest.sh' --ci"
+h126_missing "R-2, \`bash 'scripts/selftest.sh' --ci\`, no schedule"
+printf 'name: gates\non: [pull_request, schedule]\n' | h126_gates "bash 'scripts/selftest.sh' --ci"
+h126_ok "R-2 control, \`bash 'scripts/selftest.sh' --ci\` with a schedule"
+
+# (d) More than one space before --ci is still a use of it.
+printf 'name: gates\non: [pull_request]\n' | h126_gates 'bash scripts/selftest.sh  --ci'
+h126_missing "R-2, two spaces before --ci, no schedule"
+printf 'name: gates\non: [pull_request, schedule]\n' | h126_gates 'bash scripts/selftest.sh  --ci'
+h126_ok "R-2 control, two spaces before --ci with a schedule"
+
+# (e) The reader failing is not an answer of ok. An `awk` first on PATH, for
+#     the doctor run and the assertions on it, exits 2 printing nothing for
+#     any call that names a .yml file or whose program uses FILENAME (the
+#     workflow reader; no assertion helper here does either), and runs the
+#     real awk for every other call. The fixture is one that answers ok when
+#     the reader works (the control just above), so only the failure can
+#     make it MISSING. If GREEN reads the workflows some other way (a pipe
+#     into awk with no FILENAME), the wrapper no longer reaches the reader
+#     and this case stays red: change the case in RED, not the reader.
+H126_AWK="$(command -v awk)"
+mkdir -p "$FIX/.h126-awk"
+{ printf '#!/usr/bin/env bash\n'
+  printf 'for a in "$@"; do case "$a" in *.yml|*FILENAME*) exit 2 ;; esac; done\n'
+  printf 'exec %q "$@"\n' "$H126_AWK"
+} > "$FIX/.h126-awk/awk"
+chmod +x "$FIX/.h126-awk/awk"
+assert_eq "AC-6 R-2: precondition: the failing awk is the one doctor's PATH finds" \
+  "$FIX/.h126-awk/awk 2" \
+  "$(PATH="$FIX/.h126-awk:$PATH"; printf '%s ' "$(command -v awk)"; awk 1 "$FIX/.github/workflows/gates.yml" >/dev/null 2>&1; printf '%s' "$?")"
+printf 'name: gates\non: [pull_request, schedule]\n' | h126_gates 'bash scripts/selftest.sh --ci'
+PATH="$FIX/.h126-awk:$PATH" h126_missing "R-2, the workflow reader fails and prints nothing"
+rm -rf "$FIX/.h126-awk"
+rm -rf "$FIX/.github"
+
+# ---------------------------------------------------------------------------
+# HARNESS-138 AC-5 (Contract C-10). /advance-story gets its text from the
+# harness's procedure file through scripts/procedure.sh, which exits 1 when
+# the file is absent; doctor's "Harness integrity" loop names four harness
+# files and not this one, so a tree without it read as healthy. On a project
+# fixture of its own - make_fixture writes the fixture's procedure file, the
+# one line `# fixture procedure` - and a project.conf under which doctor exits
+# 0: the file present (the control), moved away (MISSING, one thing missing,
+# exit 1), and moved back (the control again). Lines are compared whole,
+# leading spaces included, with exact_lines.
+#
+# The path is assembled from two parts (H138_REL), on purpose: this suite
+# reads only the FIXTURE's copy, never the real file, so a change to the real
+# procedure file must not select it in `selftest-needed.sh --suites`. Written
+# whole, the mention selects this suite (R3) and turns selftest-needed's
+# HARNESS-136 AC-8 pin red; declared `# fixture-only`, it adds this suite to
+# that case's pinned not-selected line, red too. HARNESS-138's handoff has
+# the run.
+describe "HARNESS-138 AC-5: doctor names a tree with no procedure file"
+
+H138="$(make_project_fixture)"
+write_conf "$H138" <<'EOF'
+gate     | unit | required | . | printf 'Tests  1 passed (1)\n'
+evidence | unit | Tests +[1-9][0-9]* passed
+EOF
+H138_REL=".claude/harness/""procedure.md"
+H138_PF="$H138/$H138_REL"
+H138_OK="  ok       $H138_REL"
+H138_MISS="  MISSING  $H138_REL"
+h138_doctor() { out="$( cd "$H138" && bash scripts/doctor.sh 2>&1 )"; rc=$?; }
+
+assert_eq "HARNESS-138 AC-5: precondition: the fixture's procedure file is the one line \`# fixture procedure\`" same \
+  "$(if cmp -s "$H138_PF" <(printf '# fixture procedure\n'); then printf same; else printf 'differs: %s' "$(od -An -c "$H138_PF" 2>&1 | tr -s ' \n' ' ')"; fi)"
+
+# h138_present <label>   The control: the file is there and doctor says so.
+h138_present() {
+  h138_doctor
+  assert_eq "HARNESS-138 AC-5 control ($1): the ok line for the procedure file, exactly once" 1 \
+    "$(exact_lines "$H138_OK" "$out")"
+  assert_eq "HARNESS-138 AC-5 control ($1): no MISSING line naming the procedure file" 0 \
+    "$(exact_lines "$H138_MISS" "$out")"
+  assert_eq "HARNESS-138 AC-5 control ($1): doctor exits 0" 0 "$rc"
+}
+
+h138_present "before the file is moved"
+mv "$H138_PF" "$H138_PF.moved" 2>/dev/null
+h138_doctor
+assert_eq "HARNESS-138 AC-5: with the procedure file moved away, the MISSING line for it, exactly once" 1 \
+  "$(exact_lines "$H138_MISS" "$out")"
+assert_eq "HARNESS-138 AC-5: with the procedure file moved away, no ok line for it" 0 \
+  "$(exact_lines "$H138_OK" "$out")"
+assert_eq "HARNESS-138 AC-5: with the procedure file moved away, \`1 thing(s) missing.\` exactly once" 1 \
+  "$(exact_lines '1 thing(s) missing.' "$out")"
+assert_eq "HARNESS-138 AC-5: with the procedure file moved away, doctor exits 1" 1 "$rc"
+mv "$H138_PF.moved" "$H138_PF" 2>/dev/null
+h138_present "after the file is moved back"
+rm -rf "$H138"
 
 summary "doctor"

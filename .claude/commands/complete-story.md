@@ -2,35 +2,51 @@
 description: Drive one story from its current phase all the way to a merged-ready PR
 model: opus
 argument-hint: <story-id>
-allowed-tools: Bash(bash scripts/phase.sh:*), Bash(bash scripts/gates.sh:*), Bash(bash scripts/attest.sh check:*), Bash(bash scripts/check-boundaries.sh:*), Bash(bash scripts/selftest.sh:*), Bash(bash scripts/selftest-needed.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh --changed:*), Bash(bash scripts/ci-local.sh:*), Bash(bash scripts/task.sh:*), Bash(bash scripts/story.sh:*), Bash(git:*), Read, Grep, Glob, Edit, Write, Task
+allowed-tools: Bash(bash scripts/phase.sh:*), Bash(bash scripts/gates.sh:*), Bash(bash scripts/attest.sh check:*), Bash(bash scripts/attest.sh -- bash scripts/gates.sh:*), Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(bash scripts/check-boundaries.sh:*), Bash(bash scripts/selftest.sh:*), Bash(bash scripts/selftest-needed.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh --changed:*), Bash(bash scripts/ci-local.sh:*), Bash(bash scripts/task.sh:*), Bash(bash scripts/story.sh:*), Bash(bash scripts/run-status.sh:*), Bash(bash scripts/procedure.sh:*), Bash(git:*), Read, Grep, Glob, Edit, Write, Task
 ---
 
 Story: $1
 
 Current harness state:
 !`bash scripts/phase.sh show`
+!`bash scripts/procedure.sh $1 --parts phase,returns,rules`
 
 Act as the **lead-po** orchestrator and run this story through every phase to
 REVIEW without stopping for approval between phases. Follow exactly the same
 per-phase procedure as `/advance-story` — the phases, the dispatches, the
-verification and the rules are identical. The only difference is that you keep
-going. That includes how the story is read: never the whole file, but its
-frontmatter and the sections each phase needs, per `/advance-story`'s table,
-with `bash scripts/story.sh section $1 <name>`.
+verification and the rules are identical. That procedure's block for the
+current phase is printed above, and on entering each later phase, after
+`bash scripts/phase.sh set`, you read its block with
+`bash scripts/procedure.sh $1 --parts phase`. The only difference is that you
+keep going. That includes how the story is read: never the whole file, but its
+frontmatter and the sections each phase needs, per the table
+`bash scripts/procedure.sh $1 --parts head` prints, with
+`bash scripts/story.sh section $1 <name>`. A block not shown above is
+`bash scripts/procedure.sh $1 --parts <PHASE>` (on a return to RED, the
+test-developer brief is in `PLANNED`).
 
 Two steps in that procedure are ordered for a reason, and running without
 approval between phases is exactly when they get quietly reordered:
 
-- **RED and GREEN each end with `bash scripts/gates.sh --fast`.** Not for a
-  pass — in RED the test gates should be red — but to see whether the tests are
-  admissible to the gates that will judge them. The coverage gate runs the same
-  tests instrumented, which is slower than the test command and slower again on
-  CI. A suite can pass RED, pass GREEN, pass every local gate, and still fail a
-  required gate in CI on a timeout nobody measured.
-- **The subagent runs them; you check the record.** RED and GREEN run the test
-  command and `--fast` through `bash scripts/attest.sh --`. When a dispatch
+- **RED ends with `bash scripts/gates.sh --fast`; GREEN ends with the full
+  run, `bash scripts/attest.sh -- bash scripts/gates.sh`.** In RED not for a
+  pass — the test gates should be red — but to see whether the tests are
+  admissible to the gates that will judge them. In GREEN the full run is that
+  question and the verdict at once. The coverage gate runs the same tests
+  instrumented, which is slower than the test command and slower again on CI.
+  A suite can pass RED, pass GREEN, pass every local gate, and still fail a
+  required gate in CI on a timeout nobody measured. GATES runs the full gates
+  again only when `bash scripts/attest.sh check -- bash scripts/gates.sh` is
+  not `fresh` with `exit: 0` or the story's `## Gate results` shows no
+  passing run on that tree, after the deferred verifications and
+  `bash scripts/mutate.sh --check`.
+- **The subagent runs them; you check the record.** RED runs the test command
+  and `--fast` through `bash scripts/attest.sh --`; GREEN runs the full gate
+  run, and the test command unless a configured gate already runs it word for
+  word. When a dispatch
   returns, `bash scripts/attest.sh check -- <the same words>` says whether that
-  run was made on the tree as it is now. You run only `check`; run the command
+  run was made on the tree as it is now. For a dispatch's runs you run only
+  `check`, except the two runs GATES makes yours (below); run the command
   itself, directly, only when the answer is not `fresh`, and say in the story
   which it was; `fresh` says it ran
   here, not that it passed, so read `exit:`, `last:` and the log it names.
@@ -39,19 +55,24 @@ approval between phases is exactly when they get quietly reordered:
   its model read from `bash scripts/plan.sh models $1`, and goes on only on
   `Verdict: Ship.`; each finding carries a `Route` label that you follow and
   check with `bash scripts/classify.sh`, never choose, as step 1 of
-  advance-story's GATES → REVIEW says; a fix it asks for changes the tree, so
-  it comes before the self-test. `bash scripts/selftest-needed.sh` decides whether
+  advance-story's GATES → REVIEW says. `bash scripts/selftest-needed.sh` decides whether
   `SELFTEST_JOBS=4 bash scripts/selftest.sh --changed`, the suites the
   diff can break, runs at all - only when the diff touches a `harness`
-  path; on `skip` its line goes into `## Notes` and CI runs the self-test
-  on the PR - and when it runs, it runs detached and alone, while the story
-  is still at GATES. The full run, `SELFTEST_JOBS=4 bash scripts/selftest.sh`,
-  takes its place only in the three cases advance-story's step 2 names.
-  The full gates and the self-test each run in a `feature-developer`
-  dispatch on the GATES row that returns a verdict you check with
+  path; on `skip` its line goes into `## Notes` and the full self-test
+  still runs in CI, on the PR or, where the step is `selftest.sh --ci`, on
+  its schedule. When it runs, it is started before the review is dispatched
+  and runs detached beside the review, while the story is still at GATES;
+  a fix the review routes leaves it running and is dispatched at once, and
+  the runs that check it, `bash scripts/gates.sh` and then a new self-test,
+  start when the old self-test exits. The full run,
+  `SELFTEST_JOBS=4 bash scripts/selftest.sh`, takes its place only in the
+  three cases advance-story's step 2 names. You run the full gates and the
+  self-test yourself, each through `bash scripts/attest.sh --` with the Bash
+  tool's `run_in_background`, and check each with
   `bash scripts/attest.sh check` - for the self-test,
   `bash scripts/attest.sh check -- SELFTEST_JOBS=4 bash scripts/selftest.sh --changed`;
-  `bash scripts/check-boundaries.sh` stays your own run. Then it sets the phase before
+  a failing gate or suite goes to a `feature-developer` on the GATES row.
+  `bash scripts/check-boundaries.sh` is your own run too. Then it sets the phase before
   committing, runs `bash scripts/check-boundaries.sh`, and pushes and opens
   the PR. A suite the story never touched can fail on its change, and CI runs
   them all. `check-boundaries.sh` reads the phase out of the *committed*
