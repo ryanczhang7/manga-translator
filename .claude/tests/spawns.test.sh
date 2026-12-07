@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # HARNESS-025 - one phase-guard invocation spawns at most 27 processes.
+# (HARNESS-129 lowered that bound to 12 in place, and added the bounds for a
+# variable target, an allowed redirect and a Write, plus to_rel's AC-7.)
 #
 # A port of manga-translator MT-041 (73ae959) and its R-1 (5f5ff6d). Every
 # assertion of this story lives here, not in lib.test.sh or phase-guard.test.sh
@@ -134,12 +136,16 @@ assert_eq "instrument R-1: a word after '\\'' inside a value is not a command" "
 assert_eq "instrument R-1: an assignment alone spawns nothing" "0" "$(spawn_count "$_tally" TOTAL)"
 
 # ===========================================================================
-describe "HARNESS-025 AC-1  one guard invocation spawns at most 27 processes"
+describe "HARNESS-025 AC-1 / HARNESS-129 AC-1  one guard invocation spawns at most 12 processes"
 set_phase "$FIX" RED
 
 # The invocation AC-1 names, on the real hook. RED ON ARRIVAL - measured at
 # b6b4f27 (C-7): 46 in total, of which tr:space 7, tr:backslash 5, tr:quotes 4
-# and tr -d '\r' 1. The bound 27 is C-7's arithmetic, read out, not tuned here.
+# and tr -d '\r' 1. The bound was 27, C-7's arithmetic. HARNESS-129 lowered it
+# to 12 IN PLACE (its AC-1): the prototype's count, read out of that story
+# (C-6: settled), not tuned here - awk 4, git check-ignore 1, grep 3, sed 2,
+# sort 1, tr 1. Measured 24 on the tree HARNESS-129 started from (093edef), with
+# and without cwd. RED ON ARRIVAL for HARNESS-129: the two count assertions.
 spawn_trace "$FIX" Bash command 'echo hi > src/main.ts' "$WORK/ac1"
 _ac1="$(spawn_tally "$WORK/ac1")"
 
@@ -152,8 +158,8 @@ if [ "$(spawn_traced_calls "$WORK/ac1" classify)" -ge 1 ]; then
 else _bad "AC-1: the trace reached classify (instrument control)" "no classify call in the trace"; fi
 
 _n="$(spawn_count "$_ac1" TOTAL)"
-if [ "$_n" -le 27 ]; then _ok "AC-1: echo hi > src/main.ts spawns at most 27 external processes"
-else _bad "AC-1: echo hi > src/main.ts spawns at most 27 external processes" "spawned $_n
+if [ "$_n" -le 12 ]; then _ok "AC-1: echo hi > src/main.ts spawns at most 12 external processes"
+else _bad "AC-1: echo hi > src/main.ts spawns at most 12 external processes" "spawned $_n
 $(tally_detail "$_ac1")"; fi
 assert_eq "AC-1: no tr -d '[:space:]' is spawned"                 "0" "$(spawn_count "$_ac1" tr:space)"
 assert_eq "AC-1: no tr '\\134' '/' is spawned"                     "0" "$(spawn_count "$_ac1" tr:backslash)"
@@ -169,8 +175,8 @@ assert_contains "HARNESS-035 AC-6: with cwd, the traced invocation still denies 
   '"permissionDecision":"deny"' "$(cat "$WORK/h035.out")"
 _n="$(spawn_count "$_h035" TOTAL)"
 _n0="$(spawn_count "$_ac1" TOTAL)"
-if [ "$_n" -le 27 ]; then _ok "HARNESS-035 AC-6: with cwd in the input, echo hi > src/main.ts spawns at most 27"
-else _bad "HARNESS-035 AC-6: with cwd in the input, echo hi > src/main.ts spawns at most 27" "spawned $_n
+if [ "$_n" -le 12 ]; then _ok "HARNESS-035 AC-6: with cwd in the input, echo hi > src/main.ts spawns at most 12"
+else _bad "HARNESS-035 AC-6: with cwd in the input, echo hi > src/main.ts spawns at most 12" "spawned $_n
 $(tally_detail "$_h035")"; fi
 assert_eq "HARNESS-035 AC-6: and exactly as many as without it" "$_n0" "$_n"
 
@@ -439,5 +445,281 @@ if [ "$_c" -ne 1 ]; then
 elif [ "$_n" -le 26 ]; then _ok "AC-6: rm -rf fixtures spawns at most 26 external processes"
 else _bad "AC-6: rm -rf fixtures spawns at most 26 external processes" "spawned $_n
 $(tally_detail "$_h031")"; fi
+
+# ===========================================================================
+# HARNESS-128. A call that cannot write costs no process. Numbers READ OUT of
+# the story (C-7: settled), measured at PLANNED on main d495ae7 by this
+# instrument (C-8): Bash `git status` with a story active 8 (awk 3, cat,
+# dirname, grep, sed, sort), `Read` active 3 (awk, cat, dirname), Bash
+# `git status` idle 2 (cat, dirname); the same with `cwd` in the input. The
+# bound is 0 in every case. RED ON ARRIVAL: the counts, all of them. The
+# switched runs pass on arrival, because before GREEN there is no fast path for
+# HARNESS_GUARD_NO_FASTPATH=1 to skip: today every call parses.
+describe "HARNESS-128 AC-1  a Bash call that cannot write costs no process"
+
+FIXG="$(make_fixture)"; FIXTURES_MADE="$FIXTURES_MADE $FIXG"
+set_phase "$FIXG" RED
+H128_LOG="$FIXG/.claude/state/phase-guard-declined.log"
+
+# h128_payload <tool> <key> <value> [cwd]   The host's shape: `cwd` first when
+# given, then tool_name, then tool_input.
+h128_payload() {
+  local c=""
+  [ -n "${4:-}" ] && c="\"cwd\":\"$(json_str "$4")\","
+  printf '{%s"tool_name":"%s","tool_input":{"%s":"%s"}}' "$c" "$1" "$2" "$(json_str "$3")"
+}
+
+# h128_case <label> <trace> <payload> [NAME=value ...]   One traced run with
+# the decline log emptied first. Leaves the tally in _t.
+h128_case() {
+  local tf="$WORK/$2" payload="$3"
+  shift 3
+  : > "$H128_LOG"
+  spawn_trace_payload "$FIXG" "$payload" "$tf" "$@"
+  _t="$(spawn_tally "$tf")"
+}
+
+# h128_zero <label> <trace>   The whole of AC-1's observation for one run:
+# nothing printed, exit 0, an empty decline log, a trace that reached the hook,
+# and 0 external processes. The reached-the-hook check is the vacuity control
+# that holds after GREEN as well as before: load_state runs ahead of the Bash
+# branch (C-3), so a trace without it never executed the hook at all.
+h128_zero() {
+  local tf="$WORK/$2" n
+  assert_eq "$1: prints nothing" "" "$(cat "$tf.out")"
+  assert_eq "$1: exits 0" "0" "$(cat "$tf.rc")"
+  assert_eq "$1: leaves the decline log empty" "0" "$(wc -c < "$H128_LOG" | tr -d ' ')"
+  if [ "$(spawn_traced_calls "$tf" load_state)" -ge 1 ]; then
+    _ok "$1: the trace reached load_state (instrument control)"
+  else _bad "$1: the trace reached load_state (instrument control)" "no load_state call in the trace"; fi
+  n="$(spawn_count "$_t" TOTAL)"
+  if [ "$n" = 0 ]; then _ok "$1: spawns 0 external processes"
+  else _bad "$1: spawns 0 external processes" "spawned $n
+$(tally_detail "$_t")"; fi
+}
+
+# h128_atleast <label> <trace> <min>   The control: the parser ran.
+h128_atleast() {
+  local n
+  n="$(spawn_count "$_t" TOTAL)"
+  if [ "$n" -ge "$3" ]; then _ok "$1"
+  else _bad "$1" "spawned $n, wanted at least $3 - the trace did not reach the parser
+$(tally_detail "$_t")"; fi
+}
+
+h128_case "git status" ac1 "$(h128_payload Bash command 'git status')"
+h128_zero "AC-1: Bash git status, story active in RED" ac1
+h128_case "git status, cwd" ac1cwd "$(h128_payload Bash command 'git status' "$FIXG")"
+h128_zero "AC-1: Bash git status with cwd in the input, story active in RED" ac1cwd
+
+# The control, AC-1's own: the same call with the switch on parses, and the
+# parse costs processes (measured expectation 5 after GREEN; 8 today).
+h128_case "git status, switched" ac1sw "$(h128_payload Bash command 'git status')" HARNESS_GUARD_NO_FASTPATH=1
+assert_eq "AC-1 control: with HARNESS_GUARD_NO_FASTPATH=1, git status still prints nothing" "" "$(cat "$WORK/ac1sw.out")"
+h128_atleast "AC-1 control: with HARNESS_GUARD_NO_FASTPATH=1, git status spawns at least 4" ac1sw 4
+h128_case "git status, cwd, switched" ac1cwdsw "$(h128_payload Bash command 'git status' "$FIXG")" HARNESS_GUARD_NO_FASTPATH=1
+h128_atleast "AC-1 control: with cwd and HARNESS_GUARD_NO_FASTPATH=1, git status spawns at least 4" ac1cwdsw 4
+
+# ===========================================================================
+describe "HARNESS-128 AC-2  the preamble costs no process"
+
+# A tool the guard does not judge, story active. Its control is the
+# instrument's own block at the top of this suite (HARNESS-025 AC-3), which
+# runs first and counts one tr as one.
+h128_case "Read" ac2read "$(h128_payload Read file_path "$FIXG/src/main.ts")"
+h128_zero "AC-2: Read with a file_path, story active in RED" ac2read
+
+# No story active at all.
+set_phase "$FIXG" ""
+h128_case "git status, idle" ac2idle "$(h128_payload Bash command 'git status')"
+h128_zero "AC-2: Bash git status, no story active" ac2idle
+set_phase "$FIXG" RED
+
+# ===========================================================================
+describe "HARNESS-128 AC-5  the switch can only slow the guard"
+
+# Exactly `1` turns the early exit off; unset (AC-1 above), empty and `0` leave
+# it on. A verdict never moves with the switch: guard-equiv.test.sh AC-3.
+h128_case "git status, switch empty" ac5empty "$(h128_payload Bash command 'git status')" HARNESS_GUARD_NO_FASTPATH=
+h128_zero "AC-5: HARNESS_GUARD_NO_FASTPATH empty, git status" ac5empty
+h128_case "git status, switch 0" ac5zero "$(h128_payload Bash command 'git status')" HARNESS_GUARD_NO_FASTPATH=0
+h128_zero "AC-5: HARNESS_GUARD_NO_FASTPATH=0, git status" ac5zero
+h128_case "git status, switch 1" ac5one "$(h128_payload Bash command 'git status')" HARNESS_GUARD_NO_FASTPATH=1
+assert_eq "AC-5: HARNESS_GUARD_NO_FASTPATH=1, git status still exits 0" "0" "$(cat "$WORK/ac5one.rc")"
+h128_atleast "AC-5: HARNESS_GUARD_NO_FASTPATH=1 never takes the early exit - git status spawns at least 4" ac5one 4
+
+# ===========================================================================
+# HARNESS-129. A call that reaches the parser, and every Write, skips the
+# helpers whose answer is already known (Contract C-3). The bounds 17, 10, 4
+# and 2 are the prototype's counts, READ OUT of the story (C-6: settled), not
+# tuned here; AC-1's 12 is the in-place bound above. Measured on the tree this
+# story started from (093edef, Windows host, local), each the same with and
+# without cwd: the variable sed 24, the docs redirect 22, Write src/main.ts 7,
+# Write docs/x.md 6. RED ON ARRIVAL: the four count assertions per bound pair
+# (with and without cwd). Every verdict, log and classify control below passes
+# on arrival - they are what keeps a lower count from being bought by judging
+# less.
+describe "HARNESS-129 AC-2..AC-4  a parsed write and a Write cost what the prototype did"
+
+# h129_bound <label> <trace> <tool> <key> <value> <bound> <deny path | "">
+# One traced run per input shape - cwd absent, then cwd present - on FIXG in
+# RED, the decline log emptied first. Four assertions per shape:
+#   * the verdict: a denial that names <deny path> on the `path:` line, or, with
+#     an empty <deny path>, nothing printed at all
+#   * the decline log is left empty (AC-3's "logs nothing"; a decline is the
+#     guard giving up on a parse, which a cheaper guard must not start doing)
+#   * the trace reached classify (instrument control: an "at most" over a trace
+#     that never judged anything is satisfied by nothing happening)
+#   * the bound
+h129_bound() {
+  local label="$1" tf tally n shape c
+  for shape in "" cwd; do
+    tf="$WORK/h129-$2${shape:+-$shape}"
+    c=""; [ -n "$shape" ] && c="$FIXG"
+    : > "$H128_LOG"
+    GUARD_CWD="$c" spawn_trace "$FIXG" "$3" "$4" "$5" "$tf"
+    tally="$(spawn_tally "$tf")"
+    shape="${shape:+, cwd in the input}"
+    if [ -n "$7" ]; then
+      assert_contains "$label$shape: denies $7" \
+        "path:     $7\\n  category:" "$(cat "$tf.out")"
+    else
+      assert_eq "$label$shape: is allowed - prints nothing" "" "$(cat "$tf.out")"
+    fi
+    assert_eq "$label$shape: leaves the decline log empty" "0" "$(wc -c < "$H128_LOG" | tr -d ' ')"
+    if [ "$(spawn_traced_calls "$tf" classify)" -ge 1 ]; then
+      _ok "$label$shape: the trace reached classify (instrument control)"
+    else _bad "$label$shape: the trace reached classify (instrument control)" "no classify call in the trace"; fi
+    n="$(spawn_count "$tally" TOTAL)"
+    if [ "$n" -le "$6" ]; then _ok "$label$shape: spawns at most $6 external processes"
+    else _bad "$label$shape: spawns at most $6 external processes" "spawned $n
+$(tally_detail "$tally")"; fi
+  done
+}
+
+set_phase "$FIXG" RED
+# AC-2's own control is its verdict: this is the call that NEEDS
+# shell_assignments, and it is denied on the RESOLVED path, so a guard that
+# skipped the resolution declines `"$F"` and fails the first assertion rather
+# than passing a lower bound.
+h129_bound 'AC-2: F=src/main.ts; sed -i s/a/b/ "$F"' varsed Bash command \
+  'F=src/main.ts; sed -i s/a/b/ "$F"' 17 src/main.ts
+h129_bound "AC-3: echo hi > docs/x.md" docsredir Bash command 'echo hi > docs/x.md' 10 ""
+h129_bound "AC-4: Write src/main.ts" writesrc Write file_path 'src/main.ts' 4 src/main.ts
+h129_bound "AC-4: Write docs/x.md" writedocs Write file_path 'docs/x.md' 2 ""
+
+# ===========================================================================
+describe "HARNESS-129 AC-7  to_rel leaves the shell as it found it"
+
+# In-process, in THIS shell, with lib.sh as sourced above (against $FIX). Every
+# call is `to_rel ... > file`, never `$(to_rel ...)`: a command substitution is
+# a subshell, and a nocasematch it left on would vanish with it - the
+# assertion would pass over exactly the leak it exists to catch.
+#
+# Passes on arrival: today's to_rel folds case with `tr` in a subshell and
+# touches no shell option. It is earned at GATES by DV-3 (the restore removed,
+# the "still off" assertion must fail).
+_h129_root="$HARNESS_ROOT"
+_h129_up="$(printf '%s' "$_h129_root" | tr 'a-z' 'A-Z')"
+_h129_had_nocase=off; shopt -q nocasematch && _h129_had_nocase=on
+_h129_had_lcall="${LC_ALL-<unset>}"
+
+# h129_nocase   `on` or `off`: the shell's nocasematch now.
+h129_nocase() { if shopt -q nocasematch; then printf on; else printf off; fi; }
+# h129_case_a   Whether `case A in a)` matches in THIS shell now.
+h129_case_a() { case A in a) printf match ;; *) printf 'no match' ;; esac; }
+
+assert_eq "AC-7 precondition: the root spelled in upper case differs from its own spelling" \
+  "differs" "$([ "$_h129_up" != "$_h129_root" ] && printf differs || printf same)"
+
+# nocasematch OFF before the call, through each of to_rel's three returns.
+shopt -u nocasematch
+to_rel "$_h129_up/src/main.ts" > "$WORK/h129-tr"
+assert_eq "AC-7: to_rel on a path under the root spelled in upper case prints the repo-relative path" \
+  "src/main.ts" "$(cat "$WORK/h129-tr")"
+assert_eq "AC-7: after that call nocasematch is still off" "off" "$(h129_nocase)"
+assert_eq "AC-7: after that call a case test of A against the pattern a does not match" \
+  "no match" "$(h129_case_a)"
+to_rel "/h129-outside/src/main.ts" > "$WORK/h129-tr"
+assert_eq "AC-7 control: to_rel on a path outside the root prints nothing" "" "$(cat "$WORK/h129-tr")"
+assert_eq "AC-7: after the outside-the-root return nocasematch is still off" "off" "$(h129_nocase)"
+to_rel "$_h129_root-sib/src/main.ts" > "$WORK/h129-tr"
+assert_eq "AC-7 control: to_rel on a sibling whose name only extends the root's prints nothing" \
+  "" "$(cat "$WORK/h129-tr")"
+to_rel "src/x.ts" > "$WORK/h129-tr"
+assert_eq "AC-7: to_rel on a relative path prints it" "src/x.ts" "$(cat "$WORK/h129-tr")"
+assert_eq "AC-7: after the relative-path return nocasematch is still off" "off" "$(h129_nocase)"
+
+# nocasematch ON before the call: still on after, on each return.
+shopt -s nocasematch
+to_rel "$_h129_up/src/main.ts" > "$WORK/h129-tr"
+assert_eq "AC-7: with nocasematch on before, it is still on after a path under the root" "on" "$(h129_nocase)"
+to_rel "/h129-outside/src/main.ts" > "$WORK/h129-tr"
+assert_eq "AC-7: with nocasematch on before, it is still on after a path outside the root" "on" "$(h129_nocase)"
+to_rel "src/x.ts" > "$WORK/h129-tr"
+assert_eq "AC-7: with nocasematch on before, it is still on after a relative path" "on" "$(h129_nocase)"
+shopt -u nocasematch
+
+# The locale (C-3 step 7: restored on every return, as nocasematch is).
+unset LC_ALL
+to_rel "$_h129_up/src/main.ts" > "$WORK/h129-tr"
+assert_eq "C-3 step 7: LC_ALL unset before to_rel is still unset after" "<unset>" "${LC_ALL-<unset>}"
+LC_ALL=POSIX
+to_rel "$_h129_up/src/main.ts" > "$WORK/h129-tr"
+assert_eq "C-3 step 7: LC_ALL=POSIX before to_rel is still POSIX after" "POSIX" "${LC_ALL-<unset>}"
+
+# path_is_implausible switches LC_ALL to C for its two pattern tests and puts
+# the caller's back (C-3 step 9). The hook calls it in its main shell, so a
+# leak would stay for the rest of the run. In-process, not in `$( )`, for the
+# reason AC-7's header gives. An ASCII token, so the call gets past the early
+# returns to the restore. Story R-1, diff review round 1, finding 1.
+unset LC_ALL
+path_is_implausible "src/x.ts"
+assert_eq "C-3 step 9: LC_ALL unset before path_is_implausible is still unset after" "<unset>" "${LC_ALL-<unset>}"
+LC_ALL=POSIX
+path_is_implausible "src/x.ts"
+assert_eq "C-3 step 9: LC_ALL=POSIX before path_is_implausible is still POSIX after" "POSIX" "${LC_ALL-<unset>}"
+
+# to_rel folds A-Z and nothing else (C-3 step 7), as `tr 'A-Z' 'a-z'` did: a
+# root holding E-acute does not contain the e-acute spelling of the same path,
+# even in a locale where bash's nocasematch folds the pair. Story R-1, diff
+# review round 1, finding 2. The control is that the fold exists in the locale
+# chosen - without it the case would pass against any to_rel at all. The first
+# candidate whose control holds is used (C.UTF-8 exists on ubuntu-latest); on a
+# host with none, the three assertions are recorded as skipped, visibly, so the
+# count is the same on every host and the floor does not depend on one.
+_h129_Eac="$(printf '\303\211')"; _h129_eac="$(printf '\303\251')"
+_h129_utf=""
+for _h129_l in C.UTF-8 C.utf8 en_US.UTF-8; do
+  { LC_ALL=$_h129_l; } 2>/dev/null
+  shopt -s nocasematch
+  [[ "$_h129_eac" == "$_h129_Eac" ]] && _h129_utf=$_h129_l
+  shopt -u nocasematch
+  [ -n "$_h129_utf" ] && break
+done
+if [ -n "$_h129_utf" ]; then
+  LC_ALL=$_h129_utf
+  shopt -s nocasematch
+  assert_eq "C-3 step 7 control: under $_h129_utf bash's nocasematch folds E-acute and e-acute" \
+    "folds" "$([[ "$_h129_eac" == "$_h129_Eac" ]] && printf folds || printf 'does not fold')"
+  shopt -u nocasematch
+  HARNESS_ROOT="D:/H129-Tmp/$_h129_Eac"
+  to_rel "D:/h129-tmp/$_h129_eac/q" > "$WORK/h129-tr"
+  assert_eq "C-3 step 7: under $_h129_utf to_rel does not treat the e-acute spelling as under an E-acute root" \
+    "" "$(cat "$WORK/h129-tr")"
+  to_rel "D:/h129-tmp/$_h129_Eac/q" > "$WORK/h129-tr"
+  assert_eq "C-3 step 7: under $_h129_utf to_rel still folds A-Z beside the E-acute and prints the path" \
+    "q" "$(cat "$WORK/h129-tr")"
+  HARNESS_ROOT="$_h129_root"
+else
+  printf '    SKIP C-3 step 7 non-ASCII fold: no UTF-8 locale on this host folds E-acute and e-acute\n'
+  for _h129_l in control e-acute E-acute; do
+    assert_eq "C-3 step 7 ($_h129_l) skipped: no UTF-8 locale on this host" skipped skipped
+  done
+fi
+
+# Put the suite's own shell back as it was.
+if [ "$_h129_had_lcall" = "<unset>" ]; then unset LC_ALL; else LC_ALL="$_h129_had_lcall"; fi
+if [ "$_h129_had_nocase" = on ]; then shopt -s nocasematch; else shopt -u nocasematch; fi
 
 summary "spawns"

@@ -4,6 +4,21 @@ on:
   pull_request:
   push:
     branches: [main]
+    # A push that changes only docs/ - a story's DONE commit, an audit, a
+    # backlog entry - runs nothing here. No gate reads docs/: every `covers`
+    # line in project.conf names src/mangatl/** or packaging/**. Measured before
+    # this line (2026-12-07): about half of the push runs to main were
+    # docs-only DONE commits, each ~88 Windows job-minutes. A pull request is
+    # never filtered: its run is the one the merge relies on.
+    paths-ignore:
+      - 'docs/**'
+
+# `proven-tree.sh check` reads the pull request and its runs and artifacts;
+# nothing in this workflow writes to the repository.
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
 
 # A new push to a PR makes the run already going for it worthless, and on this
 # workflow that run is ~20 Windows minutes per job. Cancel it. Pushes to main
@@ -67,8 +82,51 @@ env:
 # PyInstaller's sake, where the self-test is ~21-27 min of process spawn
 # against ~31 s on Linux. Do not move them back.
 
+# A PUSH THAT A PULL REQUEST RUN ALREADY PROVED SKIPS THE FOUR WINDOWS JOBS
+# (HARNESS-127; the full contract is in agentic-dev-harness's gates.yml header
+# and scripts/proven-tree.sh). On a pull request `record` writes a marker named
+# for the merged tree, uploaded as an artifact. On a push to main `check`
+# answers `proven=true` only when exactly one merged pull request has the pushed
+# commit as its merge commit, an unexpired marker for this exact tree exists,
+# and a completed, successful pull_request run of this workflow names it. Any
+# other answer, and any error, is a full run; the script never fails the job.
+# A change under .github/, to pyproject.toml or uv.lock (manifests), or to
+# .python-version always runs in full, which also re-seeds the uv cache.
+#
+# What a skip gives up: the push run no longer re-samples main for flakiness or
+# runner drift. Decided 2026-12-07 with NO weekly full run of these jobs to buy
+# that back (it would be four Windows jobs every week); boundaries.yml's weekly
+# full self-test covers the harness side. The `proven` job is one Linux minute.
+#
+# `if: !cancelled() && ...` on each job: a job whose `needs` failed is skipped
+# unless its `if` uses a status function, so a failed `proven` job leaves the
+# output empty and every job runs.
 jobs:
+  proven:
+    runs-on: ubuntu-latest
+    outputs:
+      proven: ${{ steps.check.outputs.proven }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - id: record
+        run: bash scripts/proven-tree.sh record
+      - if: steps.record.outputs.name != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: ${{ steps.record.outputs.path }}
+          include-hidden-files: true   # the marker is under .claude/
+          retention-days: 7
+      - id: check
+        run: bash scripts/proven-tree.sh check
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   gates:
+    needs: proven
+    if: ${{ !cancelled() && needs.proven.outputs.proven != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -97,6 +155,8 @@ jobs:
           if-no-files-found: ignore
 
   unit:
+    needs: proven
+    if: ${{ !cancelled() && needs.proven.outputs.proven != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -116,6 +176,8 @@ jobs:
           if-no-files-found: ignore
 
   coverage:
+    needs: proven
+    if: ${{ !cancelled() && needs.proven.outputs.proven != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -135,6 +197,8 @@ jobs:
           if-no-files-found: ignore
 
   coverage-core:
+    needs: proven
+    if: ${{ !cancelled() && needs.proven.outputs.proven != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5

@@ -21,8 +21,10 @@ in here is ever committed; only this file and `.gitkeep` are tracked.
 | `plan-write.<pid>.md` | `scripts/plan.sh write` | `awk`, while it splices the section | yes |
 | `run.lock` | `scripts/gates.sh`, `scripts/selftest.sh` | `scripts/run-lock.sh`, in the next run | yes |
 | `run.lock.<pid>` | `scripts/run-lock.sh` | `ln`, while it takes the lock | yes |
+| `run.queued` | `scripts/run-queue.sh`, while a run waits in the machine-wide queue | `scripts/run-status.sh` | yes |
 | `selftest.<pid>/*.out` | `scripts/selftest.sh`, with `SELFTEST_JOBS` above 1 | `scripts/selftest.sh`, to print each suite in order | yes |
 | `check-boundaries/*` | `scripts/check-boundaries.sh` | nothing; scratch for a `git show` result | yes |
+| `proven-tree/proven-tree-*` | `scripts/proven-tree.sh record`, in a `pull_request` run | the workflow's upload step, which uploads it as the artifact of the same name | yes |
 
 ## The `Hand-editable` column is enforced
 
@@ -56,9 +58,12 @@ supported path. No `current-story.env` means no active story, which means the
 phase lock is off entirely.
 
 **`last-gate-run` — not hand-editable.** It is evidence. The Stop hook reads
-`RESULT=`, `FULL=` and this file's timestamp out of it to decide whether a phase's
-gate obligation was met, so writing `RESULT=pass` by hand forges precisely what
-law 3 exists to prevent. `bash scripts/gates.sh` is what writes it.
+`RESULT=`, `FULL=`, `TREE=` and this file's timestamp out of it to decide
+whether a phase's gate obligation was met, so writing `RESULT=pass` by hand
+forges precisely what law 3 exists to prevent. `TREE=` is the gate tree hash
+the run judged (`unavailable` without one): in GATES a `FULL=yes` stamp whose
+`TREE` is the tree as it is now stands, even when it was made in GREEN.
+`bash scripts/gates.sh` is what writes it.
 
 **`attest.log` — not hand-editable.** It is read as evidence: `bash
 scripts/attest.sh check` answers from it whether a subagent's verification run
@@ -144,6 +149,13 @@ live process, the next run refuses, and the refusal says to delete the file.
 It is `yes` because deleting it is that remedy. `run.lock.<pid>` is the record
 being written before `ln` puts it in place as `run.lock`, removed straight
 after; one left behind is safe to delete.
+
+`run.queued` says the run holding `run.lock` is waiting in the machine-wide
+queue below (HARNESS-120): its pid, since when it has waited, and its command,
+three TAB-separated lines. It is written as the run prints `run-queue: queued:`
+and removed when the run starts its work or is stopped. **One left behind means
+a waiter was killed outright**, and it is safe to delete. `scripts/run-status.sh`
+believes it only when its pid is the live pid `run.lock` records.
 
 **The machine-wide queue lock is not in this directory, and not in the table.**
 The table is this tree's own state files; the queue is one file per user per

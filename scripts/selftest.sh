@@ -7,6 +7,9 @@
 #   bash scripts/selftest.sh --changed [base-ref]
 #                                       the suites this branch's diff can break,
 #                                       as `selftest-needed.sh --suites` names them
+#   bash scripts/selftest.sh --ci       CI's step: on a pull request that changes
+#                                       no harness path, the tree guards and the
+#                                       project's own suites; otherwise every suite
 #   VERBOSE=1 bash scripts/selftest.sh  name every assertion, not just failures
 #   SELFTEST_JOBS=4 bash scripts/selftest.sh   up to 4 suites at once
 #
@@ -18,11 +21,17 @@
 # it and every suite before it have finished. Anything but a whole number of 1
 # or more is refused with exit 2 before anything runs. The self-test is
 # spawn-bound, and two spawn-heavy runs on one Windows machine is what hung
-# issue #97, so choose a value for a machine you know; CI leaves it unset.
+# issue #97, so choose a value for a machine you know. CI's `Harness self-test`
+# step sets SELFTEST_JOBS=4, the vCPU count of its runner (HARNESS-125), in a
+# step-level `env:`; its colour-forced step, and scripts/ci-local.sh's replay of
+# the workflow's `run:` lines, still leave it unset.
 # Measured once on the Windows/Git Bash host this was built on (HARNESS-036
 # DV-2, 2026-10-05): the full self-test took 1,135 s with it unset and 336 s
-# with SELFTEST_JOBS=4, with identical per-suite results. Suites start in suite
-# order, so the slowest one (phase-guard) still sets the floor.
+# with SELFTEST_JOBS=4, with identical per-suite results. Since HARNESS-125
+# suites start largest file first (`wc -c`, read once before the first start;
+# equal sizes keep suite order, an unreadable size counts as 0), so that the
+# longest suites do not start last and set the floor; output is still printed
+# in suite order. One at a time, suites start in suite order, as they always did.
 #
 # A parallel run that ends before its summary (HARNESS-090) - a signal, a fork
 # bash does not return from, an error in the scheduler - still prints, from the
@@ -65,6 +74,45 @@
 # the harness has to be trustworthy from the first story onwards.
 #
 # The project's own gates are a separate thing entirely: scripts/gates.sh.
+#
+# --- --ci (HARNESS-126) -------------------------------------------------------
+#
+# `--ci` is the only argument it takes; anything beside it is a usage error,
+# exit 2, before anything runs. It reads GITHUB_EVENT_NAME and GITHUB_BASE_REF,
+# which Actions sets on every run, and decides, first match wins:
+#
+#   not a pull_request (unset included: every local run, ci-local.sh's replay,
+#   schedule, workflow_dispatch, push)            the full run, silently
+#   GITHUB_BASE_REF empty, or selftest-needed.sh, check-sigpipe.sh or
+#   check-grep-count.sh not beside this script    the full run, one line why
+#   `selftest-needed.sh origin/$GITHUB_BASE_REF`, its stdout printed:
+#     exit 1 (skip)                               the skip path below
+#     exit 0 (run)                                the full run
+#     any other status                            the full run, one line why
+#
+# "The full run" is exactly `bash scripts/selftest.sh` with no argument - the
+# floors audit, the run lock, the machine queue, SELFTEST_JOBS, the same stdout
+# after the line above and the same exit status - because the argument is
+# cleared before any of them: scripts/run-lock.sh decides from the command
+# string whether a run queues, and it knows no `--ci`.
+#
+# The skip path takes no lock and audits nothing: check-sigpipe.sh, then
+# check-grep-count.sh, then, if any .claude/tests/project-*.test.sh exists,
+# this script again with those suite names (the several-name run, each named
+# suite's floor applied). All three run whatever the others returned; it exits
+# 0 only when all three succeeded.
+#
+# What it trusts, and the evidence. The upstream suites read only harness
+# paths: of the 62 direct reads of the tree scanned at d495ae7, 50 are harness
+# paths and 12 are fixture lines, and shipped-docs.test.sh pins the `docs/`
+# half. So a diff with no harness path cannot change what they see. One
+# exception: .claude/tests/gates.test.sh runs `gates.sh --audit` on the real
+# tree, whose cwd check reads project directories, and the workflow's own
+# `gates.sh --audit` step covers that read on every pull request. A
+# project's own suites may read anything, so they always run. That scan is a
+# snapshot: the scheduled full run is the only thing that catches a wrong
+# skip, which is why scripts/doctor.sh reports a workflow using `--ci` when no
+# workflow running the self-test has a `schedule:` trigger.
 #
 # --- assertion floors --------------------------------------------------------
 #
@@ -118,6 +166,18 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # suites a run selects is WANT, built below (HARNESS-094).
 ONLY=""
 [ "$#" -eq 1 ] && ONLY="$1"
+
+# --ci takes no other argument, and is no suite name to run beside others
+# (HARNESS-126 AC-5). `--changed` hands its arguments to selftest-needed.sh,
+# which refuses them itself.
+if [ "$#" -gt 1 ] && [ "$1" != --changed ]; then
+  for a in "$@"; do
+    [ "$a" = --ci ] || continue
+    printf 'usage: bash scripts/selftest.sh [suite ...] | --changed [base-ref] | --ci\n' >&2
+    printf 'usage: --ci takes no other argument, and cannot follow a suite name\n' >&2
+    exit 2
+  done
+fi
 
 # SELFTEST_JOBS, read before anything else so that a bad value is refused
 # before the floors audit, the lock and any suite (HARNESS-036 C-3). Unset and
@@ -304,6 +364,59 @@ selected() {
   return 1
 }
 
+# --- --ci (HARNESS-126 C-2, C-3) ---------------------------------------------
+# Decided before the floors audit and the lock. A full answer clears the
+# argument, so that everything below - the audit, run_lock_acquire's command
+# string and with it the machine queue - is the no-argument run's.
+if [ "$#" -eq 1 ] && [ "$1" = --ci ]; then
+  ci_skip=0
+  ci_base="${GITHUB_BASE_REF-}"
+  if [ "${GITHUB_EVENT_NAME-}" != pull_request ]; then
+    :
+  elif [ -z "$ci_base" ]; then
+    printf 'selftest: --ci %s GITHUB_BASE_REF is empty on a pull_request: running every suite\n' "$D"
+  else
+    ci_absent=""
+    for s in selftest-needed.sh check-sigpipe.sh check-grep-count.sh; do
+      [ -f "$ROOT/scripts/$s" ] && [ -r "$ROOT/scripts/$s" ] || ci_absent="${ci_absent:+$ci_absent, }scripts/$s"
+    done
+    if [ -n "$ci_absent" ]; then
+      printf 'selftest: --ci %s %s not found beside this script: running every suite\n' "$D" "$ci_absent"
+    else
+      ( cd "$ROOT" && bash scripts/selftest-needed.sh "origin/$ci_base" ); ci_rc=$?
+      case "$ci_rc" in
+        0) ;;
+        1) ci_skip=1 ;;
+        *) printf 'selftest: --ci %s selftest-needed.sh exited %s, so it is not a skip: running in full\n' "$D" "$ci_rc" ;;
+      esac
+    fi
+  fi
+
+  if [ "$ci_skip" = 1 ]; then
+    CI_PROJECT=()
+    for suite in "$TESTS_DIR"/project-*.test.sh; do
+      [ -e "$suite" ] || continue
+      name="${suite##*/}"; CI_PROJECT+=("${name%.test.sh}")
+    done
+    k="${#CI_PROJECT[@]}"
+    clause=""
+    [ "$k" -eq 0 ] || clause=" and $k project suite(s)"
+    printf 'selftest: --ci %s no harness path changed against origin/%s: running the tree guards%s, not the upstream suites\n' \
+      "$D" "$ci_base" "$clause"
+    ci_ok=1
+    ( cd "$ROOT" && bash scripts/check-sigpipe.sh ) || ci_ok=0
+    ( cd "$ROOT" && bash scripts/check-grep-count.sh ) || ci_ok=0
+    if [ "$k" -gt 0 ]; then
+      ( cd "$ROOT" && bash scripts/selftest.sh "${CI_PROJECT[@]}" ) || ci_ok=0
+    fi
+    [ "$ci_ok" = 1 ] || exit 1
+    printf 'selftest: --ci %s passed. The upstream suites were not run; they run on any pull request that changes a harness path, and in full on schedule.\n' "$D"
+    exit 0
+  fi
+  set --
+  ONLY=""
+fi
+
 if [ "${1-}" = --changed ]; then
   # stdout and stderr both captured without a temporary file, which no shipped
   # script may depend on: stderr streams into the outer capture through fd 3,
@@ -423,14 +536,14 @@ fi
 
 # --- the run lock (HARNESS-034) ----------------------------------------------
 # A self-test beside gates.sh, or beside another self-test, in one tree is how
-# issue #97 got a hang past 30 minutes that passed alone. Every run - full or
-# one suite - takes .claude/state/run.lock or refuses with 2 before any suite
-# runs; it never waits. After the floors audit, so a malformed floors file is
-# reported at once without contending for anything. Traps BEFORE the take, so
-# no signal strands a lock; trapped, TERM and INT wait for the running suite
-# rather than orphaning it. Suites inherit HARNESS_RUN_LOCK(_PID), which is
-# what lets a suite that runs this tree's own selftest.sh through - and what
-# a fixture tree, whose lock path differs, ignores.
+# issue #97 got a hang past 30 minutes that passed alone. Every run takes
+# .claude/state/run.lock or refuses with 2 before any suite runs; the run lock
+# is never waited on. A full run or --changed then waits in the machine-wide
+# queue, scripts/run-queue.sh, for any other such run on the machine, and
+# `bash scripts/run-status.sh` says which. After the floors audit. Traps BEFORE
+# the take, so no signal strands a lock; TERM and INT wait for the running
+# suite. Suites inherit HARNESS_RUN_LOCK(_PID), which lets a suite run this
+# tree's own selftest.sh through, and which a fixture tree's lock path ignores.
 #
 # One EXIT handler (HARNESS-036 C-4): with suites in the background the lock
 # may go only after the last of them has exited, so the handler waits for any
@@ -444,9 +557,13 @@ fi
 # it waits for, prints each started suite's block it can, names what is missing,
 # keeps the buffer directory if any block could not be printed, and exits
 # non-zero. It prints no summary. Every array element is read with a default.
-# It covers every suite start_suite was entered for - every index below
-# ${#PIDS[@]}, which start_suite extends as its first act - not only those
+# It covers every suite start_suite was entered for - every glob index whose
+# PIDS element is set, which start_suite does as its first act - not only those
 # `started` counts, because `started` moves only after start_suite returns.
+# Since suites start largest first (HARNESS-125 C-3), the started ones are not
+# a prefix of the glob order, so "started" is that set element, never an index
+# below ${#PIDS[@]}: bash counts set elements, and with indices 2 and 3 set it
+# is 2.
 # Its second statement ignores INT and TERM, so a second signal cannot end it
 # before it has printed and released the lock.
 BUF="$ROOT/.claude/state/selftest.$$"
@@ -458,7 +575,7 @@ STARTERR=() # by suite index; non-empty when that suite's start failed
 selftest_exit() {
   local st=$?
   trap '' INT TERM
-  local i=0 n="${#PIDS[@]}" pid name f kept=0 unreported="" never=""
+  local i=0 n="${NSUITES:-0}" pid name f kept=0 unreported="" never=""
   while [ "$i" -lt "$n" ]; do
     pid="${PIDS[$i]-}"
     if [ -n "$pid" ]; then
@@ -478,7 +595,9 @@ selftest_exit() {
   while [ "$i" -lt "$n" ]; do
     name="${NAMES[$i]-}"
     f="$BUF/$name.out"
-    if [ -n "${STARTERR[$i]-}" ]; then
+    if [ -z "${PIDS[$i]+set}" ]; then
+      never="${never:+$never }$name"
+    elif [ -n "${STARTERR[$i]-}" ]; then
       report_unstarted "$name" "${STARTERR[$i]}"
       printed=$((printed+1))
     elif [ -n "${RCS[$i]-}" ] && [ -f "$f" ] && [ -r "$f" ] && out="$(cat "$f" 2>/dev/null)"; then
@@ -489,11 +608,6 @@ selftest_exit() {
       unreported="${unreported:+$unreported }$name"
       kept=1
     fi
-    i=$((i+1))
-  done
-  i="$n"
-  while [ "$i" -lt "${NSUITES:-0}" ]; do
-    never="${never:+$never }${NAMES[$i]-}"
     i=$((i+1))
   done
   printf '\n'
@@ -589,9 +703,12 @@ suite_status() { wait "$1"; }
 # suite's stderr still goes into its `.out`.
 LASTPID=""
 start_suite() {
+  # Setting PIDS[index] is the first act: it is what the EXIT handler reads as
+  # "start_suite was entered for this suite" (HARNESS-125 C-3).
+  PIDS[$1]=""
   local i="$1" name rc pid first=""
   name="${NAMES[$i]}"
-  PIDS[$i]=""; RCS[$i]=""; STARTERR[$i]=""
+  RCS[$i]=""; STARTERR[$i]=""
   case " ${FAIL_START//[[:space:]]/ } " in
     *" $name "*)
       STARTERR[$i]="fork: simulated by SELFTEST_FAIL_START"
@@ -636,11 +753,13 @@ if [ "$JOBS" -lt 2 ] || [ "$NSUITES" -lt 2 ]; then
   done
 else
   # Concurrently (HARNESS-036 C-2). Up to $JOBS suites alive at once, started
-  # in glob order; a slot is refilled when ANY of them exits. bash 3.2 has no
-  # way to wait for whichever job ends first, so the running pids are polled
-  # with `kill -0` and a gone one's status is collected with suite_status.
-  # Printing is in glob order: a suite's block goes out as soon as it and every
-  # suite before it have finished.
+  # largest file first (HARNESS-125 C-1); a slot is refilled when ANY of them
+  # exits. bash 3.2 has no way to wait for whichever job ends first, so the
+  # running pids are polled with `kill -0` and a gone one's status is collected
+  # with suite_status. Printing is in glob order: a suite's block goes out as
+  # soon as it and every suite before it in glob order have finished or failed
+  # to start (C-2). NAMES, PIDS, RCS and STARTERR are indexed by glob position;
+  # ORDER holds the start order, as glob indices.
   mkdir -p "$BUF" 2>/dev/null || {
     printf "selftest: cannot create .claude/state/selftest.%s for the suites' output; nothing was run.\n" "$$" >&2
     exit 2
@@ -654,6 +773,45 @@ else
 $SUITES
 SUITE_LIST
 
+  # The sizes, read once and before the first start, by ONE `wc -c` over every
+  # selected file, never a process per suite. A file wc cannot read prints no
+  # line, so its size stays 0 and it starts last; that is not an error. wc's
+  # `total` line names no selected file and matches nothing.
+  SIZES=(); FILES=()
+  i=0
+  while [ "$i" -lt "$NSUITES" ]; do
+    FILES[$i]="${NAMES[$i]}.test.sh"; SIZES[$i]=0
+    i=$((i+1))
+  done
+  wc_out="$(cd "$TESTS_DIR" 2>/dev/null && wc -c -- "${FILES[@]}" 2>/dev/null)"
+  while IFS= read -r line; do
+    line="${line%$CR}"
+    trim "$line"; line="$TRIMMED"
+    size="${line%% *}"; file="${line#* }"
+    case "$size" in ''|*[!0-9]*) continue ;; esac
+    i=0
+    while [ "$i" -lt "$NSUITES" ]; do
+      [ "${FILES[$i]}" != "$file" ] || SIZES[$i]="$size"
+      i=$((i+1))
+    done
+  done <<WC_SIZES
+$wc_out
+WC_SIZES
+  # Largest first, by a stable insertion sort: a suite moves ahead only of a
+  # strictly smaller one, so equal sizes keep glob order.
+  ORDER=()
+  i=0
+  while [ "$i" -lt "$NSUITES" ]; do
+    j="${#ORDER[@]}"
+    while [ "$j" -gt 0 ] && [ "${SIZES[${ORDER[$((j-1))]}]}" -lt "${SIZES[$i]}" ]; do
+      ORDER[$j]="${ORDER[$((j-1))]}"
+      j=$((j-1))
+    done
+    ORDER[$j]="$i"
+    i=$((i+1))
+  done
+
+  # started counts positions of ORDER; printed counts glob indices.
   started=0; printed=0; running=0
   # Each `sleep` is a fork, so back off while nothing changes and start again
   # from the shortest interval whenever something does. The ceiling stays at
@@ -663,14 +821,14 @@ SUITE_LIST
   while [ "$printed" -lt "$NSUITES" ]; do
     changed=0
     while [ "$running" -lt "$JOBS" ] && [ "$started" -lt "$NSUITES" ]; do
-      if start_suite "$started"; then
+      if start_suite "${ORDER[$started]}"; then
         running=$((running+1))
       fi
       started=$((started+1))
     done
 
     i="$printed"
-    while [ "$i" -lt "$started" ]; do
+    while [ "$i" -lt "$NSUITES" ]; do
       if [ -n "${PIDS[$i]-}" ] && ! kill -0 "${PIDS[$i]}" 2>/dev/null; then
         suite_status "${PIDS[$i]}"; RCS[$i]=$?
         PIDS[$i]=""
@@ -679,7 +837,9 @@ SUITE_LIST
       i=$((i+1))
     done
 
-    while [ "$printed" -lt "$started" ]; do
+    # Stops at the first glob index with neither a collected status nor a start
+    # error, whether or not it has been started.
+    while [ "$printed" -lt "$NSUITES" ]; do
       name="${NAMES[$printed]}"
       if [ -n "${STARTERR[$printed]-}" ]; then
         report_unstarted "$name" "${STARTERR[$printed]}"

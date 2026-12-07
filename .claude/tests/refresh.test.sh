@@ -15,6 +15,9 @@
 # Every one of those is a step somebody has to get right by reading carefully,
 # which is the kind of requirement this repository does not otherwise accept
 # anywhere. So the steps became a script, and the script reports what it did.
+#
+# fixture-only: .claude/harness/VERSION .claude/tests/floors.conf CLAUDE.md .claude/harness/procedure.md
+#   writes its own upstream's and project's copies; never reads the real ones.
 
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
@@ -1326,5 +1329,85 @@ for e in cjs mjs tsx jsonc; do
              s = substr(s, i + length(e)) } }
          END { print n + 0 }' "$RS")"
 done
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-136 AC-7  the procedure file travels with the short command file"
+
+# /advance-story's procedure text moved out of the command file into
+# .claude/harness/procedure.md, an upstream-owned single file. A refresh that
+# replaced .claude/commands/ and did not deliver it would leave the project
+# with a command that prints `procedure.sh`'s missing-file line and no
+# procedure: an instruction lost with every gate green. The fixture is this
+# suite's own (fixture-only, above): an upstream that has the file, in two
+# versions, and ships the short command file beside it; the project has none.
+H136_P=".claude/harness/procedure.md"
+UP136="$WORK/up136"
+rm -rf "$UP136"; cp -R "$UP" "$UP136"
+printf -- '---\ndescription: Move one story forward by exactly one phase\n---\n\nStory: $1\n\nThe procedure for the phase this story is in:\n!`bash scripts/procedure.sh $1`\n' \
+  > "$UP136/.claude/commands/advance-story.md"
+printf 'Act as the **lead-po** orchestrator, one release ago.\n' > "$UP136/$H136_P"
+( cd "$UP136" && git add -A >/dev/null 2>&1 \
+    && git -c user.email=t@t -c user.name=t commit -qm "the procedure moves, one release ago" >/dev/null 2>&1 )
+H136_V1="$(cat "$UP136/$H136_P")"
+printf 'Act as the **lead-po** orchestrator.\n\n**PLANNED → RED.** The upstream procedure.\n' > "$UP136/$H136_P"
+( cd "$UP136" && git add -A >/dev/null 2>&1 \
+    && git -c user.email=t@t -c user.name=t commit -qm "the procedure, this release" >/dev/null 2>&1 )
+
+new_project
+out="$( cd "$PROJ" && bash "$REPO_ROOT/scripts/refresh-harness.sh" "$UP136" 2>&1 )"; rc=$?
+assert_eq "AC-7: a refresh from an upstream that has the procedure file exits 0" 0 "$rc"
+assert_eq "AC-7: the project, which had none, now has the procedure file, equal to upstream's" same \
+  "$(cmp -s "$UP136/$H136_P" "$PROJ/$H136_P" && echo same || echo "differs or absent")"
+assert_eq "AC-7: and it is REPLACED as an upstream-owned single file, once" 1 \
+  "$(whole_line_count "  REPLACED  $H136_P" "$out")"
+assert_eq "AC-7: beside the short command file it goes with" same \
+  "$(cmp -s "$UP136/.claude/commands/advance-story.md" "$PROJ/.claude/commands/advance-story.md" && echo same || echo differs)"
+
+# A project copy that differs from every upstream version is the project's
+# own change, and is named before it is overwritten, as rules.md is.
+new_project
+printf 'Act as the **lead-po** orchestrator.\n# a local edit this project made\n' > "$PROJ/$H136_P"
+( cd "$PROJ" && git add -A >/dev/null 2>&1 \
+    && git -c user.email=t@t -c user.name=t commit -qm "a local procedure edit" >/dev/null 2>&1 )
+out="$( cd "$PROJ" && bash "$REPO_ROOT/scripts/refresh-harness.sh" --dry-run "$UP136" 2>&1 )"
+assert_eq "AC-7: a project procedure file upstream never shipped is named LOCAL, once" 1 \
+  "$(local_line_count "$H136_P" "$out")"
+# The controls: being behind (the previous release's copy) and being current
+# are both silent. Without them, a check that names the file whenever it
+# exists passes the assertion above.
+new_project
+printf '%s\n' "$H136_V1" > "$PROJ/$H136_P"
+( cd "$PROJ" && git add -A >/dev/null 2>&1 \
+    && git -c user.email=t@t -c user.name=t commit -qm "last release's procedure" >/dev/null 2>&1 )
+out="$( cd "$PROJ" && bash "$REPO_ROOT/scripts/refresh-harness.sh" --dry-run "$UP136" 2>&1 )"
+assert_eq "AC-7 control: a project holding the previous release's procedure file is not named LOCAL" 0 \
+  "$(local_line_count "$H136_P" "$out")"
+new_project
+cp "$UP136/$H136_P" "$PROJ/$H136_P"
+( cd "$PROJ" && git add -A >/dev/null 2>&1 \
+    && git -c user.email=t@t -c user.name=t commit -qm "this release's procedure" >/dev/null 2>&1 )
+out="$( cd "$PROJ" && bash "$REPO_ROOT/scripts/refresh-harness.sh" --dry-run "$UP136" 2>&1 )"
+assert_eq "AC-7 control: a project holding upstream's own procedure file is not named LOCAL" 0 \
+  "$(local_line_count "$H136_P" "$out")"
+
+# THE CONTROL the criterion names: the same refresh with the path taken out
+# of the script's lists. Upstream ships that copy too, so the run does not
+# hand over to the real one (the hand-over compares the running script with
+# upstream's). It must leave the project with the short command file and no
+# procedure - which is what makes "the project has the file" above a fact
+# about the list and not about the fixture.
+assert_eq "AC-7 precondition: the script names the procedure file, so taking it out changes the script" yes \
+  "$([ "$(grep -cF "$H136_P" "$REPO_ROOT/scripts/refresh-harness.sh")" -ge 1 ] && echo yes || echo no)"
+UP136X="$WORK/up136x"
+rm -rf "$UP136X"; cp -R "$UP136" "$UP136X"
+awk -v p="$H136_P" '{ while ((k = index($0, p)) > 0) $0 = substr($0, 1, k - 1) substr($0, k + length(p)); print }' \
+  "$REPO_ROOT/scripts/refresh-harness.sh" > "$UP136X/scripts/refresh-harness.sh"
+( cd "$UP136X" && git add -A >/dev/null 2>&1 \
+    && git -c user.email=t@t -c user.name=t commit -qm "a script without the path" >/dev/null 2>&1 )
+new_project
+out="$( cd "$PROJ" && bash "$UP136X/scripts/refresh-harness.sh" "$UP136X" 2>&1 )"; rc=$?
+assert_eq "AC-7 control: the script without the path exits 0" 0 "$rc"
+assert_eq "AC-7 control: and leaves the project with the short command file and no procedure file" "short absent" \
+  "$(cmp -s "$UP136X/.claude/commands/advance-story.md" "$PROJ/.claude/commands/advance-story.md" && printf short || printf other) $([ -e "$PROJ/$H136_P" ] && printf present || printf absent)"
 
 summary "refresh"

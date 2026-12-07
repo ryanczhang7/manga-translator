@@ -9,6 +9,7 @@
 #   bash scripts/gates.sh --fast           every gate not marked `slow`  (not recorded)
 #   bash scripts/gates.sh --skip integration   every gate a full run would run, but that one  (not recorded)
 #   bash scripts/gates.sh --audit          check the manifest itself, run nothing
+#   bash scripts/gates.sh --separately     every gate runs its own command, `repeated-by` lines or not
 #
 # The gate NAMES are stable across every project ("the coverage gate"); the
 # COMMANDS behind them are per-stack. That indirection is what lets the same
@@ -55,6 +56,15 @@
 # is allowed, so the run is never recorded, and its summary names what it left
 # out. --list marks each gate it names; --audit refuses an unknown one.
 #
+# `repeated-by | unit | coverage` says coverage's command is unit's command
+# with more arguments, the same evidence regex and the same floor. In a run
+# holding both, unit's turn follows coverage's; when coverage ran and passed,
+# unit's command is not run and unit is reported `PASS ... (not run separately:
+# ...)` with coverage's count. When coverage did not pass, unit runs its own
+# command as before, so `coverage` failing and `unit` passing still points at
+# the instrumented run. --audit refuses a line it cannot judge a repeat.
+# --separately, or --gate unit, runs unit's own command regardless.
+#
 # A full run writes its own summary into the story's ## Gate results, stamped
 # with the commit and a hash of the code it ran against. Nobody pastes it.
 
@@ -95,7 +105,7 @@ BOOTSTRAPPED="${BOOTSTRAPPED#*=}"; BOOTSTRAPPED="${BOOTSTRAPPED//[[:space:]]/}"
 [ -z "$BOOTSTRAPPED" ] && BOOTSTRAPPED=no
 
 RUN_LOCK_SELF="scripts/gates.sh${*:+ $*}"   # what the run lock records; the loop below shifts $@ away
-ONLY=""; REQUIRED_ONLY=0; LIST=0; AUDIT=0; STORY=""; FAST=0; SKIPS=""; NL=$'\n'
+ONLY=""; REQUIRED_ONLY=0; LIST=0; AUDIT=0; STORY=""; FAST=0; SEPARATELY=0; SKIPS=""; NL=$'\n'
 while [ $# -gt 0 ]; do
   case "$1" in
     --list) LIST=1 ;;
@@ -103,9 +113,10 @@ while [ $# -gt 0 ]; do
     --skip) shift; [ -n "${1:-}" ] || { printf 'error: --skip needs a gate id; see --list\n' >&2; exit 2; }; SKIPS="$SKIPS$NL$1" ;;
     --required) REQUIRED_ONLY=1 ;;
     --fast) FAST=1 ;;
+    --separately) SEPARATELY=1 ;;
     --audit) AUDIT=1 ;;
     --story) shift; STORY="${1:-}"; valid_story_id "$STORY" || { printf "error: story id '%s' is not one path component: an id is letters, digits, '.', '_' or '-', and starts with a letter or digit\n" "$STORY" >&2; exit 2; } ;;
-    -h|--help) sed -n '2,59p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,69p' "$0"; exit 0 ;;
     *) printf 'unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
   shift
@@ -165,6 +176,7 @@ ESC=$(printf '\033')
 # Read up front, so that --gate <id> still finds its own lines. Stored as
 # "<id><TAB><value>" lines; no associative arrays, for bash 3.2.
 EVIDENCE=""; WAIVERS=""; FLOORS=""; SLOWS=""; ONDEMANDS=""; CIFACTORS=""; COVERS=""; BLOCKEDWHEN=""; SKIPPEDWHEN=""; KEEPWHEN=""; NOCOUNTS=""; GATE_IDS=""
+REPEATEDBY=""; GATE_CMDS=""; GATE_CWDS=""   # the last two only for judging a `repeated-by` line
 GATE_REQ=""   # "<id><TAB>required|optional" per gate, after any story escalation
 while IFS= read -r line; do
   line="${line%%$'\r'}"
@@ -178,8 +190,15 @@ while IFS= read -r line; do
   # other tables: a misspelt `evidence` id makes its gate report "no evidence
   # line", and a misspelt `floor` id fails the audit outright, but a misspelt
   # `slow` id is silent - the gate it meant to exclude simply stays in --fast.
-  [ "$kind" = "gate" ] && { GATE_IDS="$GATE_IDS $tid"; continue; }
-  case "$kind" in evidence|waiver|floor|slow|ondemand|ci-factor|covers|blocked-when|skipped-when|keep-when|no-count) ;; *) continue ;; esac
+  if [ "$kind" = "gate" ]; then
+    GATE_IDS="$GATE_IDS $tid"
+    field 4 "$line" tval; [ -n "$tval" ] || tval="."
+    GATE_CWDS="$GATE_CWDS$tid$TAB$tval$NL"
+    rest 5 "$line" tval
+    GATE_CMDS="$GATE_CMDS$tid$TAB$tval$NL"
+    continue
+  fi
+  case "$kind" in evidence|waiver|floor|slow|ondemand|ci-factor|covers|blocked-when|skipped-when|keep-when|no-count|repeated-by) ;; *) continue ;; esac
   # rest, not field, so that a regex containing `|` (alternation) survives.
   rest 3 "$line" tval
   [ -n "$tid" ] || continue
@@ -205,6 +224,8 @@ while IFS= read -r line; do
     keep-when) KEEPWHEN="$KEEPWHEN$tid$TAB$tval
 " ;;
     no-count) NOCOUNTS="$NOCOUNTS$tid$TAB$tval
+" ;;
+    repeated-by) REPEATEDBY="$REPEATEDBY$tid$TAB$tval
 " ;;
   esac
 done < "$CONF"
@@ -273,14 +294,14 @@ if [ "$LIST" = 0 ] && [ "$AUDIT" = 0 ] && [ -f "$ROOT/scripts/mutate.sh" ]; then
   fi
 fi
 
-# THE RUN LOCK (HARNESS-034). Two harness runs in one tree - this and a
-# self-test, or two of either - starve each other: issue #97 measured a hang
-# past 30 minutes that passed alone. scripts/run-lock.sh takes
-# .claude/state/run.lock or refuses with 2, before any gate runs and before
-# last-gate-run is written; it never waits. --list and --audit read the
-# manifest, not the tree, and keep working beside a run in flight. The traps go
-# in BEFORE the take, so no signal can strand a lock; trapped, a TERM or INT
-# waits for the running gate command instead of orphaning it, and EXIT releases.
+# THE RUN LOCK (HARNESS-034). Two harness runs in one tree starve each other
+# (issue #97: a hang past 30 minutes that passed alone). scripts/run-lock.sh
+# takes .claude/state/run.lock or refuses with 2 before any gate runs or
+# last-gate-run is written; the run lock is never waited on. A full run then
+# waits in the machine-wide queue, scripts/run-queue.sh, for any other such
+# run on the machine; `bash scripts/run-status.sh` says which. --list and
+# --audit skip both. Traps go in BEFORE the take, so no signal strands a lock;
+# a trapped TERM or INT waits for the running gate command; EXIT releases.
 if [ "$LIST" = 0 ] && [ "$AUDIT" = 0 ]; then
   . "$ROOT/scripts/run-lock.sh" || { printf 'run-lock: scripts/run-lock.sh is missing; nothing was run.\n' >&2; exit 2; }
   trap run_lock_release EXIT
@@ -310,6 +331,58 @@ table_get() {
   done <<< "$2"
   printf -v "$1" %s ""
   return 1
+}
+
+# rb_judge <id>   Judges the `repeated-by` line of gate <id> (HARNESS-137).
+# Sets RB_P to the gate that repeats it ('' when <id> has no line) and RB_WHY
+# to why the manifest cannot support the line ('' when it can): the first
+# reason that applies, in the story's order. Builtins only, so judging a
+# manifest starts no process. What it cannot check is that the added arguments
+# only observe: `--coverage -t one_test` passes every rule here.
+rb_judge() {
+  local s="$1" rid rp n=0 p1="" p2="" q sc pc scwd pcwd se pe sf pf
+  RB_P=""; RB_WHY=""
+  while IFS="$TAB" read -r rid rp; do
+    [ -n "$rid" ] && [ "$rid" = "$s" ] || continue
+    n=$((n+1)); [ "$n" = 1 ] && p1="$rp"; [ "$n" = 2 ] && p2="$rp"
+  done <<< "$REPEATEDBY"
+  [ "$n" -gt 0 ] || return 0
+  RB_P="$p1"
+  if [ "$n" -gt 1 ]; then RB_WHY="repeated-by is declared twice for this gate ($p1 and $p2); keep one"; return 0; fi
+  if [ "$p1" = "$s" ]; then RB_WHY="repeated-by names the gate itself"; return 0; fi
+  case " $GATE_IDS " in
+    *" $p1 "*) [ -n "$p1" ] || { RB_WHY="repeated-by names no configured gate: $p1"; return 0; } ;;
+    *) RB_WHY="repeated-by names no configured gate: $p1"; return 0 ;;
+  esac
+  if table_get q "$REPEATEDBY" "$p1"; then
+    RB_WHY="repeated-by $p1, but $p1 is itself repeated-by $q: a chain is not followed"; return 0
+  fi
+  table_get sc "$GATE_CMDS" "$s"; table_get pc "$GATE_CMDS" "$p1"
+  if [ -z "$sc" ] || [ -z "$pc" ]; then RB_WHY="repeated-by $p1, but one of the two has no command"; return 0; fi
+  table_get scwd "$GATE_CWDS" "$s"; table_get pcwd "$GATE_CWDS" "$p1"
+  if [ "$scwd" != "$pcwd" ]; then
+    RB_WHY="repeated-by $p1, but the two run in different directories ($scwd and $pcwd)"; return 0
+  fi
+  # The space is what makes `pytest tests2` not a repeat of `pytest tests`.
+  case "$pc" in
+    "$sc "?*) ;;
+    *) RB_WHY="repeated-by $p1, but $p1's command is not this gate's command followed by more arguments"; return 0 ;;
+  esac
+  # `C | tee log` plus arguments adds them to tee, and `C --x || true` cannot
+  # fail. S's command is a prefix of P's, so P's covers both. Quotes are fine.
+  case "$pc" in
+    *'|'*|*'&'*|*';'*|*'<'*|*'>'*|*'('*|*')'*|*'$'*|*'`'*)
+      RB_WHY="repeated-by $p1, but $p1's command contains a shell operator: only a plain command with more arguments can be judged a repeat"; return 0 ;;
+  esac
+  # P's count is reported as S's, so it must be the same measurement against
+  # the same minimum.
+  table_get se "$EVIDENCE" "$s"; table_get pe "$EVIDENCE" "$p1"
+  if [ -z "$se" ] || [ "$se" = "-" ] || [ -z "$pe" ] || [ "$pe" = "-" ] || [ "$se" != "$pe" ]; then
+    RB_WHY="repeated-by $p1, but the two do not share one evidence regex"; return 0
+  fi
+  table_get sf "$FLOORS" "$s"; table_get pf "$FLOORS" "$p1"
+  if [ "$sf" != "$pf" ]; then RB_WHY="repeated-by $p1, but the two do not have the same floor"; return 0; fi
+  return 0
 }
 
 # A gate's log as the regex should see it: no ANSI colour, no CR.
@@ -443,7 +516,7 @@ record_in_story() { # <story-file> <result-text> <summary-lines>
   pn="${prev//[!0-9]/}"; cn="${RUN_STARTED_AT//[!0-9]/}"
   if [ -n "$pn" ] && [ "${#pn}" = "${#cn}" ] && [ "$pn" -gt "$cn" ]; then RECORD_SKIPPED="$prev"; return 1; fi
   commit="$(commit_with_note)"
-  tree="$(gate_tree_hash)"
+  tree="$RUN_TREE"
   block="$(printf '%s\n' \
     "$GATE_MARKER" \
     "" \
@@ -493,7 +566,51 @@ if [ -n "${GATES_FAULT_LOSE:-}" ] && [ "$LIST" = 0 ] && [ "$AUDIT" = 0 ]; then
   printf 'note: GATES_FAULT_LOSE is set; this run will lose: %s\n' "$GATES_FAULT_LOSE"
 fi
 
-while IFS= read -r line; do
+# `repeated-by` (HARNESS-137). A run takes S's turn directly after P's when S
+# is declared above P, so that P's verdict is known at S's turn; S's gate line
+# is held back until P's has been read. --list and --audit keep manifest order,
+# and so does --separately, which runs every gate's own command in its place.
+# RB_ANY says the manifest holds at least one valid line. GATE_PASSED holds
+# "<id><TAB><observed/floor text>" for each gate whose command ran this run and
+# passed; GATE_NOTPASSED the ids whose command ran and did not.
+DEFER=""; RB_ANY=0; held=""; GATE_PASSED=""; GATE_NOTPASSED=" "
+if [ -n "$REPEATEDBY" ] && [ "$LIST" = 0 ] && [ "$AUDIT" = 0 ]; then
+  while IFS="$TAB" read -r rid _; do
+    [ -n "$rid" ] || continue
+    case " $GATE_IDS " in *" $rid "*) ;; *) continue ;; esac
+    rb_judge "$rid"
+    [ -n "$RB_P" ] && [ -z "$RB_WHY" ] || continue
+    RB_ANY=1
+    [ "$SEPARATELY" = 0 ] || continue
+    before_p="${GATE_IDS%%" $RB_P "*}"; before_p="${before_p%" $RB_P"}"
+    case "$before_p " in *" $rid "*) DEFER="$DEFER$rid$TAB$RB_P$NL" ;; esac
+  done <<< "$REPEATEDBY"
+fi
+
+while IFS= read -r rawline; do
+# One manifest line is usually one turn. A gate line DEFER names is held back
+# and taken after its repeating gate's line, in the same turn; the body below
+# is the gate loop as it always was, unindented to keep its history readable.
+turn=("$rawline")
+if [ -n "$DEFER" ]; then
+  line="${rawline%%$'\r'}"
+  case "$line" in
+    *'|'*)
+      field 1 "$line" kind
+      if [ "$kind" = gate ]; then
+        field 2 "$line" id
+        if table_get dp "$DEFER" "$id"; then held="$held$id$TAB$rawline$NL"; continue; fi
+        hold_rest=""
+        while IFS="$TAB" read -r hid hline; do
+          [ -n "$hid" ] || continue
+          table_get dp "$DEFER" "$hid"
+          if [ "$dp" = "$id" ]; then turn+=("$hline"); else hold_rest="$hold_rest$hid$TAB$hline$NL"; fi
+        done <<< "$held"
+        held="$hold_rest"
+      fi ;;
+  esac
+fi
+for line in "${turn[@]}"; do
   line="${line%%$'\r'}"
   trim "$line" tline
   case "$tline" in ''|'#'*) continue ;; esac
@@ -634,6 +751,8 @@ while IFS= read -r line; do
     while IFS="$TAB" read -r wid wpat; do
       [ "$wid" = "$id" ] && printf '%-12s %-9s %-6s keep-when: %s\n' "" "" "" "$wpat"
     done <<< "$KEEPWHEN"
+    table_get lrb "$REPEATEDBY" "$id" \
+      && printf '%-12s %-9s %-6s repeated-by: %s (not run separately when %s runs and passes)\n' "" "" "" "$lrb" "$lrb"
     [ "$is_slow" = 0 ] && printf '%-12s %-9s %-6s slow:     %s (left out of --fast)\n' "" "" "" "${slowwhy:-no reason given}"
     [ "$is_ondemand" = 0 ] && printf '%-12s %-9s %-6s on-request: %s (run with --gate %s)\n' "" "" "" "${ondwhy:-no reason given}" "$id"
     [ -n "$escalated" ] && printf '%-12s %-9s %-6s optional for the repo,%s\n' "" "" "" "$escalated"
@@ -732,6 +851,18 @@ while IFS= read -r line; do
     fails=$((fails+1)); continue
   fi
 
+  # A `repeated-by` line the manifest cannot support is refused like a broken
+  # floor: the gate's command is not run, and the run goes on to the others.
+  rb_judge "$id"
+  if [ -n "$RB_WHY" ]; then
+    if [ "$AUDIT" = 1 ]; then
+      printf 'FAIL %-12s %s\n' "$id" "$RB_WHY"
+    else
+      results="$results\nFAIL         $id ($RB_WHY)"
+    fi
+    fails=$((fails+1)); continue
+  fi
+
   if [ "$AUDIT" = 1 ]; then
     if [ -z "$cmd" ]; then
       if [ "$req" = "required" ] && [ "$BOOTSTRAPPED" = "yes" ]; then
@@ -754,6 +885,7 @@ while IFS= read -r line; do
       printf 'ok   %-12s evidence: %s\n' "$id" "$exp"
     fi
     [ -n "$floor" ]  && printf '     %-12s floor:  %s\n' "" "$floor"
+    [ -n "$RB_P" ] && printf '     %-12s repeated-by: %s\n' "" "$RB_P"
     [ -n "$skippat" ] && printf '     %-12s skipped-when: %s\n' "" "$skippat"
     [ -n "$cifactor" ] && printf '     %-12s ci-factor: %s\n' "" "$cifactor"
     [ "$is_nocount" = 0 ] && printf '     %-12s no-count: %s (reports `observed -`; no floor possible)\n' "" "$nocountwhy"
@@ -772,6 +904,22 @@ while IFS= read -r line; do
       unconfigured=$((unconfigured+1))
     fi
     continue
+  fi
+
+  # `repeated-by`: when the gate that repeats this one ran in this run and
+  # passed, its pass stands for this gate's, and this command is not run. Not
+  # counted in `ran`; the log says why it holds no output.
+  if [ -n "$RB_P" ] && [ "$SEPARATELY" = 0 ]; then
+    if table_get rbseen "$GATE_PASSED" "$RB_P"; then
+      printf '\n=== gate: %s (%s%s) ===\n' "$id" "$req" "$escalated"
+      rbnote="not run separately: $RB_P repeats this command and passed"
+      printf '%s\n' "$rbnote"; printf '%s\n' "$rbnote" > "$LOGDIR/$id.log"
+      results="$results\nPASS         $id (not run separately: $RB_P repeats it and passed$rbseen)"
+      continue
+    fi
+    case "$GATE_NOTPASSED" in
+      *" $RB_P "*) printf '\n%s did not pass, so %s runs separately\n' "$RB_P" "$id" ;;
+    esac
   fi
 
   printf '\n=== gate: %s (%s%s) ===\n%s\n' "$id" "$req" "$escalated" "$cmd"
@@ -837,6 +985,7 @@ while IFS= read -r line; do
       seen=""
       [ -n "$observed" ] && seen=", observed $observed"
       [ -n "$observed" ] && [ -n "$floor" ] && seen=", observed $observed, floor $floor"
+      GATE_PASSED="$GATE_PASSED$id$TAB$seen$NL"
       if [ -n "$waiver" ]; then
         results="$results\nPASS         $id (${dur}s$seen) -- waiver no longer needed, remove it: $waiver"
       elif [ "$exp" = "<none>" ] && [ "$BOOTSTRAPPED" = "yes" ] && [ "$req" = "required" ]; then
@@ -893,6 +1042,7 @@ while IFS= read -r line; do
   # run that did not pass, stamped, in <id>.failed.log: one per gate, replaced
   # whole, never removed. Not added to $results: the gate record is unchanged.
   if [ "$outcome" != pass ]; then
+    GATE_NOTPASSED="$GATE_NOTPASSED$id "
     # Computed inside the group, after the redirection has opened the file, as
     # they always were; kept in variables so the signature log below carries
     # the very same stamp.
@@ -910,6 +1060,7 @@ while IFS= read -r line; do
     printf 'failing log kept: .claude/state/gate-logs/%s.failed.log\n' "$id"
     keep_for_signature
   fi
+done
 done < "$CONF"
 
 [ "$LIST" = 1 ] && exit 0
@@ -1012,6 +1163,15 @@ if [ "$AUDIT" = 1 ]; then
     esac
     [ -n "$cglob" ] || { printf 'FAIL %-12s a `covers` line has no glob\n' "$cid"; fails=$((fails+1)); }
   done <<< "$COVERS"
+  # A `repeated-by` line whose first id names no gate saves nothing, silently.
+  # Its second id is judged under the gate the line names (rb_judge).
+  while IFS="$TAB" read -r rid _; do
+    [ -n "$rid" ] || continue
+    case " $GATE_IDS " in
+      *" $rid "*) ;;
+      *) printf 'FAIL %-12s a `repeated-by` line names no configured gate\n' "$rid"; fails=$((fails+1)) ;;
+    esac
+  done <<< "$REPEATEDBY"
   if [ -z "$COVERS" ]; then
     printf 'note         no `covers` lines: gates.sh cannot tell whether a story'"'"'s changed source\n'
     printf '             paths are exercised by any required gate. Add one per gate, e.g.\n'
@@ -1227,20 +1387,27 @@ if [ "$FULLRUN" = yes ] && [ "$untracked_n" -gt 0 ] && [ -n "$STORY" ] && [ -f "
   REFUSED_WHY="$untracked_n untracked gated file(s) are not in the tree this run would stamp; stage them (git add) or exclude them (.git/info/exclude) or move them, then run again"
 fi
 
+# TREE is the hash of the tree this run judged, computed once here and reused by
+# record_in_story, so the stamp and the record cannot disagree. The Stop hook
+# reads it in GATES (HARNESS-134): a full run on the tree as it is now stands,
+# whenever it was made. No repository, no hash: TREE=unavailable.
+RUN_TREE="$(gate_tree_hash 2>/dev/null)"
+[ -n "$RUN_TREE" ] || RUN_TREE=unavailable
+
 if [ "$fails" -gt 0 ]; then
   result="fail ($fails required gate(s) failed$([ "$blocked" -gt 0 ] && printf ', %d blocked' "$blocked"))"
-  printf 'RESULT=fail\nWHEN=%s\nFULL=%s\nBLOCKED=%d\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$FULLRUN" "$blocked" > "$STAMP"
+  printf 'RESULT=fail\nWHEN=%s\nFULL=%s\nBLOCKED=%d\nTREE=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$FULLRUN" "$blocked" "$RUN_TREE" > "$STAMP"
 elif [ "$blocked" -gt 0 ]; then
   # Not a pass and not a failure: the machine refused to run a required gate,
   # so the story has no verdict on it and needs one from somewhere else.
   result="blocked ($blocked required gate(s) could not run; $ran ran, $unconfigured unconfigured, $known known)"
-  printf 'RESULT=blocked\nWHEN=%s\nFULL=%s\nBLOCKED=%d\nRAN=%d\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$FULLRUN" "$blocked" "$ran" > "$STAMP"
+  printf 'RESULT=blocked\nWHEN=%s\nFULL=%s\nBLOCKED=%d\nRAN=%d\nTREE=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$FULLRUN" "$blocked" "$ran" "$RUN_TREE" > "$STAMP"
 else
   result="pass ($ran ran, $unconfigured unconfigured, $known known)"
-  printf 'RESULT=pass\nWHEN=%s\nFULL=%s\nRAN=%d\nUNCONFIGURED=%d\nNOEVIDENCE=%d\nKNOWN=%d\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$FULLRUN" "$ran" "$unconfigured" "$noevidence" "$known" > "$STAMP"
+  printf 'RESULT=pass\nWHEN=%s\nFULL=%s\nRAN=%d\nUNCONFIGURED=%d\nNOEVIDENCE=%d\nKNOWN=%d\nTREE=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$FULLRUN" "$ran" "$unconfigured" "$noevidence" "$known" "$RUN_TREE" > "$STAMP"
 fi
 
 if [ "$FAST" = 1 ]; then
@@ -1253,6 +1420,7 @@ if [ "$FAST" = 1 ]; then
   fi
   printf 'This is a subset, not a verdict. The full run before REVIEW is what judges the story.\n'
 fi
+[ "$SEPARATELY" = 1 ] && [ "$RB_ANY" = 1 ] && printf '\n--separately: every gate ran its own command\n'
 if [ -n "$SKIPS" ]; then
   printf '\n--skip skipped:%s\n' "$skipped_by_flag"
   printf 'This is a subset, not a verdict: the gates it left out ran nowhere in this run.\n'

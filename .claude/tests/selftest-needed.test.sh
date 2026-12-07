@@ -95,7 +95,7 @@ expect() {
 
 SUBDIR=src
 D='—'   # the em dash the Contract pins
-CI_TAIL='; CI runs the self-test on the PR'
+CI_TAIL='; the full self-test still runs in CI: on the PR, or on its schedule where the workflow uses --ci'
 
 # ---------------------------------------------------------------------------
 describe "the script exists"
@@ -1050,13 +1050,22 @@ assert_eq "no line of CLAUDE.md still claims a test-data mention does not reach 
 $CM_TEXT
 CM_CLAIM
 )"
+# HARNESS-115 C-6 / C-8 supersedes this paragraph's shape: three lines become
+# six, the last three stating the `# fixture-only:` declaration. CM_P4-CM_P6
+# are its new lines; the HARNESS-115 AC-8 block below counts each.
+CM_P4='A suite'"'"'s `# fixture-only: <path>` line says it only writes its own copy of'
+CM_P5='that path: the suite is then not selected for it, unless its source also'
+CM_P6='names the path under `$REPO_ROOT/`.'
 assert_eq "the declaration is its own paragraph directly before the one beginning \`gates.sh\` judges the **code**" "[]
 [$CM_P1]
 [$CM_P2]
 [$CM_P3]
+[$CM_P4]
+[$CM_P5]
+[$CM_P6]
 []" "$(awk -v g="$CM_GATES_HEAD" '
     { b[NR] = $0 }
-    substr($0, 1, length(g)) == g { for (i = NR - 5; i < NR; i++) print "[" b[i] "]"; exit }' <<CM_BEFORE
+    substr($0, 1, length(g)) == g { for (i = NR - 8; i < NR; i++) print "[" b[i] "]"; exit }' <<CM_BEFORE
 $CM_TEXT
 CM_BEFORE
 )"
@@ -1080,5 +1089,788 @@ $CM_L2" "$(awk 'NR >= 160 && NR <= 162' <<CM_LINENO
 $CM_TEXT
 CM_LINENO
 )"
+
+# ===========================================================================
+# HARNESS-115. A suite that names a path only to write its own fixture copy
+# says so on a line of its own, `# fixture-only: <path> [<path> ...]` at
+# column 0 (Contract C-1), and R3 then does not select it for that path
+# (C-2 case 3). The declaration is ignored when the suite's own source holds
+# the path directly after the REPO_ROOT variable and a slash (C-2 case 2). A
+# path that only declaring suites name answers `all` (C-2, D-2), and a list
+# answer says on its last stderr line which suites a declaration left out
+# (C-3).
+#
+# THE ORACLES (C-7). AC-1 and AC-2 are SETTLED: the lists are the story's,
+# measured at PLANNED, read out here and never derived from the script; `m`
+# is counted from the real directory. AC-3..AC-7 are mechanical: stdout is
+# compared whole, the C-3 stderr lines byte for byte, from the root and from
+# src/. AC-8 counts whole lines with ==.
+#
+# THIS SUITE DECLARES NOTHING (Contract C-4, amended in RED). It never spells
+# any of AC-1's four paths whole: each is built from two halves, as
+# HARNESS-096 AC-3 does, so its copy in the real-tree fixtures is not a
+# mention and the AC-1 list (which does not hold selftest-needed) and the
+# AC-7 name list (which does not either) are both reachable.
+#
+# THE RED SHAPE. scripts/selftest-needed.sh reads no declaration yet, so a
+# declaring suite is selected `(mentioned)`, no path answers the new `all`,
+# and no `not selected` line is printed. Every case runs and every assertion
+# is unconditional, so the executed count is the same in RED and GREEN. The
+# controls (AC-3's removed line, AC-4) pass on arrival; the handoff says what
+# earns each.
+
+H115_V=".claude/harness/""VERSION"
+H115_F=".claude/tests/""floors.conf"
+H115_ST=".claude/tests/""selftest.test.sh"
+H115_SD=".claude/tests/""shipped-docs.test.sh"
+# HARNESS-131: the floors suite, built from two halves like H115_ST, so this
+# suite's copy in the real-tree fixtures does not mention it either.
+H131_FT=".claude/tests/""floors.test.sh"
+H115_P1='.claude/harness/h115-one.conf'
+H115_P2='.claude/harness/h115-two.conf'
+H115_P3='.claude/harness/h115-three.conf'
+H115_DESPITE='mentioned under $REPO_ROOT, despite fixture-only'
+H115_NS='  not selected (fixture-only): '
+H115_M=0
+# A consumer's own project-*.test.sh suites are not the shipped suites these
+# pins describe (HARNESS-119: fantasy-world-builder's project-handoff and
+# project-harness-deps name VERSION and floors.conf), so neither the count
+# nor h115_real's copy takes them.
+for f in "$REPO_ROOT"/.claude/tests/*.test.sh; do
+  case "${f##*/}" in project-*) continue ;; esac
+  [ -e "$f" ] && H115_M=$((H115_M+1))
+done
+
+# h115_ns_count   How many lines of the last run's stderr begin with the
+# not-selected prefix.
+h115_ns_count() {
+  awk -v p="$H115_NS" 'substr($0, 1, length(p)) == p { c++ } END { print c + 0 }' <<H115_ERR
+$ERR
+H115_ERR
+}
+
+# h115_expect <label> <stdout> <errmode> <err> <ns> [name|path|rule ...]
+# From the root and from src/, `--suites`: exit 0; stdout WHOLE and its line
+# count; stderr - <errmode> `whole`: exactly <err>, `first`: its first line
+# exactly <err>; <ns> non-empty: stderr's LAST line is exactly <ns>, and it is
+# the one not-selected line; <ns> empty: no not-selected line at all; and
+# each `name|path|rule` is a reason line, exactly once.
+h115_expect() {
+  local label="$1" want="$2" mode="$3" werr="$4" ns="$5" where cwd spec rn rp nwant
+  shift 5
+  nwant=0; [ -n "$ns" ] && nwant=1
+  for where in root subdir; do
+    cwd="$d"; [ "$where" = subdir ] && cwd="$d/$SUBDIR"
+    es_run "$cwd" --suites
+    assert_eq "$label [from $where]: exits 0" 0 "$RC"
+    assert_eq "$label [from $where]: stdout is exactly the pinned list" "$want" "$OUTS"
+    assert_eq "$label [from $where]: stdout has exactly $(nlines "$want") line(s)" "$(nlines "$want")" "$NOUT"
+    if [ "$mode" = whole ]; then
+      assert_eq "$label [from $where]: stderr is exactly the pinned text" "$werr" "$ERR"
+    else
+      assert_eq "$label [from $where]: stderr's first line is exactly the pinned header" "$werr" "$ERR1"
+    fi
+    if [ -n "$ns" ]; then
+      assert_eq "$label [from $where]: stderr's last line is exactly the not-selected line" "$ns" "${ERR##*$'\n'}"
+    fi
+    assert_eq "$label [from $where]: stderr holds $nwant not-selected line(s)" "$nwant" "$(h115_ns_count)"
+    for spec in "$@"; do
+      rn="${spec%%|*}"; rp="${spec#*|}"
+      assert_eq "$label [from $where]: stderr's reason line for $rn is exactly \`${rp%%|*} (${rp#*|})\`, once" 1 \
+        "$(reason_lines "$rn" "${rp%%|*}" "${rp#*|}")"
+    done
+  done
+  return 0
+}
+
+# h115_real [fn]   d := a fixture whose `main` holds a copy of every real
+# suite and its own floors file (C-5), on a story branch with no change yet.
+# <fn>, when given, runs before the commit on main - so an edit it makes to
+# a copied suite is in the base, not a changed path.
+h115_real() {
+  new_fixture; SN="$d/scripts/selftest-needed.sh"
+  mkdir -p "$d/.claude/tests"
+  local f
+  for f in "$REPO_ROOT"/.claude/tests/*.test.sh; do
+    case "${f##*/}" in project-*) ;; *) cp "$f" "$d/.claude/tests/" ;; esac
+  done
+  printf 'floor | h115 | 1\n' > "$d/$H115_F"
+  [ -z "${1-}" ] || "$1"
+  commit_all "the real suites"
+  story_branch
+}
+
+# h115_edit <rel>...   Append a line to each path on the story branch.
+h115_edit() { local r; for r in "$@"; do printf '# edited on the story branch\n' >> "$d/$r"; done; }
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-115: this suite names none of AC-1's four paths whole, so it needs no declaration"
+
+assert_eq "this suite's source holds the whole VERSION path on no line" 0 "$(h096_lines_holding "$H115_V")"
+assert_eq "this suite's source holds the whole floors.conf path on no line" 0 "$(h096_lines_holding "$H115_F")"
+assert_eq "this suite's source holds the whole selftest.test.sh path on no line" 0 "$(h096_lines_holding "$H115_ST")"
+assert_eq "this suite's source holds the whole shipped-docs.test.sh path on no line" 0 "$(h096_lines_holding "$H115_SD")"
+assert_eq "this suite's source holds the whole floors.test.sh path on no line (HARNESS-131)" 0 "$(h096_lines_holding "$H131_FT")"
+assert_eq "precondition: the real tree holds the suites AC-1 counts (m > 0)" yes "$([ "$H115_M" -gt 0 ] && printf yes || printf no)"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-115 AC-1: HARNESS-114's four paths select 8 real suites, not 11 (HARNESS-131: floors reads floors.conf, selftest is selected as itself)"
+
+h115_real
+h115_edit "$H115_V" "$H115_F" "$H115_ST" "$H115_SD"
+h115_expect "AC-1: VERSION, floors.conf, selftest.test.sh and shipped-docs.test.sh changed over the real suites print the eight suites that read, scan or are them" \
+  "doctor
+floors
+grep-count
+lib
+selftest
+shipped-docs
+sigpipe
+worktree" first "$(hdr 8 "$H115_M" 4)" \
+  "${H115_NS}boundaries host-load refresh run-lock run-queue" \
+  "doctor|$H115_V|mentioned" \
+  "floors|$H115_F|mentioned" \
+  "grep-count|$H115_ST|scans *.sh" \
+  "lib|$H115_V|mentioned" \
+  "selftest|$H115_ST|itself" \
+  "shipped-docs|$H115_ST|scans .claude/tests/*.sh" \
+  "sigpipe|$H115_ST|scans *.sh" \
+  "worktree|$H115_V|mentioned"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-115 AC-2 (control): the suites that read the real VERSION and floors.conf stay selected (HARNESS-131: floors, not selftest, reads floors.conf)"
+
+h115_real
+h115_edit "$H115_V" "$H115_F"
+h115_expect "AC-2: VERSION and floors.conf changed over the real suites print doctor, floors, lib and worktree, and leave selftest out" \
+  "doctor
+floors
+lib
+worktree" first "$(hdr 4 "$H115_M" 2)" \
+  "${H115_NS}boundaries host-load refresh run-lock run-queue selftest" \
+  "doctor|$H115_V|mentioned" \
+  "lib|$H115_V|mentioned" \
+  "worktree|$H115_V|mentioned" \
+  "floors|$H115_F|mentioned"
+
+# ---------------------------------------------------------------------------
+# The synthetic cases. Two stub suites in a fixture of their own (C-5), so
+# the `9` of the HARNESS-094/096 pins does not move: `reader` names P1 and
+# declares nothing; `writer` names P1 and P2 after `$FIX/`, plus whatever
+# lines a case appends; H115_STUBS_EXTRA names more stub suites, committed
+# beside them. The stubs are read, never run. Every changed path but one is a
+# .conf under .claude/harness, which no scanner row matches.
+h115_fixture() {   # [line ...]   each appended to writer; d := the fixture, on its branch
+  local l
+  new_fixture; SN="$d/scripts/selftest-needed.sh"
+  put .claude/tests/reader.test.sh "# fixture suite reader: reads $H115_P1"
+  put .claude/tests/writer.test.sh "# fixture suite writer: writes \$FIX/$H115_P1 and \$FIX/$H115_P2"
+  for l in "$@"; do printf '%s\n' "$l" >> "$d/.claude/tests/writer.test.sh"; done
+  for l in ${H115_STUBS_EXTRA-}; do put ".claude/tests/$l.test.sh" "# fixture suite $l"; done
+  commit_all "h115 stubs"
+  story_branch
+}
+
+describe "HARNESS-115 AC-3: a suite that declares a changed path fixture-only is not selected for it"
+
+h115_fixture "# fixture-only: $H115_P1"
+put "$H115_P1" 'one'
+h115_expect "AC-3: writer declares P1, reader does not; P1 changed prints reader alone" \
+  "reader" first "$(hdr 1 2 1)" "${H115_NS}writer" \
+  "reader|$H115_P1|mentioned"
+
+h115_fixture
+put "$H115_P1" 'one'
+h115_expect "AC-3 control: the same fixture with writer's declaration line removed prints both" \
+  "reader
+writer" first "$(hdr 2 2 1)" "" \
+  "reader|$H115_P1|mentioned" "writer|$H115_P1|mentioned"
+
+h115_fixture "# fixture-only: $H115_P1"$'\r'
+put "$H115_P1" 'one'
+h115_expect "C-1: a declaration line ending in a carriage return still declares (CRLF checkouts)" \
+  "reader" first "$(hdr 1 2 1)" "${H115_NS}writer" \
+  "reader|$H115_P1|mentioned"
+
+h115_fixture "# fixture-only: $H115_P2 $H115_P1"
+put "$H115_P1" 'one'
+h115_expect "C-1: a declaration naming two paths declares the second one too" \
+  "reader" first "$(hdr 1 2 1)" "${H115_NS}writer" \
+  "reader|$H115_P1|mentioned"
+
+h115_fixture "# fixture-only: $H115_P2" "# fixture-only: $H115_P1"
+put "$H115_P1" 'one'
+h115_expect "C-1: a suite's declared set is every path on every declaration line" \
+  "reader" first "$(hdr 1 2 1)" "${H115_NS}writer" \
+  "reader|$H115_P1|mentioned"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-115 AC-4: a declaration covers only its suite and the paths it names; mention stays the default"
+
+h115_fixture "# fixture-only: $H115_P1"
+put "$H115_P2" 'two'
+h115_expect "AC-4(a): writer declares P1 only; P2, which it also names, changed prints writer (mentioned)" \
+  "writer" first "$(hdr 1 2 1)" "" \
+  "writer|$H115_P2|mentioned"
+
+h115_fixture "# fixture-only: $H115_P1"
+put "$H115_P1" 'one'
+printf '# edited on the story branch\n' >> "$d/.claude/tests/writer.test.sh"
+h115_expect "AC-4(b): writer declares P1 and its own .test.sh changed beside P1: writer is printed (itself)" \
+  "reader
+writer" first "$(hdr 2 2 2)" "" \
+  "reader|$H115_P1|mentioned" "writer|.claude/tests/writer.test.sh|itself"
+
+H115_BAD=("  # fixture-only: $H115_P1" "#fixture-only: $H115_P1" "# fixture-only $H115_P1" "# fixture-only: ${H115_P1%.conf}")
+H115_BAD_NAMES=("an indented line" "\`#fixture-only:\` with no space" "\`# fixture-only\` with no colon" "a line naming only a prefix of the path")
+for i in "${!H115_BAD[@]}"; do
+  h115_fixture "${H115_BAD[$i]}"
+  put "$H115_P1" 'one'
+  h115_expect "AC-4(c): ${H115_BAD_NAMES[$i]} declares nothing, so writer is still printed (mentioned)" \
+    "reader
+writer" first "$(hdr 2 2 1)" "" \
+    "reader|$H115_P1|mentioned" "writer|$H115_P1|mentioned"
+done
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-115 AC-5 (control): a declaration the suite's own source contradicts is ignored"
+
+h115_fixture "# fixture-only: $H115_P1" "cat \"\$REPO_ROOT/$H115_P1\""
+put "$H115_P1" 'one'
+h115_expect "AC-5: writer declares P1 but reads \"\$REPO_ROOT/P1\": writer is printed, saying why" \
+  "reader
+writer" first "$(hdr 2 2 1)" "" \
+  "reader|$H115_P1|mentioned" "writer|$H115_P1|$H115_DESPITE"
+
+h115_fixture "# fixture-only: $H115_P1" "cat \"\${REPO_ROOT}/$H115_P1\""
+put "$H115_P1" 'one'
+h115_expect "AC-5: writer declares P1 but reads \"\${REPO_ROOT}/P1\": writer is printed, saying why" \
+  "reader
+writer" first "$(hdr 2 2 1)" "" \
+  "reader|$H115_P1|mentioned" "writer|$H115_P1|$H115_DESPITE"
+
+h115_fixture "# fixture-only: $H115_P1" "cat \"\$REPO_ROOT/$H115_P1.bak\""
+put "$H115_P1" 'one'
+h115_expect "C-2 (2): \"\$REPO_ROOT/P1.bak\" is a longer path, not P1, so it does not contradict the declaration" \
+  "reader" first "$(hdr 1 2 1)" "${H115_NS}writer" \
+  "reader|$H115_P1|mentioned"
+
+# The real spellings: the copies in the fixture, never the real files, get
+# the line, on main, so the copy is not itself a changed path.
+h115_decl_doctor() { printf '# fixture-only: %s\n' "$H115_V" >> "$d/.claude/tests/doctor.test.sh"; }
+# HARNESS-131 (C-5): the floors.conf half points at floors.test.sh, which now
+# holds the real-tree read selftest.test.sh used to (`$REPO_ROOT/` + the path).
+h115_decl_floors() { printf '# fixture-only: %s\n' "$H115_F" >> "$d/$H131_FT"; }
+
+h115_real h115_decl_doctor
+h115_edit "$H115_V"
+h115_expect "AC-5: a copy of the real doctor.test.sh declaring VERSION is still printed when VERSION changes" \
+  "doctor
+lib
+worktree" first "$(hdr 3 "$H115_M" 1)" "${H115_NS}boundaries refresh" \
+  "doctor|$H115_V|$H115_DESPITE" "lib|$H115_V|mentioned" "worktree|$H115_V|mentioned"
+
+h115_real h115_decl_floors
+h115_edit "$H115_F"
+h115_expect "AC-5 / HARNESS-131 AC-3: a copy of the real floors.test.sh declaring floors.conf is still printed when floors.conf changes" \
+  "floors" first "$(hdr 1 "$H115_M" 1)" "${H115_NS}host-load refresh run-lock run-queue selftest" \
+  "floors|$H115_F|$H115_DESPITE"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-115 AC-6: a path that only declaring suites name answers all"
+
+H115_ALL3="${SUITES_ALL}$H115_P3 is named only as fixture data by the suites that mention it; defaulting to every suite"
+
+h115_fixture "# writes \$FIX/$H115_P3" "# fixture-only: $H115_P3"
+put "$H115_P3" 'three'
+h115_expect "AC-6: P3, named only by writer, which declares it, prints all and says why" \
+  "all" whole "$H115_ALL3" ""
+
+h115_fixture "# writes \$FIX/$H115_P3" "# fixture-only: $H115_P3"
+put "$H115_P3" 'three'; put "$H115_P1" 'one'
+h115_expect "AC-6: P3 beside a P1 that reader maps still prints all, naming P3" \
+  "all" whole "$H115_ALL3" ""
+
+h115_fixture "# writes \$FIX/$H115_P3" "# fixture-only: $H115_P3"
+put "$H115_P3" 'three'; put .claude/harness/h115-zz.conf 'zz'
+h115_expect "C-2: P3 and an unmapped h115-zz.conf after it in sort order: the reason is P3's" \
+  "all" whole "$H115_ALL3" ""
+
+h115_fixture "# writes \$FIX/$H115_P3" "# fixture-only: $H115_P3"
+put "$H115_P3" 'three'; put .claude/harness/h115-aa.conf 'aa'
+h115_expect "C-2: an unmapped h115-aa.conf before P3 in sort order gives the reason, as today" \
+  "all" whole "${SUITES_ALL}.claude/harness/h115-aa.conf is mapped by no rule; defaulting to every suite" ""
+
+# C-2: R4 does not read declarations; a `map` row still places the path. The
+# shipped-docs stub is committed on main beside the other two, so it is not
+# itself a changed path.
+H115_STUBS_EXTRA=shipped-docs
+h115_fixture "# writes \$FIX/.claude/commands/h115.md" "# fixture-only: .claude/commands/h115.md"
+H115_STUBS_EXTRA=""
+put .claude/commands/h115.md '# x'
+h115_expect "C-2: a path writer declares and a shipped-docs map row matches prints shipped-docs, not all" \
+  "shipped-docs" first "$(hdr 1 3 1)" "${H115_NS}writer" \
+  "shipped-docs|.claude/commands/h115.md|scans .claude/commands/*.md"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-115 AC-7: the not-selected line names only suites absent from stdout"
+
+h115_fixture "# fixture-only: $H115_P1"
+put "$H115_P1" 'one'; put "$H115_P2" 'two'
+h115_expect "AC-7: writer declares P1 but is selected by P2: no not-selected line, and its reason is P2's" \
+  "reader
+writer" first "$(hdr 2 2 2)" "" \
+  "reader|$H115_P1|mentioned" "writer|$H115_P2|mentioned"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-115 AC-8: the header, CLAUDE.md and advance-story.md state the declaration"
+
+SNH_ABSENT="# absent, contributes nothing - and a path left with no existing suite is R5's."
+SNH_KNOWN='# Known limit: a suite that exercises a changed script only through another'
+SNH_D1='# R3, narrowed by declaration (HARNESS-115). A suite that names a path only'
+SNH_D2='# to write its own fixture copy says so on a line of its own, at column 0:'
+SNH_D3='#   # fixture-only: <path> [<path> ...]'
+SNH_D4='# R3 then does not select that suite for that path, and that mention does'
+SNH_D5='# not map it: a path named only by declaring suites is R5'"'"'s. A declaration'
+SNH_D6='# is ignored, and the suite selected, when the suite'"'"'s source also holds the'
+SNH_D7='# path directly after `$REPO_ROOT/` or `${REPO_ROOT}/`. Nothing else checks'
+SNH_D8='# that a declaration is true: a read through a helper or by a composed path'
+SNH_D9='# is the declaring suite'"'"'s to know.'
+assert_eq "precondition: the header's A-1 sentence ends on its one \`R5's.\` line" 1 "$(snh_count "$SNH_ABSENT")"
+assert_eq "the header's declaration block opens exactly once" 1 "$(snh_count "$SNH_D1")"
+assert_eq "the header's declaration block sits directly after the A-1 sentence, then \`#\` and the transitive Known limit" "#
+$SNH_D1
+$SNH_D2
+$SNH_D3
+$SNH_D4
+$SNH_D5
+$SNH_D6
+$SNH_D7
+$SNH_D8
+$SNH_D9
+#
+$SNH_KNOWN" "$(awk -v a="$SNH_ABSENT" 'f && n < 12 { print; n++ } $0 == a { f = 1 }' <<SNH_DECL
+$SNH_TEXT
+SNH_DECL
+)"
+
+assert_eq "CLAUDE.md's declaration line 4 (the fixture-only rule) appears exactly once" 1 "$(cm_count "$CM_P4")"
+assert_eq "CLAUDE.md's declaration line 5 appears exactly once" 1 "$(cm_count "$CM_P5")"
+assert_eq "CLAUDE.md's declaration line 6 appears exactly once" 1 "$(cm_count "$CM_P6")"
+
+# advance-story.md's step 2 of GATES -> REVIEW is a reflowed paragraph, so
+# its clause is matched in the step's text with its lines joined by single
+# spaces; the step runs from `2. \`bash scripts/selftest-needed.sh\`` to the
+# next `3. `.
+# HARNESS-136: the command file and .claude/harness/procedure.md, as
+# procedure_view in _lib.sh joins them; step 2 is in the procedure file once
+# the text has moved.
+AS_TEXT="$(procedure_view "$REPO_ROOT" | tr -d '\r')"
+AS_STEP2_HEAD='2. `bash scripts/selftest-needed.sh` — it answers `run` (exit 0) when the'
+AS_STEP2="$(awk -v h="$AS_STEP2_HEAD" '
+    f && /^3\. / { exit }
+    $0 == h { f = 1 }
+    f { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); out = (out == "" ? $0 : out " " $0) }
+    END { print out }' <<AS_LINES
+$AS_TEXT
+AS_LINES
+)"
+h115_occ() {   # <needle>   occurrences of <needle> in AS_STEP2
+  awk -v n="$1" '{ s = $0; c = 0; while ((k = index(s, n)) > 0) { c++; s = substr(s, k + length(n)) } print c }' <<H115_STEP
+$AS_STEP2
+H115_STEP
+}
+assert_eq "precondition: advance-story.md holds step 2's first line exactly once" 1 \
+  "$(awk -v l="$AS_STEP2_HEAD" '$0 == l { c++ } END { print c + 0 }' <<AS_COUNT
+$AS_TEXT
+AS_COUNT
+)"
+assert_eq "step 2 says a suite is chosen when it mentions a changed path and does not declare it \`fixture-only\`, once" 1 \
+  "$(h115_occ 'a suite that mentions a changed path and does not declare it `fixture-only`,')"
+assert_eq "step 2 no longer says only \`a suite that mentions a changed path,\`" 0 \
+  "$(h115_occ 'a suite that mentions a changed path,')"
+assert_eq "the backticked word \`fixture-only\` appears in step 2 exactly once" 1 "$(h115_occ '`fixture-only`')"
+
+# ---------------------------------------------------------------------------
+# HARNESS-117. make_fixture in _lib.sh copies the real paths.conf, phases.conf
+# and models.conf into every fixture it builds, so a suite reads them without
+# naming them. A change to one of the three answers `all`, at the R2 step,
+# with a reason of its own (Contract C-1).
+#
+# THE NEEDLE IS THE WHOLE STDERR (C-3). R5 gives the same stdout, `all`, for
+# a path no rule maps, with a different reason; so every conf answer below is
+# `expect_suites ... "all" whole "<the one pinned stderr line>"`, and a
+# conf that reached `all` only through R5 fails on the stderr comparison.
+#
+# THE ORACLES. AC-1 is settled: the answer and its reason are the story's,
+# read out, never derived from the script. AC-2..AC-5 are mechanical: stdout
+# whole, stderr whole, lines whole, from the root and from src/.
+#
+# THIS SUITE SPELLS THE THREE CONFS WHOLE (C-3, AC-1). Its own copy in the
+# real-tree fixtures then mentions them, which changes nothing once GREEN
+# lands: the R2 step answers before any mention is read.
+#
+# THE RED SHAPE. scripts/selftest-needed.sh has no conf step yet: AC-1 and
+# AC-2 print a list, AC-2 (b) also its not-selected line, AC-4 answers `all`
+# through R5, and AC-5's texts are absent. Every case runs and every
+# assertion is unconditional, so the executed count is the same in RED and
+# GREEN. AC-3's controls and AC-2 (a)'s second-path control pass on arrival;
+# the story's DV-3 earns AC-3's at GATES.
+
+H117_PATHS='.claude/harness/paths.conf'
+H117_PHASES='.claude/harness/phases.conf'
+H117_MODELS='.claude/harness/models.conf'
+H117_REASON='is copied into every fixture make_fixture builds'
+
+# h117_conf <label> <path>   The conf answer for <path>, from the root and
+# from src/: exit 0, stdout exactly `all`, stderr exactly the one pinned line.
+h117_conf() {
+  expect_suites "$1" 0 "all" whole "${SUITES_ALL}$2 $H117_REASON" --suites
+}
+
+# h117_fixture [name|line ...]   d := a fixture whose `main` holds one stub
+# suite per argument, .claude/tests/<name>.test.sh, its one line being
+# `# fixture suite <name>: <line>` (a newline in <line> starts a second line
+# at column 0), on a story branch with no change yet. A
+# builder of its own (C-3), so the `9` of the HARNESS-094/096 pins does not
+# move. No stub name is a scanner suite's, so no SCANS row is live.
+h117_fixture() {
+  local s
+  new_fixture; SN="$d/scripts/selftest-needed.sh"
+  for s in "$@"; do put ".claude/tests/${s%%|*}.test.sh" "# fixture suite ${s%%|*}: ${s#*|}"; done
+  commit_all "h117 stubs"
+  story_branch
+}
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-117 AC-1: one conf changed over the real suites answers all, with the conf's reason"
+
+h115_real
+h115_edit "$H117_PATHS"
+h117_conf "AC-1: .claude/harness/paths.conf changed over the real suites answers all, saying it is copied into every fixture" "$H117_PATHS"
+
+h115_real
+h115_edit "$H117_PHASES"
+h117_conf "AC-1: .claude/harness/phases.conf changed over the real suites answers all, saying it is copied into every fixture" "$H117_PHASES"
+
+h115_real
+h115_edit "$H117_MODELS"
+h117_conf "AC-1: .claude/harness/models.conf changed over the real suites answers all, saying it is copied into every fixture" "$H117_MODELS"
+
+# C-1: `.claude/harness/...` sorts before `.claude/tests/_lib.sh`, so a conf
+# changed beside an existing R2 path gives the conf's reason.
+h117_fixture "quiet|reads nothing"
+h115_edit "$H117_PHASES" .claude/tests/_lib.sh
+h117_conf "C-1: phases.conf changed beside .claude/tests/_lib.sh answers all with phases.conf's reason, the first in sort order" "$H117_PHASES"
+
+# C-1, the other order (R-1, diff review round 1 finding 1): a path no rule
+# maps sorts BEFORE `.claude/harness/` and answers `all` through R5 first, so
+# its reason stands. Pins the conf arm's `[ -n "$why_all" ] ||` guard: without
+# it the conf, read second, overwrites the earlier reason.
+h117_fixture "quiet|reads nothing"
+h115_edit "$H117_PHASES"
+put .claude/aaa-h117-unmapped.txt 'unmapped'
+expect_suites "C-1: an unmapped .claude/aaa-h117-unmapped.txt, first in sort order, keeps its reason when phases.conf changes beside it" 0 \
+  "all" whole "${SUITES_ALL}.claude/aaa-h117-unmapped.txt is mapped by no rule; defaulting to every suite" --suites
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-117 AC-2: no mention and no fixture-only declaration narrows a conf"
+
+h117_fixture "named|reads $H117_PHASES" "other|reads .claude/harness/h117-other.conf"
+h115_edit "$H117_PHASES"
+h117_conf "AC-2(a): phases.conf, which stub named names, changed alone answers all, not named" "$H117_PHASES"
+
+h117_fixture "named|reads $H117_PHASES" "other|reads .claude/harness/h117-other.conf"
+put .claude/harness/h117-other.conf 'other'
+expect_suites "AC-2(a) control: h117-other.conf alone, which stub other names, prints other, so the next case's second path is a mapped one" 0 \
+  "other" first "$(hdr 1 2 1)" --suites
+assert_eq "AC-2(a) control: other's reason is exactly \`.claude/harness/h117-other.conf (mentioned)\`" 1 \
+  "$(reason_lines other .claude/harness/h117-other.conf mentioned)"
+
+h117_fixture "named|reads $H117_PHASES" "other|reads .claude/harness/h117-other.conf"
+h115_edit "$H117_PHASES"
+put .claude/harness/h117-other.conf 'other'
+h117_conf "AC-2(a): phases.conf changed beside h117-other.conf, which stub other names, answers all with phases.conf's reason, not both stubs" "$H117_PHASES"
+
+# decl's second line is its declaration, at column 0, committed on main.
+h117_fixture "plain|reads $H117_MODELS" "decl|writes \$FIX/$H117_MODELS"$'\n'"# fixture-only: $H117_MODELS"
+h115_edit "$H117_MODELS"
+h115_expect "AC-2(b): models.conf, named by plain and declared fixture-only by decl, answers all, with no not-selected line" \
+  "all" whole "${SUITES_ALL}$H117_MODELS $H117_REASON" ""
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-117 AC-3 (control): only the three whole paths; a nested or longer name is an ordinary path"
+
+h117_fixture "nested|reads .claude/harness/h117/phases.conf" "backup|reads .claude/harness/paths.conf.bak"
+put .claude/harness/h117/phases.conf 'nested'
+expect_suites "AC-3: .claude/harness/h117/phases.conf, named by stub nested, prints nested, not all" 0 \
+  "nested" first "$(hdr 1 2 1)" --suites
+assert_eq "AC-3: nested's reason is exactly \`.claude/harness/h117/phases.conf (mentioned)\`" 1 \
+  "$(reason_lines nested .claude/harness/h117/phases.conf mentioned)"
+
+h117_fixture "nested|reads .claude/harness/h117/phases.conf" "backup|reads .claude/harness/paths.conf.bak"
+put .claude/harness/paths.conf.bak 'backup'
+expect_suites "AC-3: .claude/harness/paths.conf.bak, named by stub backup, prints backup, not all" 0 \
+  "backup" first "$(hdr 1 2 1)" --suites
+assert_eq "AC-3: backup's reason is exactly \`.claude/harness/paths.conf.bak (mentioned)\`" 1 \
+  "$(reason_lines backup .claude/harness/paths.conf.bak mentioned)"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-117 AC-4: the rule covers every single-file copy _lib.sh makes from \$REPO_ROOT"
+
+# The path on each line of the real _lib.sh that is `cp "$REPO_ROOT/<path>"`
+# (no `-r`), CR stripped, sorted. The loop below is driven by this list, not
+# by a second literal one, so a fourth copy is asked about unedited.
+H117_COPIED="$(tr -d '\r' < "$REPO_ROOT/.claude/tests/_lib.sh" | awk '
+    match($0, /^[[:space:]]*cp "\$REPO_ROOT\//) {
+      s = substr($0, RLENGTH + 1); k = index(s, "\"")
+      if (k > 0) print substr(s, 1, k - 1)
+    }' | LC_ALL=C sort)"
+assert_eq "AC-4: the real _lib.sh copies exactly the three confs, single-file, from \$REPO_ROOT" "$H117_MODELS
+$H117_PATHS
+$H117_PHASES" "$H117_COPIED"
+
+H117_COPIED_LIST=()
+mapfile -t H117_COPIED_LIST <<<"$H117_COPIED"
+for p in "${H117_COPIED_LIST[@]}"; do
+  [ -n "$p" ] || continue
+  h117_fixture "quiet|reads nothing"
+  h115_edit "$p"
+  h117_conf "AC-4: $p, copied by _lib.sh and named by no stub, changed alone answers all with the conf's reason, not R5's" "$p"
+done
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-117 AC-5: the header and advance-story.md state the rule"
+
+SNH_BACKSTOP="# CI's full run is the backstop."
+SNH_F1='# R2, for the fixture confs (HARNESS-117). `make_fixture` in'
+SNH_F2='# .claude/tests/_lib.sh copies the real .claude/harness/paths.conf,'
+SNH_F3='# phases.conf and models.conf into every fixture it builds, so a suite'
+SNH_F4='# reads them without naming them. A change to one of the three answers'
+SNH_F5='# `all`, like an R2 path, with the reason'
+SNH_F6='# `<path> is copied into every fixture make_fixture builds`. No mention'
+SNH_F7='# and no `# fixture-only:` line narrows that.'
+assert_eq "precondition: the header's Known limit paragraph ends on its one backstop line" 1 "$(snh_count "$SNH_BACKSTOP")"
+assert_eq "the header's fixture-conf block opens exactly once" 1 "$(snh_count "$SNH_F1")"
+assert_eq "the header's fixture-conf block sits directly after the backstop line, then a blank line and \`set -uo pipefail\`" "#
+$SNH_F1
+$SNH_F2
+$SNH_F3
+$SNH_F4
+$SNH_F5
+$SNH_F6
+$SNH_F7
+
+set -uo pipefail" "$(awk -v a="$SNH_BACKSTOP" 'f && n < 10 { print; n++ } $0 == a { f = 1 }' <<SNH_CONF
+$SNH_TEXT
+SNH_CONF
+)"
+assert_eq "step 2 says every suite is chosen when the library or a fixture conf changed, once" 1 \
+  "$(h115_occ 'every suite when a path cannot be placed or the library or a fixture conf changed;')"
+assert_eq "step 2 no longer says only \`or the library changed;\`" 0 \
+  "$(h115_occ 'or the library changed;')"
+
+# ===========================================================================
+# HARNESS-131. Two selections narrowed by declaration, not by rule: nine
+# suites that name CLAUDE.md only in a comment, a fixture copy or a table of
+# names declare it `fixture-only`, and the floor table's assertions moved out
+# of selftest.test.sh into floors.test.sh, which reads the real floors.conf.
+# Every list, reason line and not-selected line below is MECHANICAL (C-6),
+# read out of the story and compared whole by h115_expect; `m` is counted.
+#
+# THE RED SHAPE. Run against the suites as they stood before the story: the
+# CLAUDE.md case prints fourteen names and no not-selected line, the
+# floors.conf case prints `selftest`. The declarations and floors.test.sh
+# then land in the same phase (C-1), and the handoff holds both runs.
+# ===========================================================================
+
+H131_CM='CLAUDE.md'
+H131_NS_CM="${H115_NS}attest lib phase-guard plan refresh rules-trim shipped-docs sigpipe worktree"
+
+# Before the commit on main: a tracked CLAUDE.md, so the change is an edit.
+h131_claude() { put "$H131_CM" '# house rules'; }
+# AC-3's first half: the copy of the real mutate.test.sh declares CLAUDE.md.
+h131_decl_mutate() { h131_claude; printf '# fixture-only: %s\n' "$H131_CM" >> "$d/.claude/tests/mutate.test.sh"; }
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-131 AC-1: a CLAUDE.md edit over the real suites selects the five suites that read it"
+
+h115_real h131_claude
+h115_edit "$H131_CM"
+h115_expect "AC-1: CLAUDE.md changed over the real suites prints mutate, reporting, run-queue, selftest-needed and story, and names the nine that declare it" \
+  "mutate
+reporting
+run-queue
+selftest-needed
+story" first "$(hdr 5 "$H115_M" 1)" "$H131_NS_CM" \
+  "mutate|$H131_CM|mentioned" \
+  "reporting|$H131_CM|mentioned" \
+  "run-queue|$H131_CM|mentioned" \
+  "selftest-needed|$H131_CM|mentioned" \
+  "story|$H131_CM|mentioned"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-131 AC-2: a floors.conf edit over the real suites selects floors, not selftest"
+
+h115_real
+h115_edit "$H115_F"
+h115_expect "AC-2: floors.conf changed over the real suites prints floors alone, and names selftest among the suites that declare it" \
+  "floors" first "$(hdr 1 "$H115_M" 1)" "${H115_NS}host-load refresh run-lock run-queue selftest" \
+  "floors|$H115_F|mentioned"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-131 AC-3: a suite that reads the real CLAUDE.md is selected whatever it declares"
+
+# The second half (floors.test.sh declaring floors.conf) is HARNESS-115 AC-5's
+# second case above, pointed at floors.test.sh by this story (C-5).
+h115_real h131_decl_mutate
+h115_edit "$H131_CM"
+h115_expect "AC-3: a copy of the real mutate.test.sh declaring CLAUDE.md is still printed when CLAUDE.md changes, saying why" \
+  "mutate
+reporting
+run-queue
+selftest-needed
+story" first "$(hdr 5 "$H115_M" 1)" "$H131_NS_CM" \
+  "mutate|$H131_CM|$H115_DESPITE" \
+  "reporting|$H131_CM|mentioned" \
+  "run-queue|$H131_CM|mentioned" \
+  "selftest-needed|$H131_CM|mentioned" \
+  "story|$H131_CM|mentioned"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-131 AC-6: selftest.test.sh declares floors.conf and no longer reads the real one"
+
+# The real file, through a composed path (H115_ST is two halves), so this
+# suite still names it nowhere whole. That read is invisible to the selection
+# rule - a selftest.test.sh-only diff does not choose this suite - which is
+# the declared limit of the rule ("a composed path is the declaring suite's to
+# know"); CI's full run is the backstop. AC-2's not-selected line is the
+# behavioural half of this criterion and runs on every floors.conf diff.
+H131_ST_TEXT="$(tr -d '\r' < "$REPO_ROOT/$H115_ST" 2>/dev/null)"
+h131_st_equal() {   # <line>   lines of the real selftest suite exactly <line>
+  awk -v l="$1" '$0 == l { c++ } END { print c + 0 }' <<H131_ST
+$H131_ST_TEXT
+H131_ST
+}
+h131_st_holding() {   # <needle>   lines of the real selftest suite holding it
+  awk -v n="$1" 'index($0, n) { c++ } END { print c + 0 }' <<H131_ST
+$H131_ST_TEXT
+H131_ST
+}
+assert_eq "precondition: the real selftest suite was read (its summary line, exactly once)" 1 \
+  "$(h131_st_equal 'summary "selftest"')"
+assert_eq "AC-6: the real selftest suite holds \`# fixture-only: <floors.conf>\` at column 0, exactly once" 1 \
+  "$(h131_st_equal "# fixture-only: $H115_F")"
+assert_eq "AC-6: the real selftest suite holds floors.conf directly after \$REPO_ROOT/ on no line" 0 \
+  "$(h131_st_holding "\$REPO_ROOT/$H115_F")"
+assert_eq "AC-6: the real selftest suite holds floors.conf directly after \${REPO_ROOT}/ on no line" 0 \
+  "$(h131_st_holding "\${REPO_ROOT}/$H115_F")"
+assert_eq "AC-6: the real selftest suite names suites_without_floor on no line, so it cannot call it on the real tree" 0 \
+  "$(h131_st_holding 'suites_without_floor')"
+
+# ---------------------------------------------------------------------------
+# HARNESS-126 AC-7. Once a project's CI uses `selftest.sh --ci`, a pull request
+# that changes no harness path runs no upstream suite, so "CI runs the
+# self-test on the PR" stops being true. The skip line's own ending is pinned
+# whole above, through CI_TAIL (Contract C-6). This block pins the prose that
+# says the same thing: the header of scripts/selftest-needed.sh, read as its
+# opening comment block (up to the `--suites` section) with each line's `# `
+# stripped and the lines joined by single spaces, so a reflow does not matter;
+# and step 2 of GATES -> REVIEW in advance-story.md, as AS_STEP2 above joins it.
+# Each old sentence must be gone AND the replacement must name the schedule:
+# a deleted sentence alone passes the absence checks, and the presence check
+# is the one an untouched file fails as well (neither text says `schedule`
+# today).
+describe "HARNESS-126 AC-7: the header and advance-story.md no longer say CI runs the self-test on every PR"
+
+H126_HDR="$(awk '
+    /^# --- `--suites/ { exit }
+    /^#/ { s = $0; sub(/^#[ \t]*/, "", s); sub(/[ \t]+$/, "", s)
+           if (s != "") out = (out == "" ? s : out " " s) }
+    END { print out }' <<H126_SNH
+$SNH_TEXT
+H126_SNH
+)"
+h126_occ() {   # <needle> <text>   occurrences of <needle> in <text>
+  awk -v n="$1" '{ s = $0; c = 0; while ((k = index(s, n)) > 0) { c++; s = substr(s, k + length(n)) } t += c } END { print t + 0 }' <<H126_TEXT
+$2
+H126_TEXT
+}
+assert_eq "precondition: the header block was read (it names the run/skip usage line once)" 1 \
+  "$(h126_occ 'bash scripts/selftest-needed.sh [base-ref]' "$H126_HDR")"
+assert_eq "the header no longer says \`CI still runs the self-test\`" 0 \
+  "$(h126_occ 'CI still runs the self-test' "$H126_HDR")"
+assert_eq "the header no longer says CI's own run on the PR is the backstop either way" 0 \
+  "$(h126_occ "CI's own run on the PR is the backstop either way" "$H126_HDR")"
+assert_eq "the header names the scheduled full run as what still runs the self-test" yes \
+  "$( [ "$(h126_occ 'schedule' "$H126_HDR")" -ge 1 ] && printf yes || printf no)"
+assert_eq "advance-story.md's step 2 no longer says CI runs the self-test on the PR" 0 \
+  "$(h126_occ 'CI runs the self-test on the PR' "$AS_STEP2")"
+assert_eq "advance-story.md's step 2 names the scheduled full run" yes \
+  "$( [ "$(h126_occ 'schedule' "$AS_STEP2")" -ge 1 ] && printf yes || printf no)"
+
+# ---------------------------------------------------------------------------
+# HARNESS-136 AC-8. The procedure's text moves from the command file into
+# the harness file, and eleven suites read it through procedure_view in
+# _lib.sh. A helper names nothing to R3, so each of the eleven names the file
+# in its own source (Contract C-6), and refresh, which writes its own copies,
+# declares it fixture-only. The list is the story's, read out (C-7).
+#
+# THE PATH IS BUILT FROM TWO HALVES HERE, so the assertion below does not
+# itself select this suite: RED wrote it first and watched it print `all`
+# over the real suites, before any suite named the file (C-6). This suite's
+# own mention is the comment line that follows, written after that run.
+# The procedure's text, read through procedure_view: .claude/harness/procedure.md
+#
+# THE CONTROL is the same change over the suites with every whole mention of
+# the path made a longer path (`_was` appended, a path character, so R3
+# reads no clean hit): the suites as they stood on a655175, where no suite
+# named it. It prints `all`, with R5's reason.
+H136_P=".claude/harness/""procedure.md"
+h136_unname() {
+  local f
+  for f in "$d"/.claude/tests/*.test.sh; do
+    awk -v p="$H136_P" '{
+        out = ""; s = $0
+        while ((k = index(s, p)) > 0) { out = out substr(s, 1, k - 1) p "_was"; s = substr(s, k + length(p)) }
+        print out s }' "$f" > "$f.h136" && mv "$f.h136" "$f"
+  done
+}
+
+describe "HARNESS-136 AC-8: a change to the procedure file alone selects the eleven suites that read the procedure"
+
+h115_real
+h115_edit "$H136_P"
+h115_expect "AC-8: the procedure file changed alone over the real suites prints the eleven readers, and names refresh as not selected" \
+  "attest
+boundaries
+dispatch
+phase
+policy
+procedure
+reporting
+run-queue
+selftest-needed
+shipped-docs
+story" first "$(hdr 11 "$H115_M" 1)" \
+  "${H115_NS}refresh" \
+  "attest|$H136_P|mentioned" \
+  "boundaries|$H136_P|mentioned" \
+  "dispatch|$H136_P|mentioned" \
+  "phase|$H136_P|mentioned" \
+  "policy|$H136_P|mentioned" \
+  "procedure|$H136_P|mentioned" \
+  "reporting|$H136_P|mentioned" \
+  "run-queue|$H136_P|mentioned" \
+  "selftest-needed|$H136_P|mentioned" \
+  "shipped-docs|$H136_P|mentioned" \
+  "story|$H136_P|mentioned"
+
+describe "HARNESS-136 AC-8 (control): with no suite naming the procedure file, the same change prints all"
+
+h115_real h136_unname
+h115_edit "$H136_P"
+expect_suites "AC-8 control: the procedure file changed over suites that do not name it prints all, mapped by no rule" 0 \
+  "all" whole "${SUITES_ALL}$H136_P is mapped by no rule; defaulting to every suite" --suites
 
 summary "selftest-needed"

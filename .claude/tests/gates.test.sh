@@ -3993,8 +3993,10 @@ assert_eq "AC-11 control: configuring.md has the skipped-when row the new one go
   "$(printf '%s\n' "$_sr" | grep -c '^[0-9]')"
 assert_eq "AC-11: configuring.md's kinds table has the keep-when row once, straight after skipped-when's" yes \
   "$([ -n "$_kr" ] && [ "${_kr#*[!0-9]}" = "$_kr" ] && [ -n "$_sr" ] && [ "$_kr" = "$((_sr + 1))" ] && printf yes || printf "no (keep-when row at ${_kr:-none}, skipped-when row at ${_sr:-none})")"
-assert_eq "AC-11: and the count above the table says nine" 1 \
-  "$(count_line 'Nine more kinds, each explained in the skill and in `project.conf`'"'"'s own' "$(tr -d '\r' < "$CFG69")")"
+# Superseded in place by HARNESS-137 (Contract C-8): `repeated-by` is the
+# tenth kind, so the count this pins is now ten. Was `Nine more kinds`.
+assert_eq "AC-11: and the count above the table says ten" 1 \
+  "$(count_line 'Ten more kinds, each explained in the skill and in `project.conf`'"'"'s own' "$(tr -d '\r' < "$CFG69")")"
 
 # ---------------------------------------------------------------------------
 # HARNESS-079: --skip <id> runs every gate a full run would, minus the named
@@ -4389,5 +4391,660 @@ assert_eq "AC-2: --list exits 0" 0 "$rc"
 
 set_phase "$FIX" ""
 git -C "$FIX" checkout -q -- . 2>/dev/null
+
+# ---------------------------------------------------------------------------
+# HARNESS-134: the gate stamp carries the tree it judged (AC-1), and a full run
+# made in GREEN is recorded exactly as one made in GATES (AC-2).
+#
+# A fixture of its own, F134, so nothing earlier in this file can leave a
+# stamp, a record or a phase behind that these assertions would read. Every
+# assertion below runs unconditionally: the executed count is the same in RED
+# and GREEN (floors.conf). The needles are whole lines: `TREE=<hash>` with the
+# hash computed independently by the fixture's own lib.sh, so a stamp carrying
+# a second TREE line, a TREE line with anything after the hash, or a TREE line
+# of another tree fails it. AC-2 passes on arrival (it describes what gates.sh
+# already does); DV-2, owned by GATES, earns it with a mutation.
+F134="$(make_project_fixture)"
+trap '[ -n "$H30_SLEEP" ] && kill "$H30_SLEEP" 2>/dev/null; rm -rf "$FIX" "$H30W" "$F69" "$F134"' EXIT
+g134() { ( cd "$F134" && bash scripts/gates.sh "$@" 2>&1 ); }
+# h134   gate_tree_hash as F134's own lib.sh computes it over F134, or
+# `unavailable`. GIT_CEILING_DIRECTORIES so that, with .git moved away, git
+# cannot find a repository above the fixture.
+h134() { ( cd "$F134" && GIT_CEILING_DIRECTORIES="${F134%/*}" CLAUDE_PROJECT_DIR="$F134" bash -c '. .claude/hooks/lib.sh && gate_tree_hash' 2>/dev/null ); }
+s134() { tr -d '\r' < "$F134/.claude/state/last-gate-run" 2>/dev/null; }
+c134() { git -C "$F134" add -A -- . ':!.claude/state' >/dev/null 2>&1
+         git -C "$F134" -c user.email=t@t -c user.name=t commit -qm "$1" >/dev/null 2>&1; }
+H134_T1="$F134/docs/backlog/stories/T-1.md"
+H134_MARKER="$(sed -n "s/^GATE_MARKER='\(.*\)'$/\1/p" "$F134/.claude/hooks/lib.sh")"
+H134_HASH='^[0-9a-f]{40}([0-9a-f]{24})?$'
+# is134 <s>   yes when <s> is one git object id, else what it was.
+is134() { if [[ $1 =~ $H134_HASH ]]; then printf yes; else printf 'no: [%s]' "$1"; fi; }
+# tree134 <label>   AC-1's claim about the stamp the run just wrote: exactly one
+# line begins TREE=, and it is the whole line TREE=<gate_tree_hash now>.
+tree134() {
+  local h s; h="$(h134)"; s="$(s134)"
+  assert_eq "$1: the hash it is compared with is a hash (fixture precondition)" yes "$(is134 "$h")"
+  assert_eq "$1: the stamp has exactly one line beginning TREE=" 1 "$(count_re '^TREE=' "$s")"
+  assert_eq "$1: and that line is TREE=<what gate_tree_hash prints for this tree>, whole" 1 "$(count_line "TREE=$h" "$s")"
+}
+
+write_conf "$F134" <<'EOF'
+gate     | unit | required | . | printf 'Tests  47 passed (47)\n'
+evidence | unit | Tests +[1-9][0-9]* passed
+EOF
+story "$F134" T-1 GREEN </dev/null
+c134 "HARNESS-134 fixture: a conf and story T-1"
+H134_BASE="$(git -C "$F134" branch --show-current)"
+git -C "$F134" checkout -q -B story/T-1-fixture 2>/dev/null
+set_phase "$F134" GREEN
+
+describe "HARNESS-134 AC-1  every run that writes the gate stamp writes TREE=<gate_tree_hash>"
+
+out="$(g134)"; rc=$?
+assert_eq "AC-1 fixture precondition: the full run in GREEN records and exits 0" "1 0" \
+  "$(count_re '^recorded in docs/backlog/stories/T-1\.md' "$out") $rc"
+tree134 "AC-1 full run"
+H134_REC="$(sed -n 's/^    tree:   //p' "$H134_T1" | tr -d '\r')"
+assert_eq "AC-1: after a full recorded run the stamp's TREE equals the tree: line the same run wrote into ## Gate results" 1 \
+  "$(count_line "TREE=$H134_REC" "$(s134)")"
+assert_eq "AC-1: and that tree: line is a hash, so the equality is not two empty strings" yes "$(is134 "$H134_REC")"
+git -C "$F134" checkout -q -- docs/backlog/stories/T-1.md 2>/dev/null
+
+out="$(g134 --fast)"
+assert_eq "AC-1 fixture precondition: --fast wrote FULL=no" 1 "$(count_line 'FULL=no' "$(s134)")"
+tree134 "AC-1 --fast"
+out="$(g134 --gate unit)"
+tree134 "AC-1 --gate unit"
+out="$(g134 --required)"
+tree134 "AC-1 --required"
+
+write_conf "$F134" <<'EOF'
+gate     | unit | required | . | printf 'boom\n'; exit 1
+evidence | unit | Tests +[1-9][0-9]* passed
+EOF
+out="$(g134)"
+assert_eq "AC-1 fixture precondition: the failing run wrote RESULT=fail" 1 "$(count_line 'RESULT=fail' "$(s134)")"
+tree134 "AC-1 a failing run"
+git -C "$F134" checkout -q -- docs/backlog/stories/T-1.md 2>/dev/null
+
+write_conf "$F134" <<'EOF'
+gate     | unit | required | . | printf 'error: could not execute process (never executed)\n'; exit 101
+evidence | unit | Tests +[1-9][0-9]* passed
+EOF
+out="$(g134)"
+assert_eq "AC-1 fixture precondition: the blocked run wrote RESULT=blocked" 1 "$(count_line 'RESULT=blocked' "$(s134)")"
+tree134 "AC-1 a blocked run"
+git -C "$F134" checkout -q -- docs/backlog/stories/T-1.md .claude/harness/project.conf 2>/dev/null
+
+# A run refused for an untracked gated file still writes the stamp, and the
+# hash in it leaves the untracked file out, as gate_tree_hash does.
+printf 'export const stray = 1\n' > "$F134/src/stray134.ts"
+out="$(g134)"
+assert_eq "AC-1 fixture precondition: the run was refused for the untracked file" 1 \
+  "$(count_re '^\(not recorded: 1 untracked gated file' "$out")"
+tree134 "AC-1 a run refused for an untracked file"
+rm -f "$F134/src/stray134.ts"
+git -C "$F134" checkout -q -- docs/backlog/stories/T-1.md 2>/dev/null
+
+# The control: one byte of a tracked source file, and the stamp no longer
+# describes the tree. Without it, a TREE line that ignored the tree would pass.
+out="$(g134)"
+H134_BEFORE="$(sed -n 's/^TREE=//p' <<< "$(s134)")"
+printf 'export const x = 2\n' > "$F134/src/main.ts"
+H134_AFTER="$(h134)"
+assert_eq "AC-1 control: after one byte of src/main.ts changed, gate_tree_hash is still a hash" yes "$(is134 "$H134_AFTER")"
+assert_eq "AC-1 control: and it no longer equals the stamp's TREE" 0 "$(count_line "TREE=$H134_AFTER" "$(s134)")"
+assert_eq "AC-1 control: while the stamp's TREE is still a hash (it did not simply go missing)" yes "$(is134 "$H134_BEFORE")"
+git -C "$F134" checkout -q -- src/main.ts docs/backlog/stories/T-1.md 2>/dev/null
+
+# C-1: with no git repository the hash is unavailable, and the line says so.
+mv "$F134/.git" "$F134/.git-h134"
+out="$( cd "$F134" && GIT_CEILING_DIRECTORIES="${F134%/*}" bash scripts/gates.sh --fast 2>&1 )"
+assert_eq "C-1: with no repository the hash is unavailable (fixture precondition)" unavailable "$(h134)"
+assert_eq "C-1: and the stamp says TREE=unavailable, once, whole" "1 1" \
+  "$(count_re '^TREE=' "$(s134)") $(count_line 'TREE=unavailable' "$(s134)")"
+mv "$F134/.git-h134" "$F134/.git"
+
+describe "HARNESS-134 AC-2  a full run in GREEN is recorded, and check-boundaries.sh accepts the record at REVIEW"
+
+# A file the story created, staged before the closing run: the rule GREEN ->
+# GATES states today, met one phase earlier.
+printf 'export const created = 1\n' > "$F134/src/created134.ts"
+git -C "$F134" add src/created134.ts >/dev/null 2>&1
+set_phase "$F134" GREEN
+out="$(g134)"; rc=$?
+GR134="$(sed -n '/^## Gate results/,/^## Notes/p' "$H134_T1" | tr -d '\r')"
+assert_eq "AC-2: the run in GREEN says it recorded, whole line" 1 \
+  "$(count_line 'recorded in docs/backlog/stories/T-1.md (## Gate results)' "$out")"
+assert_eq "AC-2: and exits 0" 0 "$rc"
+assert_eq "AC-2: ## Gate results holds the marker, whole line" 1 "$(count_line "$H134_MARKER" "$GR134")"
+assert_eq "AC-2: and one run: line" 1 "$(count_re '^    run:    [0-9-]+T[0-9:]+Z$' "$GR134")"
+assert_eq "AC-2: and one commit: line" 1 "$(count_re '^    commit: [0-9a-f]+' "$GR134")"
+assert_eq "AC-2: and one tree: line holding gate_tree_hash now" 1 "$(count_line "    tree:   $(h134)" "$GR134")"
+assert_eq "AC-2: and result: pass" 1 "$(count_re '^    result: pass \(' "$GR134")"
+assert_eq "AC-2: the stamp says FULL=yes" 1 "$(count_line 'FULL=yes' "$(s134)")"
+H134_TREE="$(h134)"
+out="$( cd "$F134" && bash scripts/phase.sh set T-1 GATES 2>&1 )"; rc=$?
+assert_eq "AC-2 fixture precondition: phase.sh set T-1 GATES exits 0" 0 "$rc"
+out="$( cd "$F134" && bash scripts/phase.sh set T-1 REVIEW 2>&1 )"; rc=$?
+assert_eq "AC-2 fixture precondition: phase.sh set T-1 REVIEW exits 0" 0 "$rc"
+c134 "HARNESS-134 fixture: T-1 at REVIEW with GREEN's record"
+assert_eq "AC-2 fixture precondition: committing the story moved no gated file" "$H134_TREE" "$(h134)"
+out="$( cd "$F134" && GITHUB_HEAD_REF= PR_HEAD_SHA= bash scripts/check-boundaries.sh "$H134_BASE" 2>&1 )"
+assert_eq "AC-2: check-boundaries.sh prints the ok line: gate record matches the working tree, for that tree" 1 \
+  "$(count_line "ok    gate record matches the working tree (tree $H134_TREE)" "$(tr -d '\r' <<< "$out")")"
+assert_eq "AC-2: and does not refuse the record" 0 "$(count_re '^FAIL  story T-1: gates were recorded against tree' "$out")"
+
+# The twin: the same run with the created file left untracked.
+story "$F134" T-1 GREEN </dev/null
+c134 "HARNESS-134 fixture: T-1 back to GREEN"
+set_phase "$F134" GREEN
+printf 'export const created2 = 1\n' > "$F134/src/created134b.ts"
+out="$(g134)"; rc=$?
+assert_eq "AC-2 twin: one line '(not recorded: 1 untracked gated file(s) ...)'" 1 \
+  "$(count_re '^\(not recorded: 1 untracked gated file\(s\) are not in the tree this run would stamp' "$out")"
+assert_eq "AC-2 twin: and the run exits 1" 1 "$rc"
+assert_eq "AC-2 twin: nothing claims to have recorded" 0 "$(count_re '^recorded in docs/backlog/stories/T-1\.md' "$out")"
+rm -f "$F134/src/created134b.ts"
+set_phase "$F134" ""
+
+# ============================================================================
+# HARNESS-137: a gate whose tests another gate already runs (`repeated-by`)
+# ============================================================================
+#
+# `repeated-by | unit | coverage` says coverage's command is unit's command
+# with more arguments. In a run holding both, coverage runs first; if it
+# passes, unit's command is not run and unit is reported PASS "not run
+# separately"; if it does not pass, unit runs its own command after it.
+#
+# The fixture is the story's: one script C (`bash .claude/state/c137.sh`)
+# that appends `args:<its arguments>` to .claude/state/c137.count on every
+# invocation and prints `Tests 12 passed`. Whether unit's command ran is
+# therefore a line `args:` in a file, not a reading of the summary. A mode
+# file (.claude/state/c137.cov for an invocation carrying --coverage,
+# c137.unit for one without) makes that invocation fail (exit 1), print no
+# evidence (noev) or print `Tests 3 passed` (low, under the floor of 10).
+# Everything lives under .claude/state, which no gated-file check reads.
+#
+# Needles are whole lines (count_line) or anchored regexes (count_re); the
+# reasons are Contract C-4's, byte for byte. Passing on arrival, with the
+# feature absent, and earned by DV-2 in GATES: AC-3's "unit runs its own
+# command" cases, AC-2's "no `not run separately`" controls, AC-4's "no
+# --separately: line" control, AC-6's no-line control and AC-7's two
+# check-boundaries lines (in RED unit simply runs and passes, or fails).
+F137="$(make_project_fixture)"
+trap '[ -n "$H30_SLEEP" ] && kill "$H30_SLEEP" 2>/dev/null; rm -rf "$FIX" "$H30W" "$F69" "$F79" "$F134" "$F137"' EXIT
+g137() { ( cd "$F137" && bash scripts/gates.sh "$@" 2>&1 ); }
+c137() { git -C "$F137" add -A -- . ':!.claude/state' >/dev/null 2>&1
+         git -C "$F137" -c user.email=t@t -c user.name=t commit -qm "$1" >/dev/null 2>&1; }
+S137="$F137/.claude/state"
+cat > "$S137/c137.sh" <<'EOF'
+d="${0%/*}"
+printf 'args:%s\n' "$*" >> "$d/c137.count"
+m=""
+case " $* " in
+  *" --coverage "*) [ -f "$d/c137.cov" ] && m="$(cat "$d/c137.cov")" ;;
+  *)                [ -f "$d/c137.unit" ] && m="$(cat "$d/c137.unit")" ;;
+esac
+case "$m" in
+  fail) printf 'boom\n'; exit 1 ;;
+  noev) printf 'nothing to report\n' ;;
+  low)  printf 'Tests 3 passed\n' ;;
+  *)    printf 'Tests 12 passed\n' ;;
+esac
+EOF
+# The same script under a name C is only a prefix of (AC-5's `C2` case).
+cp "$S137/c137.sh" "$S137/c137.sh2"
+# k137   the invocations, one `args:...` line each, joined by `|`; empty if none.
+k137() { tr -d '\r' < "$S137/c137.count" 2>/dev/null | awk 'NR > 1 { printf "|" } { printf "%s", $0 }'; }
+# r137   forget every invocation and every failure mode.
+r137() { rm -f "$S137/c137.count" "$S137/c137.cov" "$S137/c137.unit"; }
+h137_conf() { { printf 'BOOTSTRAPPED=yes\n'; printf '%s\n' "$@"; } > "$F137/.claude/harness/project.conf"; }
+U137='gate     | unit     | required | . | bash .claude/state/c137.sh'
+UO137='gate     | unit     | optional | . | bash .claude/state/c137.sh'
+P137='gate     | coverage | required | . | bash .claude/state/c137.sh --coverage'
+PO137='gate     | coverage | optional | . | bash .claude/state/c137.sh --coverage'
+EU137='evidence | unit     | Tests +[1-9][0-9]* passed'
+EP137='evidence | coverage | Tests +[1-9][0-9]* passed'
+FU137='floor    | unit     | 10'
+FP137='floor    | coverage | 10'
+L137='repeated-by | unit | coverage'
+# base137 [line...]   the story's fixture: unit then coverage, both required,
+# same evidence and floor, plus whatever lines follow.
+base137() { h137_conf "$U137" "$P137" "$EU137" "$EP137" "$FU137" "$FP137" "$@"; }
+H137_PU='^PASS         unit \([0-9]+s, observed 12, floor 10\)$'
+H137_PP='^PASS         coverage \([0-9]+s, observed 12, floor 10\)$'
+H137_NRS='PASS         unit (not run separately: coverage repeats it and passed, observed 12, floor 10)'
+H137_NOTE='not run separately: coverage repeats this command and passed'
+H137_DNP='coverage did not pass, so unit runs separately'
+H137_SEP='--separately: every gate ran its own command'
+H137_PASS2='All required gates passed (2 ran, 0 unconfigured, 0 known).'
+H137_PASS1='All required gates passed (1 ran, 0 unconfigured, 0 known).'
+# after137 <regex> <text>   the line directly after the first line matching <regex>.
+after137() { awk 'BEGIN { re = ARGV[1]; ARGV[1] = "" } f { print; exit } $0 ~ re { f = 1 }' "$1" <<< "$2"; }
+# ln137 <exact line> <text>   the number of its first occurrence, 0 if none.
+ln137() { awk 'BEGIN { s = ARGV[1]; ARGV[1] = "" } !f && $0 == s { print NR; f = 1 } END { if (!f) print 0 }' "$1" <<< "$2"; }
+# order137 <text> <line>...   yes when every line occurs, in this order.
+order137() {
+  local t="$1" prev=0 n; shift
+  for l in "$@"; do
+    n="$(ln137 "$l" "$t")"
+    { [ "$n" -gt 0 ] && [ "$n" -gt "$prev" ]; } || { printf 'no (%s at %s)' "$l" "$n"; return; }
+    prev="$n"
+  done
+  printf yes
+}
+stamp137() { tr -d '\r' < "$S137/last-gate-run" 2>/dev/null; }
+
+base137
+c137 "HARNESS-137 fixture: track project.conf"
+
+describe "HARNESS-137 AC-1  a passing repeating gate stands for the gate it repeats, whose command is not run"
+
+# The control first: it also leaves a unit.log from an older run behind.
+r137; base137; rm -f "$S137/last-gate-run"
+out="$(g137)"; rc=$?
+assert_eq "AC-1 control: without the line C is invoked twice, unit's command first" \
+  "args:|args:--coverage" "$(k137)"
+assert_eq "AC-1 control: and unit's summary line carries a duration" 1 "$(count_re "$H137_PU" "$out")"
+assert_eq "AC-1 control: the last line counts two gates as ran, exit 0" "1 0" "$(count_line "$H137_PASS2" "$out") $rc"
+assert_eq "AC-1 control: the stamp says FULL=yes" 1 "$(count_line FULL=yes "$(stamp137)")"
+assert_eq "AC-1 control: the older unit.log this leaves is the command's output, not the note" \
+  0 "$(count_line "$H137_NOTE" "$(tr -d '\r' < "$S137/gate-logs/unit.log" 2>/dev/null)")"
+
+r137; base137 "$L137"; rm -f "$S137/gate-logs/unit.failed.log" "$S137/last-gate-run"
+out="$(g137)"; rc=$?
+assert_eq "AC-1: with the line C was invoked exactly once, with --coverage" "args:--coverage" "$(k137)"
+assert_eq "AC-1: the summary holds coverage's PASS line with a duration, observed 12, floor 10" 1 \
+  "$(count_re "$H137_PP" "$out")"
+assert_eq "AC-1: directly after it, exactly unit's not-run-separately PASS line" "$H137_NRS" \
+  "$(after137 "$H137_PP" "$out")"
+assert_eq "AC-1: that line appears once" 1 "$(count_line "$H137_NRS" "$out")"
+assert_eq "AC-1: and unit has no summary line with a duration" 0 "$(count_re "$H137_PU" "$out")"
+assert_eq "AC-1: the last line counts one gate fewer as ran than the control" 1 "$(count_line "$H137_PASS1" "$out")"
+assert_eq "AC-1: unit.log is the one line saying it was not run separately" "1|$H137_NOTE" \
+  "$(awk 'END { printf "%d", NR }' "$S137/gate-logs/unit.log" 2>/dev/null)|$(tr -d '\r' < "$S137/gate-logs/unit.log" 2>/dev/null)"
+assert_eq "AC-1: the run exits 0" 0 "$rc"
+assert_eq "C-3: at unit's turn its header is followed directly by the note" "$H137_NOTE" \
+  "$(after137 '^=== gate: unit \(required\) ===$' "$out")"
+assert_eq "C-3: no unit.failed.log is written" no "$([ -e "$S137/gate-logs/unit.failed.log" ] && printf yes || printf no)"
+assert_eq "C-3: and stdout says nothing about coverage not passing" 0 "$(count_line "$H137_DNP" "$out")"
+assert_eq "AC-4: the stamp of the same run without --separately says FULL=yes" 1 "$(count_line FULL=yes "$(stamp137)")"
+
+describe "HARNESS-137 AC-2  a repeating gate that does not pass sends the repeated gate to its own command"
+
+for c137case in "a:fail:a non-zero exit" "b:noev:exit 0 with no evidence match" "c:low:exit 0 below the floor"; do
+  c137l="${c137case%%:*}"; c137m="${c137case#*:}"; c137w="${c137m#*:}"; c137m="${c137m%%:*}"
+  r137; base137 "$L137"; printf '%s\n' "$c137m" > "$S137/c137.cov"
+  out="$(g137)"; rc=$?
+  assert_eq "AC-2 ($c137l, $c137w): unit's own command runs after coverage's" "args:--coverage|args:" "$(k137)"
+  assert_eq "AC-2 ($c137l): stdout says coverage did not pass, so unit runs separately, once" 1 \
+    "$(count_line "$H137_DNP" "$out")"
+  assert_eq "AC-2 ($c137l): after coverage's header and before unit's" yes \
+    "$(order137 "$out" '=== gate: coverage (required) ===' "$H137_DNP" '=== gate: unit (required) ===')"
+  assert_eq "AC-2 ($c137l): the summary holds FAIL coverage" 1 "$(count_re '^FAIL         coverage ' "$out")"
+  assert_eq "AC-2 ($c137l): and unit's PASS line as today, with a duration, observed 12, floor 10" 1 \
+    "$(count_re "$H137_PU" "$out")"
+  assert_eq "AC-2 ($c137l): the run exits 1" 1 "$rc"
+  assert_eq "AC-2 ($c137l) control: not run separately is nowhere in the output" 0 "$(count_re 'not run separately' "$out")"
+done
+
+r137; h137_conf "$U137" "$PO137" "$EU137" "$EP137" "$FU137" "$FP137" "$L137" \
+  'waiver   | coverage | the instrumented run times out on this host'
+printf 'fail\n' > "$S137/c137.cov"
+out="$(g137)"; rc=$?
+assert_eq "AC-2 (d, coverage optional with a waiver): unit's own command runs after coverage's" \
+  "args:--coverage|args:" "$(k137)"
+assert_eq "AC-2 (d): stdout says coverage did not pass, so unit runs separately, once" 1 "$(count_line "$H137_DNP" "$out")"
+assert_eq "AC-2 (d): coverage is reported KNOWN" 1 "$(count_re '^KNOWN        coverage \(' "$out")"
+assert_eq "AC-2 (d): unit's PASS line as today" 1 "$(count_re "$H137_PU" "$out")"
+assert_eq "AC-2 (d): the run exits 0, as it does today" 0 "$rc"
+assert_eq "AC-2 (d) control: not run separately is nowhere in the output" 0 "$(count_re 'not run separately' "$out")"
+
+r137; base137 "$L137"; printf 'fail\n' > "$S137/c137.cov"; printf 'fail\n' > "$S137/c137.unit"
+out="$(g137)"; rc=$?
+assert_eq "AC-2 (unit failing too): unit's own command runs after coverage's" "args:--coverage|args:" "$(k137)"
+assert_eq "AC-2 (unit failing too): the summary holds both FAIL lines" "1 1" \
+  "$(count_re '^FAIL         coverage ' "$out") $(count_re '^FAIL         unit ' "$out")"
+assert_eq "AC-2 (unit failing too): the run exits 1" 1 "$rc"
+assert_eq "AC-2 (unit failing too) control: not run separately is nowhere in the output" 0 \
+  "$(count_re 'not run separately' "$out")"
+
+describe "HARNESS-137 AC-3  when coverage's command is not run, unit runs its own, as today"
+
+# h137_alone <label> <gates.sh args...>   with the conf already written.
+h137_alone() {
+  local label="$1" o r; shift
+  r137
+  o="$(g137 "$@")"; r=$?
+  assert_eq "AC-3 ($label): unit's own command ran, and coverage's did not" "args:" "$(k137)"
+  assert_eq "AC-3 ($label): unit's PASS line as today, with a duration; exit 0" "1 0" "$(count_re "$H137_PU" "$o") $r"
+  assert_eq "AC-3 ($label): not run separately is nowhere in the output, nor coverage did not pass" "0 0" \
+    "$(count_re 'not run separately' "$o") $(count_line "$H137_DNP" "$o")"
+}
+base137 "$L137"
+h137_alone "--gate unit" --gate unit
+h137_alone "--skip coverage" --skip coverage
+base137 "$L137" 'slow     | coverage | the instrumented run, too slow for every loop'
+h137_alone "--fast, coverage slow" --fast
+h137_alone_conf_ondemand() { h137_conf "$U137" "$PO137" "$EU137" "$EP137" "$FU137" "$FP137" "$L137" \
+  'ondemand | coverage | run on request only'; }
+h137_alone_conf_ondemand
+h137_alone "coverage optional and ondemand, a full run"
+h137_conf "$U137" "$PO137" "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+h137_alone "--required, coverage optional" --required
+
+r137; base137 "$L137"
+out="$(g137 --gate coverage)"; rc=$?
+assert_eq "AC-3 (--gate coverage): coverage's command alone ran" "args:--coverage" "$(k137)"
+assert_eq "AC-3 (--gate coverage): coverage passes, exit 0" "1 0" "$(count_re "$H137_PP" "$out") $rc"
+assert_eq "AC-3 (--gate coverage): and the output does not mention unit" 0 \
+  "$(count_re '(^|[^A-Za-z0-9_-])unit([^A-Za-z0-9_-]|$)' "$out")"
+
+describe "HARNESS-137 AC-4  --separately: every gate runs its own command"
+
+r137; base137 "$L137"; rm -f "$S137/last-gate-run"
+out="$(g137 --separately)"; rc=$?
+assert_eq "AC-4: C is invoked twice, unit first and without --coverage" "args:|args:--coverage" "$(k137)"
+assert_eq "AC-4: both summary lines carry a duration" "1 1" "$(count_re "$H137_PU" "$out") $(count_re "$H137_PP" "$out")"
+assert_eq "AC-4: the output holds the --separately line, whole, once" 1 "$(count_line "$H137_SEP" "$out")"
+assert_eq "AC-4: the stamp says FULL=yes" 1 "$(count_line FULL=yes "$(stamp137)")"
+assert_eq "AC-4: the run counts two gates as ran, exit 0" "1 0" "$(count_line "$H137_PASS2" "$out") $rc"
+assert_eq "AC-4: not run separately is nowhere in the output" 0 "$(count_re 'not run separately' "$out")"
+
+r137; base137
+out="$(g137 --separately)"; rc=$?
+assert_eq "AC-4: with no repeated-by line --separately is a plain full run: both commands, exit 0" \
+  "args:|args:--coverage 0" "$(k137) $rc"
+assert_eq "AC-4: and prints no --separately: line" 0 "$(count_re '^--separately:' "$out")"
+
+describe "HARNESS-137 AC-5  --audit and a run refuse a repeated-by line the manifest cannot support"
+
+# fail137 <label> <reason> <counter after a run, or *> <conf line>...
+# Under --audit: the whole line `FAIL unit         <reason>`, the only FAIL,
+# exit 1. On a run: `FAIL         unit (<reason>)`, unit's command not run,
+# coverage run as today (the counter, unless *), exit 1.
+fail137() {
+  local label="$1" reason="$2" want="$3" a ra o ro; shift 3
+  h137_conf "$@"
+  a="$(g137 --audit)"; ra=$?
+  assert_eq "AC-5 ($label): --audit prints the whole FAIL line, it is the only FAIL, exit 1" "1 1 1" \
+    "$(count_line "$(printf 'FAIL %-12s %s' unit "$reason")" "$a") $(count_re '^FAIL ' "$a") $ra"
+  r137
+  o="$(g137)"; ro=$?
+  assert_eq "AC-5 ($label): a run's summary holds FAIL unit (<reason>), whole line; exit 1" "1 1" \
+    "$(count_line "FAIL         unit ($reason)" "$o") $ro"
+  if [ "$want" = '*' ]; then
+    assert_eq "AC-5 ($label): unit's command was not run" 0 "$(count_line 'args:' "$(tr -d '\r' < "$S137/c137.count" 2>/dev/null)")"
+  else
+    assert_eq "AC-5 ($label): unit's command was not run; coverage's ran as today" "$want" "$(k137)"
+  fi
+}
+G2_137='gate     | cov2     | required | . | bash .claude/state/c137.sh --coverage --more'
+E2_137='evidence | cov2     | Tests +[1-9][0-9]* passed'
+F2_137='floor    | cov2     | 10'
+fail137 "the repeating gate is not declared" 'repeated-by names no configured gate: covrage' 'args:--coverage' \
+  "$U137" "$P137" "$EU137" "$EP137" "$FU137" "$FP137" 'repeated-by | unit | covrage'
+fail137 "the gate names itself" 'repeated-by names the gate itself' 'args:--coverage' \
+  "$U137" "$P137" "$EU137" "$EP137" "$FU137" "$FP137" 'repeated-by | unit | unit'
+fail137 "two lines for one gate" 'repeated-by is declared twice for this gate (coverage and cov2); keep one' \
+  'args:--coverage|args:--coverage --more' \
+  "$U137" "$P137" "$G2_137" "$EU137" "$EP137" "$E2_137" "$FU137" "$FP137" "$F2_137" "$L137" 'repeated-by | unit | cov2'
+fail137 "a chain" 'repeated-by coverage, but coverage is itself repeated-by cov2: a chain is not followed' '*' \
+  "$U137" "$P137" "$G2_137" "$EU137" "$EP137" "$E2_137" "$FU137" "$FP137" "$F2_137" "$L137" 'repeated-by | coverage | cov2'
+fail137 "one of the two has no command" 'repeated-by coverage, but one of the two has no command' '' \
+  "$U137" 'gate     | coverage | optional | . |' "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+fail137 "different directories" 'repeated-by coverage, but the two run in different directories (. and src)' 'args:--coverage' \
+  "$U137" 'gate     | coverage | required | src | bash ../.claude/state/c137.sh --coverage' "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+H137_R7="repeated-by coverage, but coverage's command is not this gate's command followed by more arguments"
+fail137 "the same command, nothing added" "$H137_R7" 'args:' \
+  "$U137" 'gate     | coverage | required | . | bash .claude/state/c137.sh' "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+fail137 "C2: C is only a prefix of a longer word" "$H137_R7" 'args:--coverage' \
+  "$U137" 'gate     | coverage | required | . | bash .claude/state/c137.sh2 --coverage' "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+H137_R8="repeated-by coverage, but coverage's command contains a shell operator: only a plain command with more arguments can be judged a repeat"
+fail137 "a shell operator: a pipe" "$H137_R8" 'args:--coverage' \
+  "$U137" 'gate     | coverage | required | . | bash .claude/state/c137.sh --coverage | cat' "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+H137_R9='repeated-by coverage, but the two do not share one evidence regex'
+fail137 "different evidence regexes" "$H137_R9" 'args:--coverage' \
+  "$U137" "$P137" "$EU137" 'evidence | coverage | Tests [0-9]+ passed' "$FU137" "$FP137" "$L137"
+fail137 "coverage has no evidence line" "$H137_R9" 'args:--coverage' \
+  "$U137" "$P137" "$EU137" "$L137"
+fail137 "both evidence lines are -" "$H137_R9" 'args:--coverage' \
+  "$U137" "$P137" 'evidence | unit     | -' 'evidence | coverage | -' "$L137"
+H137_R10='repeated-by coverage, but the two do not have the same floor'
+fail137 "different floors" "$H137_R10" 'args:--coverage' \
+  "$U137" "$P137" "$EU137" "$EP137" "$FU137" 'floor    | coverage | 11' "$L137"
+fail137 "a floor on one only" "$H137_R10" 'args:--coverage' \
+  "$U137" "$P137" "$EU137" "$EP137" "$FU137" "$L137"
+
+# Every operator C-4 #8 names, under --audit: each the only FAIL.
+for op137 in '|' '&' ';' '<' '>' '(' ')' '$' '`'; do
+  h137_conf "$U137" "gate     | coverage | required | . | bash .claude/state/c137.sh --coverage x${op137}y" \
+    "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+  a="$(g137 --audit)"; ra=$?
+  assert_eq "AC-5 (the operator $op137 in coverage's command): --audit refuses it, the only FAIL, exit 1" "1 1 1" \
+    "$(count_line "$(printf 'FAIL %-12s %s' unit "$H137_R8")" "$a") $(count_re '^FAIL ' "$a") $ra"
+done
+
+H137_DETAIL="$(printf '     %-12s repeated-by: %s' "" coverage)"
+# Quotes are not operators (C-4, "Quotes are allowed").
+h137_conf "$U137" "gate     | coverage | required | . | bash .claude/state/c137.sh --coverage \"x y\" 'z'" \
+  "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+a="$(g137 --audit)"; ra=$?
+assert_eq "AC-5 control (quotes in the added arguments): the audit passes with the repeated-by detail line" "0 1" \
+  "$ra $(count_line "$H137_DETAIL" "$a")"
+
+base137 "$L137" 'repeated-by | ghost | coverage'
+a="$(g137 --audit)"; ra=$?
+assert_eq "AC-5: a line whose first id names no gate fails the audit, whole line, the only FAIL, exit 1" "1 1 1" \
+  "$(count_line "$(printf 'FAIL %-12s %s' ghost 'a `repeated-by` line names no configured gate')" "$a") $(count_re '^FAIL ' "$a") $ra"
+
+base137 "$L137"
+a="$(g137 --audit)"; ra=$?
+assert_eq "AC-5 control: the fixture's own line passes the audit, exit 0" 0 "$ra"
+assert_eq "AC-5 control: with the detail line repeated-by: coverage, once" 1 "$(count_line "$H137_DETAIL" "$a")"
+assert_eq "AC-5 control: and it sits under unit's ok line, before coverage's" yes \
+  "$(order137 "$a" "$(printf 'ok   %-12s evidence: %s' unit 'Tests +[1-9][0-9]* passed')" "$H137_DETAIL" \
+      "$(printf 'ok   %-12s evidence: %s' coverage 'Tests +[1-9][0-9]* passed')")"
+
+# The four real pairs, with each project's real unit and coverage commands
+# (Context's table). Evidence and floor lines: the same on both gates, as the
+# story says they are; the regexes are the runners' own count lines, the
+# floor values representative, except clean_calendar's floor of 2 and
+# trump-crime-family's absent floor, which C-10 and C-4 name.
+# real137 <label> <S> <S's command> <P> <P's command> <evidence> <floor or ''>
+real137() {
+  local label="$1" s="$2" sc="$3" p="$4" pc="$5" ev="$6" fl="$7" lines
+  lines=("gate | $s | required | . | $sc" "gate | $p | required | . | $pc" "evidence | $s | $ev" "evidence | $p | $ev")
+  [ -n "$fl" ] && lines+=("floor | $s | $fl" "floor | $p | $fl")
+  lines+=("repeated-by | $s | $p")
+  h137_conf "${lines[@]}"
+}
+real137 fwb unit 'pnpm exec vitest run --project core --project ui' \
+  coverage 'pnpm exec vitest run --project core --project ui --coverage' 'Tests +[1-9][0-9]* passed' 1000
+a="$(g137 --audit)"; ra=$?
+assert_eq "AC-5 control (fantasy-world-builder's real pair): the audit passes with the detail line" "0 1" "$ra $(count_line "$H137_DETAIL" "$a")"
+real137 mt unit 'uv run pytest -q tests/core tests/ui' \
+  coverage 'uv run pytest -q tests/core tests/ui --cov=src/mangatl --cov-report=term-missing --cov-fail-under=90' \
+  '[1-9][0-9]* passed' 1000
+a="$(g137 --audit)"; ra=$?
+assert_eq "AC-5 control (manga-translator's real pair): the audit passes with the detail line" "0 1" "$ra $(count_line "$H137_DETAIL" "$a")"
+real137 cal unit 'pnpm exec vitest run --project unit' \
+  coverage 'pnpm exec vitest run --project unit --coverage' 'Tests +[1-9][0-9]* passed' 2
+a="$(g137 --audit)"; ra=$?
+assert_eq "AC-5 control (clean_calendar's real pair): the audit passes with the detail line" "0 1" "$ra $(count_line "$H137_DETAIL" "$a")"
+real137 tcf unit 'pnpm exec vitest run' coverage 'pnpm exec vitest run --coverage' 'Tests +[1-9][0-9]* passed' ''
+a="$(g137 --audit)"; ra=$?
+assert_eq "AC-5 control (trump-crime-family's real pair, no floor on either): the audit passes with the detail line" "0 1" "$ra $(count_line "$H137_DETAIL" "$a")"
+
+# The two real pairs that must be refused. coverage-core's tail after --cov=
+# is elided in the story; the refusal turns on its head, `tests/core --cov`
+# where unit has `tests/core tests/ui`.
+real137 mt-core unit 'uv run pytest -q tests/core tests/ui' \
+  coverage-core 'uv run pytest -q tests/core --cov=src/mangatl --cov-report=term-missing' '[1-9][0-9]* passed' 1000
+a="$(g137 --audit)"; ra=$?
+assert_eq "AC-5 control (manga-translator's unit repeated-by coverage-core): refused, the only FAIL, exit 1" "1 1 1" \
+  "$(count_line "$(printf 'FAIL %-12s %s' unit "repeated-by coverage-core, but coverage-core's command is not this gate's command followed by more arguments")" "$a") $(count_re '^FAIL ' "$a") $ra"
+real137 fwb-rust rust-unit 'cargo test --workspace' \
+  rust-coverage 'cargo llvm-cov --workspace' 'test result: ok\. [1-9]' ''
+a="$(g137 --audit)"; ra=$?
+assert_eq "AC-5 control (fantasy-world-builder's rust-unit repeated-by rust-coverage): refused, the only FAIL, exit 1" "1 1 1" \
+  "$(count_line "$(printf 'FAIL %-12s %s' rust-unit "repeated-by rust-coverage, but rust-coverage's command is not this gate's command followed by more arguments")" "$a") $(count_re '^FAIL ' "$a") $ra"
+
+describe "HARNESS-137 AC-6  --list shows the line under the gate it names"
+
+H137_LIST="$(printf '%-12s %-9s %-6s repeated-by: coverage (not run separately when coverage runs and passes)' "" "" "")"
+base137 "$L137"
+out="$(g137 --list)"; rc=$?
+assert_eq "AC-6: --list prints the repeated-by line, whole, once; exit 0" "1 0" "$(count_line "$H137_LIST" "$out") $rc"
+assert_eq "AC-6: it is the only line naming repeated-by" 1 "$(count_re 'repeated-by' "$out")"
+assert_eq "AC-6: and it sits under unit, before coverage's row" yes \
+  "$(order137 "$out" "$(printf '%-12s %-9s %-6s %s' unit required . 'bash .claude/state/c137.sh')" "$H137_LIST" \
+      "$(printf '%-12s %-9s %-6s %s' coverage required . 'bash .claude/state/c137.sh --coverage')")"
+base137
+out="$(g137 --list)"
+assert_eq "AC-6 control: without the line --list prints no repeated-by text at all" 0 "$(count_re 'repeated-by' "$out")"
+
+describe "HARNESS-137 C-1, C-2, C-4  the hold-back in other manifest shapes (R-2)"
+
+# R-2 (diff review round 1, finding 1): every run above is `unit` directly
+# above `coverage` with one valid line. These four shapes are the rest of the
+# Contract: a gate declared between S and P (C-2, the held line survives a
+# turn that is not P's), S declared below P (C-2, "keeps its place"), one P
+# repeating two gates (C-1), and an invalid line under --separately (C-4,
+# "judged whenever S's gate line is reached, --separately included").
+# sum137 <text>   the ids of the summary lines, in order, space-joined.
+sum137() { awk '/^(PASS|FAIL|KNOWN|WARN|BLOCKED|UNCONFIGURED) +[^ ]/ { printf "%s%s", (n++ ? " " : ""), $2 }' <<< "$1"; }
+H137_NEVER='never accounted for'
+
+# (a) unit, lint, coverage: lint's turn comes between, and unit's line is
+# still held through it and taken after coverage's.
+LN137='gate     | lint     | required | . | bash .claude/state/c137.sh --lint'
+ELN137='evidence | lint     | Tests +[1-9][0-9]* passed'
+r137; h137_conf "$U137" "$LN137" "$P137" "$EU137" "$ELN137" "$EP137" "$FU137" "$FP137" "$L137"
+out="$(g137)"; rc=$?
+assert_eq "R-2 (a, a gate between): lint's command, then coverage's; unit's is not run" \
+  "args:--lint|args:--coverage" "$(k137)"
+assert_eq "R-2 (a): the headers run lint, coverage, then unit" yes \
+  "$(order137 "$out" '=== gate: lint (required) ===' '=== gate: coverage (required) ===' '=== gate: unit (required) ===')"
+assert_eq "R-2 (a): the summary lines are lint, coverage, unit, in that order and no others" "lint coverage unit" \
+  "$(sum137 "$out")"
+assert_eq "R-2 (a): directly after coverage's PASS line, exactly unit's not-run-separately PASS line" "$H137_NRS" \
+  "$(after137 "$H137_PP" "$out")"
+assert_eq "R-2 (a): two gates ran, nothing is unaccounted for, exit 0" "1 0 0" \
+  "$(count_line "$H137_PASS2" "$out") $(count_re "$H137_NEVER" "$out") $rc"
+
+# (b) coverage declared above unit: unit keeps its place, after coverage's.
+r137; h137_conf "$P137" "$U137" "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+out="$(g137)"; rc=$?
+assert_eq "R-2 (b, unit declared below coverage): coverage's command alone ran" "args:--coverage" "$(k137)"
+assert_eq "R-2 (b): the summary lines are coverage, then unit, and no others" "coverage unit" "$(sum137 "$out")"
+assert_eq "R-2 (b): directly after coverage's PASS line, exactly unit's not-run-separately PASS line" "$H137_NRS" \
+  "$(after137 "$H137_PP" "$out")"
+assert_eq "R-2 (b): at unit's turn its header is followed directly by the note" "$H137_NOTE" \
+  "$(after137 '^=== gate: unit \(required\) ===$' "$out")"
+assert_eq "R-2 (b): one gate ran, nothing is unaccounted for, exit 0" "1 0 0" \
+  "$(count_line "$H137_PASS1" "$out") $(count_re "$H137_NEVER" "$out") $rc"
+
+# (c) unit and u2 both repeated by coverage: both held, both taken after
+# coverage's turn, in manifest order.
+U2_137='gate     | u2       | required | . | bash .claude/state/c137.sh --u2'
+PU2_137='gate     | coverage | required | . | bash .claude/state/c137.sh --u2 --coverage'
+EU2_137='evidence | u2       | Tests +[1-9][0-9]* passed'
+FU2_137='floor    | u2       | 10'
+H137_NRS2='PASS         u2 (not run separately: coverage repeats it and passed, observed 12, floor 10)'
+c137conf() { h137_conf "$U137" "$U2_137" "$PU2_137" "$EU137" "$EU2_137" "$EP137" "$FU137" "$FU2_137" "$FP137" \
+  "$L137" 'repeated-by | u2 | coverage'; }
+r137; c137conf
+out="$(g137)"; rc=$?
+assert_eq "R-2 (c, one gate repeating two): coverage's command alone ran" "args:--u2 --coverage" "$(k137)"
+assert_eq "R-2 (c): the summary lines are coverage, unit, u2, in that order and no others" "coverage unit u2" \
+  "$(sum137 "$out")"
+assert_eq "R-2 (c): unit's and u2's not-run-separately PASS lines, whole, once each" "1 1" \
+  "$(count_line "$H137_NRS" "$out") $(count_line "$H137_NRS2" "$out")"
+assert_eq "R-2 (c): at u2's turn its header is followed directly by the note" "$H137_NOTE" \
+  "$(after137 '^=== gate: u2 \(required\) ===$' "$out")"
+assert_eq "R-2 (c): one gate ran, nothing is unaccounted for, exit 0" "1 0 0" \
+  "$(count_line "$H137_PASS1" "$out") $(count_re "$H137_NEVER" "$out") $rc"
+r137; c137conf; printf 'fail\n' > "$S137/c137.cov"
+out="$(g137)"; rc=$?
+assert_eq "R-2 (c, coverage failing): coverage's command, then unit's, then u2's" \
+  "args:--u2 --coverage|args:|args:--u2" "$(k137)"
+assert_eq "R-2 (c, coverage failing): one did-not-pass note for each, the summary coverage, unit, u2; exit 1" \
+  "1 1 coverage unit u2 1" \
+  "$(count_line "$H137_DNP" "$out") $(count_line 'coverage did not pass, so u2 runs separately' "$out") $(sum137 "$out") $rc"
+
+# (d) --separately does not exempt an invalid line from being refused.
+r137; base137 'repeated-by | unit | nope'
+out="$(g137 --separately)"; rc=$?
+assert_eq "R-2 (d, --separately, an invalid line): unit's command is not run; coverage's is" "args:--coverage" "$(k137)"
+assert_eq "R-2 (d): the summary holds FAIL unit (repeated-by names no configured gate: nope), whole line; exit 1" "1 1" \
+  "$(count_line 'FAIL         unit (repeated-by names no configured gate: nope)' "$out") $rc"
+assert_eq "R-2 (d): the summary lines are unit, then coverage, in manifest order" "unit coverage" "$(sum137 "$out")"
+assert_eq "R-2 (d): no valid line, so no --separately: line, and no not-run-separately text" "0 0" \
+  "$(count_re '^--separately:' "$out") $(count_re 'not run separately' "$out")"
+r137
+
+describe "HARNESS-137 AC-7  the record of a not-run-separately PASS satisfies a story's required_gates"
+
+T137="$F137/docs/backlog/stories/T-1.md"
+story "$F137" T-1 GATES <<'EOF'
+required_gates: [unit]
+EOF
+h137_conf "$UO137" "$P137" "$EU137" "$EP137" "$FU137" "$FP137" "$L137"
+c137 "HARNESS-137 fixture: T-1 requires unit, optional in the manifest, repeated-by coverage"
+H137_BASE="$(git -C "$F137" branch --show-current)"
+git -C "$F137" checkout -q -B story/T-1-fixture 2>/dev/null
+set_phase "$F137" GATES
+r137
+out="$(g137)"; rc=$?
+assert_eq "AC-7 fixture precondition: the full run records and exits 0" "1 0" \
+  "$(count_line 'recorded in docs/backlog/stories/T-1.md (## Gate results)' "$out") $rc"
+GR137="$(sed -n '/^## Gate results/,/^## Notes/p' "$T137" | tr -d '\r')"
+assert_eq "AC-7: ## Gate results holds AC-1's not-run-separately PASS line for unit" 1 "$(count_line "    $H137_NRS" "$GR137")"
+out="$( cd "$F137" && bash scripts/phase.sh set T-1 REVIEW 2>&1 )"; rc=$?
+assert_eq "AC-7 fixture precondition: phase.sh set T-1 REVIEW exits 0" 0 "$rc"
+c137 "HARNESS-137 fixture: T-1 at REVIEW"
+out="$( cd "$F137" && GITHUB_HEAD_REF= PR_HEAD_SHA= bash scripts/check-boundaries.sh "$H137_BASE" 2>&1 )"
+assert_eq "AC-7: check-boundaries.sh prints the ok line for the story-required gate" 1 \
+  "$(count_line "ok    story-required gate 'unit' passed in the recorded run" "$(tr -d '\r' <<< "$out")")"
+
+# The control: coverage failing and unit failing after it.
+set_phase "$F137" GATES
+r137; printf 'fail\n' > "$S137/c137.cov"; printf 'fail\n' > "$S137/c137.unit"
+out="$(g137)"; rc=$?
+assert_eq "AC-7 control precondition: the failing full run records and exits 1" "1 1" \
+  "$(count_line 'recorded in docs/backlog/stories/T-1.md (## Gate results)' "$out") $rc"
+GR137="$(sed -n '/^## Gate results/,/^## Notes/p' "$T137" | tr -d '\r')"
+assert_eq "AC-7 control: the record has no PASS line for unit" 0 "$(count_re '^[[:space:]]*PASS[[:space:]]+unit( |\(|$)' "$GR137")"
+c137 "HARNESS-137 fixture: T-1 with a failing record"
+out="$( cd "$F137" && GITHUB_HEAD_REF= PR_HEAD_SHA= bash scripts/check-boundaries.sh "$H137_BASE" 2>&1 )"
+assert_eq "AC-7 control: check-boundaries.sh reports the recorded run has no PASS for it, whole line" 1 \
+  "$(count_line "FAIL  story T-1: frontmatter requires gate 'unit', but the recorded run has no PASS for it. Run 'bash scripts/gates.sh' again." "$(tr -d '\r' <<< "$out")")"
+r137; set_phase "$F137" ""
+
+describe "HARNESS-137 AC-8  the line is documented where a reader looks for it"
+
+# One assertion per part, so each part as it stands before the story is
+# reported by exactly one failing line (AC-8's control).
+PC137="$REPO_ROOT/.claude/harness/project.conf"
+( cd "$REPO_ROOT" && bash scripts/gates.sh --audit >/dev/null 2>&1 ); ra=$?
+assert_eq "AC-8 (a): project.conf has the # Format:  repeated-by comment line, and --audit still exits 0 on it" "1 0" \
+  "$(tr -d '\r' < "$PC137" | awk 'index($0, "# Format:  repeated-by | <gate id> | <gate id that repeats it>") == 1 { n++ } END { print n + 0 }') $ra"
+CFG137="$REPO_ROOT/.claude/skills/quality-gates/reference/configuring.md"
+assert_eq "AC-8 (b): configuring.md lists the repeated-by row and says Ten more kinds" "1 1" \
+  "$(count_line '    repeated-by  | <gate id> | <gate id that repeats it>' "$(tr -d '\r' < "$CFG137")") $(count_line 'Ten more kinds, each explained in the skill and in `project.conf`'"'"'s own' "$(tr -d '\r' < "$CFG137")")"
+SK137="$REPO_ROOT/.claude/skills/quality-gates/SKILL.md"
+# A paragraph, lines joined by single spaces so a phrase may wrap, holding
+# every needle C-7 names.
+assert_eq "AC-8 (c): SKILL.md has one paragraph naming repeated-by, what each verdict pair means, what a green run no longer sees, --separately and --gate" yes \
+  "$(tr -d '\r' < "$SK137" | awk 'BEGIN { RS = "" }
+      { p = $0; gsub(/[[:space:]]+/, " ", p)
+        if (index(p, "`repeated-by`") && index(p, "`coverage` failing and `unit` passing") && index(p, "both failing") \
+            && index(p, "passes only with instrumentation on") && index(p, "`--separately`") && index(p, "`--gate <id>`")) n++ }
+      END { print (n > 0 ? "yes" : "no") }')"
+out="$(g137 --help)"
+assert_eq "AC-8 (d): --help prints a usage line for --separately and names repeated-by" "1 yes" \
+  "$(count_re '^#   bash scripts/gates\.sh --separately +[^ ]' "$out") $(case "$out" in *'`repeated-by`'*) printf yes ;; *) printf no ;; esac)"
 
 summary "gates"

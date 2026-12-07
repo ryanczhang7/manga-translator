@@ -7,11 +7,19 @@ name: boundaries
 
 on:
   pull_request:
+  # The weekly run is what catches a wrong skip by `selftest.sh --ci` below
+  # (HARNESS-126): on `schedule` it runs every suite. The boundaries check is
+  # about a pull request's diff, so it runs on pull requests only.
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
-# A new push to a PR supersedes the run already going for it.
+# A new push to a PR supersedes the run already going for it. On `schedule` and
+# `workflow_dispatch` the group is the branch, and a second run must not cancel
+# the first.
 concurrency:
   group: boundaries-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   boundaries:
@@ -27,25 +35,27 @@ jobs:
       # here rather than in gates.yml (windows-latest, for PyInstaller) because
       # a full run is ~21-27 min of process spawn on Windows and ~31 s on Linux,
       # measured upstream on the same suites. They need only bash and git.
+      #
+      # The two tree guards (check-sigpipe.sh, check-grep-count.sh) run INSIDE
+      # this step (HARNESS-073): the `sigpipe` and `grep-count` suites run each
+      # one over this checkout and assert zero findings, so a finding fails here.
+      #
+      # FOUR SUITES AT A TIME (HARNESS-125), largest first; a step-level `env:`
+      # because ci-local.sh replays `run:` lines only. `--ci` (HARNESS-126): on a
+      # pull request whose diff changes no harness path it skips the upstream
+      # suites and still runs the two tree guards and every project-*.test.sh;
+      # on `schedule`, `workflow_dispatch`, a `run` answer or any doubt it runs
+      # every suite. It needs the base branch: the `fetch-depth: 0` above.
       - name: Harness self-test
-        run: bash scripts/selftest.sh
-
-      # Two harness guards (from agentic-dev-harness release 81; doctor.sh asks
-      # for both). A pipefail matcher that a closed pipe can turn into 141, and a
-      # `grep -c` fallback that prints a second value: both report the opposite
-      # of the truth while every process exits cleanly. The first is a race on
-      # the pipe buffer, so the run that matters is this one, on the runner.
-      # Bash and git only, like the self-test.
-      - name: Refuse pipefail SIGPIPE matchers
-        run: bash scripts/check-sigpipe.sh
-
-      - name: Refuse a printing grep -c fallback
-        run: bash scripts/check-grep-count.sh
+        env:
+          SELFTEST_JOBS: 4
+        run: bash scripts/selftest.sh --ci
 
       # The checkout here is a detached merge commit, so the script takes the
       # story from GITHUB_HEAD_REF (set by Actions) and recomputes the gate tree
       # hash at the PR head rather than at the merge.
       - name: Check agent boundaries and story hygiene
+        if: github.event_name == 'pull_request'
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash scripts/check-boundaries.sh origin/${{ github.base_ref }}

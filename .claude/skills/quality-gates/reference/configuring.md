@@ -17,7 +17,7 @@ fail gets a waiver naming why:
 A waiver turns that gate's failure from `WARN` into `KNOWN` so that `WARN`
 always means something changed. It is refused on required gates.
 
-Nine more kinds, each explained in the skill and in `project.conf`'s own
+Ten more kinds, each explained in the skill and in `project.conf`'s own
 comments:
 
     floor        | <gate id> | <minimum count read out of the evidence match>
@@ -29,6 +29,7 @@ comments:
     blocked-when | <gate id> | <regex meaning this runner could not START>
     skipped-when | <gate id> | <regex meaning the work was skipped, not lost>
     keep-when    | <gate id> | <regex of a failure nobody has explained yet>
+    repeated-by  | <gate id> | <gate id that repeats it>
 
 `floor` catches a gate that quietly started doing much less; `no-count` says
 this gate has no count to floor, so it reports `observed -` and any floor on it
@@ -71,6 +72,19 @@ regex and the line it matched, and prints `signature log kept:`. A kept file is
 never rewritten; at most 5 are held per gate, the oldest evicted. Add a line
 only for a failure nobody has explained, and remove it once the failure is.
 `--audit` refuses a line naming no gate, and one with no pattern.
+
+`repeated-by | unit | coverage` says `coverage`'s command is `unit`'s command,
+one space, and more arguments, with the same evidence regex and the same floor.
+In a run holding both, `unit`'s turn follows `coverage`'s; when `coverage` ran
+and passed, `unit`'s command is not run and its summary line reads `PASS
+unit (not run separately: coverage repeats it and passed, ...)` with
+`coverage`'s count. When `coverage` did not pass, `unit` runs its own command as
+it always did. `--gate unit` and `--separately` run it regardless. `--audit`
+and a run refuse a line they cannot judge a repeat: two lines for one gate, a
+gate naming itself or no gate, a chain, an empty command, different directories,
+a command that is not a plain extension (a shell operator included), and
+differing evidence or floor lines. What cannot be checked is that the added
+arguments only observe: the line is the project's claim.
 
 Once CI has run a gate for real, record how much slower one test is there:
 

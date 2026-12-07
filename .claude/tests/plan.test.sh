@@ -27,6 +27,9 @@
 #     "the weaker model" means that fixture's base row and "the stronger"
 #     its exception rows; it is a statement about the fixture, not about the
 #     models.
+#
+# fixture-only: CLAUDE.md
+#   names it only in a comment; never reads the file.
 
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
@@ -583,7 +586,7 @@ write_fixture() {
     printf -- '## Acceptance criteria\n\n- **AC-1** - it works.\n\n## Contract\n\n`src/core/world.ts` exports `buildWorld(seed: number): World`.\n\n'
     [ "$2" = middle ] && printf -- '## Model guidance\n\nstale plan from an earlier run\n\n'
     printf -- '## Out of scope\n\n- nothing.\n\n## Notes\n\nhand-written notes.\n'
-    [ "$2" = last ] && printf -- '\n## Model guidance\n\nstale plan from an earlier run\n\n**Resolved:**\n\n- RED - written by hand, and replaced on purpose (see Out of scope)\n'
+    [ "$2" = last ] && printf -- '\n## Model guidance\n\nstale plan from an earlier run\n\n**Resolved:**\n\n- RED - recorded under the marker, and kept by the write (HARNESS-139)\n'
   } > "$STORY_DIR/$1.md"
 }
 
@@ -694,18 +697,22 @@ assert_eq "AC-3: the section a heading-less story gained is replaced on the next
 # CONTROL: the heading is the LAST section, with nothing after it. The awk's
 # skip runs to end of file; the file must still end with exactly one heading,
 # with the whole plan beneath it - down to its last line - and everything before
-# the heading untouched. (The stale body's hand-written Resolved line is
-# discarded: that is the replacing behaviour AC-3 pins, and preserving it is
-# out of scope.)
+# the heading untouched. The stale body ends in `**Resolved:**` and one line
+# under it, and since HARNESS-139 that line is a RECORD (story C-2, C-6): the
+# stale text above the marker is replaced, the line is carried across, directly
+# after the plan's last line, and is the file's last line. WORLD-097 discarded
+# it on purpose; HARNESS-139 AC-1 reverses that for the lines under the marker.
 reference="$(rendered_plan T-53)"
 write_fixture T-53 last
 cp "$STORY_DIR/T-53.md" "$FIX/T-53.before"
 out="$(plan write T-53)"; rc=$?
 assert_eq "AC-3 control: a heading that is the last section still ends up as exactly one" \
   1 "$(mg_count "$STORY_DIR/T-53.md")"
-assert_eq "AC-3 control: with the rendered plan as its body" "$reference" "$(mg_body "$STORY_DIR/T-53.md")"
-assert_eq "AC-3 control: and the file ends with the plan's last line, not short of it" \
-  '     another — what that changed. A choice with no verdict is folklore. -->' \
+assert_eq "AC-3 control: with the rendered plan, then the line recorded under the marker, as its body" \
+  "$reference
+- RED - recorded under the marker, and kept by the write (HARNESS-139)" "$(mg_body "$STORY_DIR/T-53.md")"
+assert_eq "AC-3 control: and the file ends with the recorded line, not short of it" \
+  '- RED - recorded under the marker, and kept by the write (HARNESS-139)' \
   "$(tail -n 1 "$STORY_DIR/T-53.md")"
 assert_eq "AC-3 control: and everything before the heading is untouched" \
   "$(without_mg "$FIX/T-53.before")" "$(without_mg "$STORY_DIR/T-53.md")"
@@ -844,6 +851,238 @@ assert_eq "HARNESS-065 AC-4: and leaves the story file byte-identical to what it
   identical "$(identical "$FIX/T-56.before" "$STORY_DIR/T-56.md")"
 assert_eq "HARNESS-065 AC-4: and leaves neither the .new candidate nor the temp file behind" \
   "absent/" "$(present "$STORY_DIR/T-56.md.new")/$(find "$FIX/.claude" -name 'plan-write.*.md' 2>/dev/null)"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-139: write keeps the lines already recorded under Resolved"
+
+# THE DEFECT. `cmd_write`'s splice prints the rendered plan at the heading and
+# skips EVERY existing line of the section, so the dispatch lines the
+# orchestrator appended under `**Resolved:**` - the record `rules.md` requires,
+# "the resolved model of every dispatch, by name" - are deleted by the tool the
+# procedure tells the PO to re-run after amending the contract. Reproduced on
+# HARNESS-137: nine lines gone, exit 0, success line printed.
+#
+# THE TERMS (story C-2). The MARKER is the first whole line `**Resolved:**` in
+# the section; the PLACEHOLDER is the three-line comment the write renders
+# under it; the RECORD is what follows them to the end of the section. The plan
+# above the marker is the tool's and is replaced; the record is carried across
+# untouched, starting on the line directly after the placeholder's last line.
+#
+# THE NEEDLES ARE WHOLE FILES OR WHOLE LINES. A record line contains `RED` and
+# `opus`, and so does every rendered table, so nothing here searches for a
+# substring of one. What follows the placeholder is extracted to a file and
+# `cmp`ed against the record as written; whole stories are `cmp`ed against the
+# file they must equal; a line's presence is counted with `grep -cxF`. Files,
+# not `$(...)`, wherever trailing blank lines are part of the claim, because
+# command substitution strips them.
+#
+# THE FIXTURES ARE BUILT THE WAY THE ORCHESTRATOR BUILDS A STORY (C-8): a stale
+# section, `plan write` once, then the record put directly after the
+# placeholder's last line - with `printf >>` where the section is the last one
+# in the file, and by inserting the lines where another section follows. So the
+# plan above the marker is whatever the tool renders and no table is copied
+# into this file.
+PH_FIRST='<!-- One line per dispatch, as it happened: phase, agent, the model that'
+PH_LAST='     another — what that changed. A choice with no verdict is folklore. -->'
+REC_1='- PLANNED, `lead-po`: planned `fable`, resolved Fable 5.2 (`claude-fable-5-2`), 2026-11-29; no override reported.'
+REC_2='- RED, `test-developer`: planned `opus`, resolved Opus 5.5 (`claude-opus-5-5`), 2026-12-02; no override reported.'
+REC_3='- GREEN, `feature-developer`: planned `opus`, resolved Opus 5.5 (`claude-opus-5-5`), 2026-12-02; no override reported.'
+STALE_ROW='| RED | `test-developer` | `haiku` | a row models.conf no longer renders |'
+
+H139="$FIX/h139"
+mkdir -p "$H139"
+# The stale section: text above where a marker would be, nothing recorded.
+printf -- 'stale plan from an earlier run\n%s\n\n' "$STALE_ROW" > "$H139/stale"
+# The record where another section follows: three lines and the blank line the
+# orchestrator leaves before the next heading.
+printf -- '%s\n%s\n%s\n\n' "$REC_1" "$REC_2" "$REC_3" > "$H139/rec3-mid"
+# The record where the section is the last in the file: three lines.
+printf -- '%s\n%s\n%s\n' "$REC_1" "$REC_2" "$REC_3" > "$H139/rec3-last"
+
+# rec_fixture <id> <middle|last> <body-file>   A story whose `## Model guidance`
+# holds <body-file>, either between `## Contract` and `## Out of scope` or as
+# the last section of the file. A real contract, as write_fixture's.
+rec_fixture() {
+  mkdir -p "$STORY_DIR"
+  {
+    printf -- '---\nid: %s\ntitle: Fixture story\nslug: fixture\ntype: feature\nstatus: todo\nphase: PLANNED\nbranch: story/%s-fixture\n---\n\n' "$1" "$1"
+    printf -- '## Acceptance criteria\n\n- **AC-1** - it works.\n\n## Contract\n\n`src/core/world.ts` exports `buildWorld(seed: number): World`.\n\n'
+    if [ "$2" = middle ]; then printf -- '## Model guidance\n\n'; cat "$3"; fi
+    printf -- '## Out of scope\n\n- nothing.\n\n## Notes\n\nhand-written notes.\n'
+    if [ "$2" = last ]; then printf -- '\n## Model guidance\n\n'; cat "$3"; fi
+  } > "$STORY_DIR/$1.md"
+}
+
+# put_record <story> <record-file>   Insert <record-file>'s lines directly after
+# the first whole line that is the placeholder's last line inside
+# `## Model guidance` - the orchestrator's append, where a section follows.
+put_record() {
+  awk -v rec="$2" -v ph="$PH_LAST" '
+    $0 == "## Model guidance" { on = 1; print; next }
+    on && /^## / { on = 0 }
+    { print }
+    on && !done && $0 == ph { while ((getline line < rec) > 0) print line; done = 1 }
+  ' "$1" > "$1.put" && mv "$1.put" "$1"
+}
+
+# after_placeholder <story>   Every line of `## Model guidance` after the first
+# whole line that is the placeholder's last line, to the end of the section.
+after_placeholder() {
+  awk -v ph="$PH_LAST" '
+    $0 == "## Model guidance" { on = 1; next }
+    on && /^## / { exit }
+    on && seen { print }
+    on && !seen && $0 == ph { seen = 1 }
+  ' "$1"
+}
+
+# line_counts <file> <line>...   How many whole lines of <file> are each <line>,
+# joined with `/`.
+line_counts() {
+  local f="$1" out="" l; shift
+  for l in "$@"; do out="$out/$(grep -cxF -- "$l" "$f" || true)"; done
+  printf '%s' "${out#/}"
+}
+
+# rendered_with_record <id> <middle|last> <record-file> <out>   The file <id>
+# must be after a write that carries <record-file> across: the stale story
+# written once with no record (the plan above the marker is the tool's), then
+# the record put after the placeholder the way the orchestrator puts it.
+rendered_with_record() {
+  rec_fixture "$1" "$2" "$H139/stale"
+  plan write "$1" >/dev/null
+  if [ "$2" = middle ]; then put_record "$STORY_DIR/$1.md" "$3"; else cat "$3" >> "$STORY_DIR/$1.md"; fi
+  cp "$STORY_DIR/$1.md" "$4"
+}
+
+# --- AC-1: the dispatch lines survive, directly after the placeholder -------
+# (a) another section follows `## Model guidance`.
+rendered_with_record T-57 middle "$H139/rec3-mid" "$H139/T-57.before"
+after_placeholder "$H139/T-57.before" > "$H139/T-57.pre"
+assert_eq "HARNESS-139 AC-1 precondition: the fixture holds the three lines directly after the placeholder" \
+  identical "$(identical "$H139/rec3-mid" "$H139/T-57.pre")"
+out="$(plan write T-57)"; rc=$?
+assert_eq "HARNESS-139 AC-1: a write over a recorded section exits 0 and prints the success line once" \
+  "0/1" "$rc/$(success_lines T-57 "$out")"
+after_placeholder "$STORY_DIR/T-57.md" > "$H139/T-57.post"
+assert_eq "HARNESS-139 AC-1: the three dispatch lines still follow the placeholder's last line, in order, byte for byte (a section follows)" \
+  identical "$(identical "$H139/rec3-mid" "$H139/T-57.post")"
+assert_eq "HARNESS-139 AC-1: and each dispatch line is in the file exactly once" \
+  "1/1/1" "$(line_counts "$STORY_DIR/T-57.md" "$REC_1" "$REC_2" "$REC_3")"
+
+# (b) `## Model guidance` is the last section of the file.
+rendered_with_record T-58 last "$H139/rec3-last" "$H139/T-58.before"
+after_placeholder "$H139/T-58.before" > "$H139/T-58.pre"
+assert_eq "HARNESS-139 AC-1 precondition: the last-section fixture holds the three lines directly after the placeholder" \
+  identical "$(identical "$H139/rec3-last" "$H139/T-58.pre")"
+out="$(plan write T-58)"; rc=$?
+assert_eq "HARNESS-139 AC-1: a write over a recorded last section exits 0 and prints the success line once" \
+  "0/1" "$rc/$(success_lines T-58 "$out")"
+after_placeholder "$STORY_DIR/T-58.md" > "$H139/T-58.post"
+assert_eq "HARNESS-139 AC-1: the three dispatch lines still follow the placeholder's last line, in order, byte for byte (last section)" \
+  identical "$(identical "$H139/rec3-last" "$H139/T-58.post")"
+assert_eq "HARNESS-139 AC-1: and the file still ends with the last dispatch line" \
+  "$REC_3" "$(tail -n 1 "$STORY_DIR/T-58.md")"
+
+# --- AC-2: a stale plan above the marker is replaced, the record kept -------
+# THE CONTROL IS IN THE CRITERION: a write that leaves the section alone keeps
+# the record and passes AC-1, and fails here, because the whole story must
+# equal the fresh render with the record put after it - stale text included in
+# what has to go. Two shapes under the marker: an older render's placeholder
+# then the record (T-59), and the record with no placeholder at all (T-60).
+# Each expected file is built from the same id, because the plan names it.
+for h139_case in T-59:with-placeholder T-60:no-placeholder; do
+  h139_id="${h139_case%%:*}"; h139_shape="${h139_case#*:}"
+  rendered_with_record "$h139_id" middle "$H139/rec3-mid" "$H139/$h139_id.expected"
+  {
+    cat "$H139/stale"
+    printf -- '**Resolved:**\n\n'
+    [ "$h139_shape" = with-placeholder ] && printf -- '%s\n%s\n%s\n' "$PH_FIRST" \
+      '     actually ran, and — if a phase was planned for one model and ran on' "$PH_LAST"
+    cat "$H139/rec3-mid"
+  } > "$H139/$h139_id.body"
+  rec_fixture "$h139_id" middle "$H139/$h139_id.body"
+  out="$(plan write "$h139_id")"; rc=$?
+  assert_eq "HARNESS-139 AC-2 ($h139_shape): exit / success lines" \
+    "0/1" "$rc/$(success_lines "$h139_id" "$out")"
+  assert_eq "HARNESS-139 AC-2 ($h139_shape): the story is the fresh render with the record after the placeholder - stale plan gone, record kept, nothing else moved" \
+    identical "$(identical "$H139/$h139_id.expected" "$STORY_DIR/$h139_id.md")"
+  assert_eq "HARNESS-139 AC-2 ($h139_shape): and neither stale line survives anywhere in the file" \
+    "0/0" "$(line_counts "$STORY_DIR/$h139_id.md" 'stale plan from an earlier run' "$STALE_ROW")"
+done
+
+# --- AC-3: write, record, write, write - the file does not move -------------
+# The second write is compared with the file before the FIRST, not with the
+# file after it: compared with its own predecessor, a second write after a
+# first that dropped the record would pass for nothing.
+for h139_case in T-61:middle:rec3-mid T-62:last:rec3-last; do
+  h139_id="${h139_case%%:*}"; h139_rest="${h139_case#*:}"
+  h139_layout="${h139_rest%%:*}"; h139_rec="${h139_rest#*:}"
+  rendered_with_record "$h139_id" "$h139_layout" "$H139/$h139_rec" "$H139/$h139_id.before"
+  plan write "$h139_id" >/dev/null
+  assert_eq "HARNESS-139 AC-3 ($h139_layout): writing over a recorded section leaves the file byte-identical" \
+    identical "$(identical "$H139/$h139_id.before" "$STORY_DIR/$h139_id.md")"
+  plan write "$h139_id" >/dev/null
+  assert_eq "HARNESS-139 AC-3 ($h139_layout): and a second write leaves it byte-identical to the file before the first" \
+    identical "$(identical "$H139/$h139_id.before" "$STORY_DIR/$h139_id.md")"
+  assert_eq "HARNESS-139 AC-3 ($h139_layout): one marker, one placeholder, each record line once" \
+    "1/1/1/1/1/1" "$(line_counts "$STORY_DIR/$h139_id.md" '**Resolved:**' "$PH_FIRST" "$PH_LAST" "$REC_1" "$REC_2" "$REC_3")"
+done
+
+# --- AC-4: a record that is more than one-line bullets ----------------------
+# A bullet with an indented continuation, a blank line inside the record, and
+# a paragraph that is not a bullet (a departure from the plan and its verdict),
+# then the blank line before the next heading.
+{
+  printf -- '%s\n' "$REC_1"
+  printf -- '%s\n' '- RED, `test-developer`: planned `opus`, resolved Opus 5.5 (`claude-opus-5-5`), 2026-12-02;'
+  printf -- '%s\n' '  no override reported. This continuation line is indented by two spaces.'
+  printf -- '\n'
+  printf -- '%s\n' 'GREEN departed from the plan: planned `opus`, ran on `fable` by a session'
+  printf -- '%s\n' 'setting. Verdict: the tests held, and no assertion was weakened.'
+  printf -- '%s\n' '- GREEN, `feature-developer`: planned `opus`, resolved Fable 5.2 (`claude-fable-5-2`), 2026-12-03; override reported.'
+  printf -- '\n'
+} > "$H139/rec-rich"
+rendered_with_record T-63 middle "$H139/rec-rich" "$H139/T-63.before"
+out="$(plan write T-63)"; rc=$?
+after_placeholder "$STORY_DIR/T-63.md" > "$H139/T-63.post"
+assert_eq "HARNESS-139 AC-4: a continuation line, a blank line and a paragraph in the record are all kept, in place, byte for byte" \
+  identical "$(identical "$H139/rec-rich" "$H139/T-63.post")"
+assert_eq "HARNESS-139 AC-4: and the story is byte-identical to the file before the write, exit 0" \
+  "identical/0" "$(identical "$H139/T-63.before" "$STORY_DIR/T-63.md")/$rc"
+
+# --- AC-5: nothing recorded -------------------------------------------------
+# Its first two cases are already pinned and are not written twice (C-7): no
+# marker - T-51 above ("the stale body is gone, not appended to"); the marker
+# and the placeholder only - "AC-3: writing twice leaves the file identical to
+# writing once". The third is pinned here: the placeholder followed by blank
+# lines only is NOTHING RECORDED, so the write gives back the bare render.
+# This passes on arrival - today's write drops everything under the heading -
+# and is earned at GATES by DV-2, against the code GREEN writes.
+rec_fixture T-64 middle "$H139/stale"
+plan write T-64 >/dev/null
+cp "$STORY_DIR/T-64.md" "$H139/T-64.bare"
+printf -- '\n\n' > "$H139/blanks"
+put_record "$STORY_DIR/T-64.md" "$H139/blanks"
+assert_eq "HARNESS-139 AC-5 precondition: the fixture has blank lines after the placeholder that the bare render does not" \
+  "differs/2" "$(identical "$H139/T-64.bare" "$STORY_DIR/T-64.md")/$(after_placeholder "$STORY_DIR/T-64.md" | wc -l | tr -d ' ')"
+plan write T-64 >/dev/null
+assert_eq "HARNESS-139 AC-5: a placeholder followed only by blank lines is nothing recorded - the write gives back the bare render" \
+  identical "$(identical "$H139/T-64.bare" "$STORY_DIR/T-64.md")"
+
+# --- HARNESS-142 AC-1: a second `**Resolved:**` line is part of the record ---
+# The MARKER is the FIRST whole line `**Resolved:**` (story C-1); a later line
+# with the same text is a record line and is carried across like any other.
+# One value, three parts (story C-2): the story against its copy from before
+# the write, the write's exit status, and how many whole lines are exactly
+# `**Resolved:**`. The `2` is the fixture's own precondition: built without the
+# second marker line, `identical` would hold for nothing and `2` would not.
+# Passes on arrival; earned by DV-1 (`!marked && ` removed gives differs/0/1).
+printf -- '%s\n%s\n%s\n\n' "$REC_1" '**Resolved:**' "$REC_2" > "$H139/rec-h142"
+rendered_with_record T-65 middle "$H139/rec-h142" "$H139/T-65.before"
+plan write T-65 >/dev/null; rc=$?
+assert_eq "HARNESS-142 AC-1: a second whole-line Resolved in the record is kept - the write leaves the story byte-identical, exit 0, both Resolved lines there" \
+  "identical/0/2" "$(identical "$H139/T-65.before" "$STORY_DIR/T-65.md")/$rc/$(grep -cxF -- '**Resolved:**' "$STORY_DIR/T-65.md" || true)"
 
 # ---------------------------------------------------------------------------
 describe "HARNESS-051: next, models and the bare id refuse a story that has no file"

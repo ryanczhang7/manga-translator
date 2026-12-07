@@ -33,9 +33,16 @@
 #    floors.conf, so nothing here depends on - or disturbs - the real suites
 #    whose counts the shipped floors.conf records.
 #
-# The one real-tree assertion block reads .claude/tests/floors.conf itself and
-# checks it against the counts measured from a full run of this repository.
-# Those are read out, not re-derived.
+# The real-tree assertion block - the shipped floors file has a floor for every
+# suite, each at the count measured from a full run of this repository - lives
+# in floors.test.sh, beside this file (HARNESS-131). It moved so that a story
+# raising a floor selects that suite before a PR, not this one; this suite
+# never reads the real floors file. (The name is left bare on purpose: the
+# whole path here would make every edit to that suite's table select this
+# one again.)
+#
+# fixture-only: .claude/tests/floors.conf
+#   writes its fixture's own floors files; never reads the real one.
 
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
@@ -411,169 +418,6 @@ assert_eq "a sloppily spaced floor is still read" 1 "$RC"
 line="$(shortfall)"
 assert_contains "space is trimmed and the commented-out floor ignored" \
   "did 3 units of work, below the floor of 9" "$line"
-
-# ---------------------------------------------------------------------------
-describe "AC-6/AC-7  the shipped floors file covers every suite, at its count"
-
-# The real tree, not a fixture. AC-6 makes C-3's table exhaustive; AC-7's own
-# control is that `profiles` is recorded at 44 and not at its 1 call site.
-REAL="$REPO_ROOT/.claude/tests/floors.conf"
-
-# One awk over the file, for the same reason as shortfall() above: `sed | head -1`
-# is a pipeline into an early-exit reader, and check-sigpipe.sh flagged it.
-floor_of() { # <suite> <file>   the value recorded for a suite in <file>, or empty
-  awk -v want="$1" '
-    { line = $0; sub(/#.*/, "", line) }
-    { n = split(line, f, "|") }
-    n < 3 { next }
-    { for (i = 1; i <= n; i++) { gsub(/^[ \t]+|[ \t]+$/, "", f[i]) } }
-    f[1] == "floor" && f[2] == want && f[3] ~ /^[0-9]+$/ { print f[3]; exit }
-  ' "$2" 2>/dev/null
-}
-
-# suites_without_floor <root>   The space-joined names of the suites in
-# <root>/.claude/tests/*.test.sh that have a floor line in neither
-# <root>/.claude/tests/floors.conf nor, when it exists,
-# <root>/.claude/tests/project-floors.conf. Empty when every suite is floored.
-# HARNESS-021: this loop used to read floors.conf only, so every consuming
-# project that floors its project-*.test.sh suites in project-floors.conf (as
-# HARNESS-020 designed) failed the assertion below. Taking a root is what lets
-# the fixture cases further down point it at a tree that is not this one.
-suites_without_floor() {
-  _swf_dir="$1/.claude/tests"
-  _swf_missing=""
-  for _swf_s in "$_swf_dir"/*.test.sh; do
-    [ -e "$_swf_s" ] || continue
-    _swf_n="$(basename "$_swf_s" .test.sh)"
-    [ -n "$(floor_of "$_swf_n" "$_swf_dir/floors.conf")" ] && continue
-    if [ -f "$_swf_dir/project-floors.conf" ]; then
-      [ -n "$(floor_of "$_swf_n" "$_swf_dir/project-floors.conf")" ] && continue
-    fi
-    _swf_missing="$_swf_missing $_swf_n"
-  done
-  printf '%s' "${_swf_missing# }"
-}
-
-assert_eq "every suite in .claude/tests has a floor" "" "$(suites_without_floor "$REPO_ROOT")"
-
-# HARNESS-021 fixture cases for suites_without_floor. Each root is a throwaway
-# directory under $FIX holding only the .claude/tests files the helper reads:
-# empty suite files (it reads names, not contents) and the floors files. Every
-# needle is the helper's WHOLE output compared with assert_eq, so a helper that
-# reports nothing, or reports the right name among wrong ones, cannot pass.
-
-# floor_root <case> <suite>...   A fresh root with an empty <suite>.test.sh for
-# each name. Prints the root. floors.conf / project-floors.conf are written by
-# the caller, so "absent" is a case and not an accident.
-floor_root() {
-  _fr="$FIX/floor-roots/$1"; shift
-  rm -rf "$_fr"; mkdir -p "$_fr/.claude/tests"
-  for _fr_s in "$@"; do : > "$_fr/.claude/tests/$_fr_s.test.sh"; done
-  printf '%s' "$_fr"
-}
-
-describe "HARNESS-021 AC-1  a suite floored only in project-floors.conf is not reported missing"
-
-R="$(floor_root ac1 alpha project-mine)"
-printf 'floor | alpha | 3\n' > "$R/.claude/tests/floors.conf"
-printf '# a project'"'"'s own suites\nfloor | project-mine | 4\n' > "$R/.claude/tests/project-floors.conf"
-assert_eq "a suite floored in project-floors.conf alone is not reported as missing a floor" \
-  "" "$(suites_without_floor "$R")"
-# The same, beside an unfloored suite: the project floor excuses project-mine
-# and nothing else, so the output is exactly the orphan.
-R="$(floor_root ac1b alpha project-mine project-orphan)"
-printf 'floor | alpha | 3\n' > "$R/.claude/tests/floors.conf"
-printf 'floor | project-mine | 4\n' > "$R/.claude/tests/project-floors.conf"
-assert_eq "beside an unfloored suite, only the unfloored one is reported" \
-  "project-orphan" "$(suites_without_floor "$R")"
-
-describe "HARNESS-021 AC-2  control: a suite floored in neither file is reported, by name"
-
-# Without this, a helper that reports nothing satisfies AC-1. A project-floors.conf
-# EXISTS here (comment only), so this also refuses a helper that treats the
-# file's mere presence as excusing every suite. Green under the old and the new
-# helper alike - it is the control, not the change.
-R="$(floor_root ac2 alpha project-orphan)"
-printf 'floor | alpha | 3\n' > "$R/.claude/tests/floors.conf"
-printf '# a project file that floors nothing\n' > "$R/.claude/tests/project-floors.conf"
-assert_eq "a suite floored in neither file is reported, and only that suite" \
-  "project-orphan" "$(suites_without_floor "$R")"
-
-describe "HARNESS-021 AC-3  with no project-floors.conf the check behaves as before"
-
-R="$(floor_root ac3 alpha beta gamma)"
-printf 'floor | alpha | 3\nfloor | gamma | 1\n' > "$R/.claude/tests/floors.conf"
-assert_eq "with no project-floors.conf, a suite missing from floors.conf is reported" \
-  "beta" "$(suites_without_floor "$R")"
-# Two missing, to pin the space-joined shape the real-tree message prints.
-R="$(floor_root ac3b alpha beta gamma)"
-printf 'floor | alpha | 3\n' > "$R/.claude/tests/floors.conf"
-assert_eq "and several missing suites are reported space-joined, in name order" \
-  "beta gamma" "$(suites_without_floor "$R")"
-# AC-3's second half - this repository's real tree still passes - is the
-# real-tree assertion above. Deliberately NOT asserted: that the real tree has
-# no project-floors.conf. This file is copied into consuming projects, which
-# do ship one, and there that assertion would be the defect this story removes.
-
-# The counts measured from a full run of THIS repository, read out rather than
-# re-derived. MT's numbers were deliberately NOT inherited: its suite set is a
-# different one, and a floor copied from another tree is a floor nobody
-# measured - which is the exact defect this mechanism exists to catch, pointed
-# at itself. Confirmed against the CI run of the same tree, and three of them
-# (profiles, mutate, lib) re-run locally at the port.
-wrong=""
-while read -r n v; do
-  [ -z "$n" ] && continue
-  got="$(floor_of "$n" "$REAL")"
-  [ "$got" = "$v" ] || wrong="$wrong $n=${got:-<none>}(want $v)"
-done <<'COUNTS'
-attest 179
-boundaries 687
-briefs 31
-ci-local 52
-classify 55
-dispatch 205
-doctor 69
-gate-reminder 32
-gates 1002
-grep-count 38
-host-load 72
-lib 324
-mutate 328
-new-story 79
-phase 73
-phase-guard 388
-plan 287
-policy 17
-procedure 183
-profiles 132
-refresh 215
-reporting 27
-rules-trim 50
-run-lock 141
-run-queue 337
-security-audit 52
-selftest 366
-selftest-needed 621
-settings 70
-shipped-docs 22
-sigpipe 91
-spawns 69
-story 97
-tidy 128
-worktree 73
-COUNTS
-assert_eq "and each records the executed count measured on this tree" "" "$wrong"
-
-# Named individually, because these two are the reason AC-7 is a criterion
-# rather than a note: a call-site implementation records 1 and 104. HARNESS-010
-# moved lib from 139 to 197 and phase-guard from 188 to 288 - both floors are
-# recorded in RED, so both suites sit BELOW them until the reconciled parser
-# lands. See the note at the foot of floors.conf.
-assert_eq "profiles is floored at its 132 executed assertions, not its call-site count" \
-  132 "$(floor_of profiles "$REAL")"
-assert_eq "lib is floored at its 324 executed assertions, not its call-site count" \
-  324 "$(floor_of lib "$REAL")"
 
 # ===========================================================================
 # HARNESS-020: a project declares its own suites' floors in
@@ -990,6 +834,10 @@ HELD
 # lines, which changes nothing but the file's size: C-2 lets GREEN start the
 # largest file first, and the cases whose meaning depends on WHICH suites
 # start first are padded so that size order and glob order agree.
+# HARNESS-125 C-1 makes that the concurrent path's order. A padded fixture
+# steps PAD by 2 per glob position (100 bytes, more than any two of its
+# unpadded files differ by), and states the result with h_rank as a
+# precondition, so an argument edit that breaks the order fails by name.
 held() {
   local n="$1" kv p
   shift
@@ -1134,6 +982,32 @@ h_same() {
   else printf 'differ:\n%s' "$(diff "$1" "$2" 2>&1 | awk 'NR <= 12')"; fi
 }
 
+# h_rank <down|up|equal> <name>...   Whether the fixture suites' file sizes,
+# taken in the order given, run strictly down, strictly up, or are all equal:
+# the word itself when they do, else `not <word>:` and every name=bytes. The
+# size is what HARNESS-125 C-1 schedules by - `wc -c` of the suite file - so a
+# case whose meaning depends on start order states its own precondition.
+h_rank() {
+  local want="$1" n sz prev="" ok=1 all=""
+  shift
+  for n in "$@"; do
+    if [ ! -f "$FIX/.claude/tests/$n.test.sh" ]; then
+      all="$all $n=missing"; ok=0; prev=""; continue
+    fi
+    sz=$(( $(wc -c < "$FIX/.claude/tests/$n.test.sh") ))
+    all="$all $n=$sz"
+    if [ -n "$prev" ]; then
+      case "$want" in
+        down)  [ "$sz" -lt "$prev" ] || ok=0 ;;
+        up)    [ "$sz" -gt "$prev" ] || ok=0 ;;
+        equal) [ "$sz" -eq "$prev" ] || ok=0 ;;
+      esac
+    fi
+    prev="$sz"
+  done
+  if [ "$ok" = 1 ]; then printf '%s' "$want"; else printf 'not %s:%s' "$want" "$all"; fi
+}
+
 # ---------------------------------------------------------------------------
 describe "HARNESS-036 AC-1  SELFTEST_JOBS unset, empty or 1 runs today's sequential loop, byte for byte"
 
@@ -1240,11 +1114,11 @@ describe "HARNESS-036 AC-2  concurrent output is the serial output, failures inc
 # glob order. b3 is below its floor, b4 prints no summary line, b5 writes
 # stderr and ends in blank lines.
 reset_suites
-held b1-last   N=1 "WAIT_FIN='b2-exits3 b3-short b4-silent b5-stderr b6-plain'" LONELY=30
-held b2-exits3 N=2 EXIT_RC=3 WAIT_FIN=b3-short LONELY=30
-held b3-short  N=1
-held b4-silent NOSUM=1
-held b5-stderr N=1 ERRLINE=1 TRAIL=1
+held b1-last   N=1 "WAIT_FIN='b2-exits3 b3-short b4-silent b5-stderr b6-plain'" LONELY=30 PAD=10
+held b2-exits3 N=2 EXIT_RC=3 WAIT_FIN=b3-short LONELY=30 PAD=8
+held b3-short  N=1 PAD=6
+held b4-silent NOSUM=1 PAD=4
+held b5-stderr N=1 ERRLINE=1 TRAIL=1 PAD=2
 held b6-plain  N=1
 floors <<'FLOORS'
 floor | b1-last   | 2
@@ -1254,6 +1128,9 @@ floor | b4-silent | 1
 floor | b5-stderr | 2
 floor | b6-plain  | 2
 FLOORS
+
+assert_eq "precondition (HARNESS-125 C-5): b1..b6 are padded so that size order is glob order" down \
+  "$(h_rank down b1-last b2-exits3 b3-short b4-silent b5-stderr b6-plain)"
 
 mk_reset; release b1-last b2-exits3
 jrun 1; keep ac2f-1; rc1="$JRC"
@@ -1278,9 +1155,9 @@ assert_eq "control: and b2-exits3 was neither the first nor the last to finish" 
 describe "HARNESS-036 AC-2  an all-passing fixture: the same totals, the same verdict"
 
 reset_suites
-held c1-last   N=2 "WAIT_FIN='c2-plain c3-stderr c4-plain'" LONELY=30
-held c2-plain  N=1
-held c3-stderr N=3 ERRLINE=1 TRAIL=1
+held c1-last   N=2 "WAIT_FIN='c2-plain c3-stderr c4-plain'" LONELY=30 PAD=6
+held c2-plain  N=1 PAD=4
+held c3-stderr N=3 ERRLINE=1 TRAIL=1 PAD=2
 held c4-plain  N=2
 floors <<'FLOORS'
 floor | c1-last   | 3
@@ -1288,6 +1165,8 @@ floor | c2-plain  | 2
 floor | c3-stderr | 4
 floor | c4-plain  | 3
 FLOORS
+assert_eq "precondition (HARNESS-125 C-5): c1..c4 are padded so that size order is glob order" down \
+  "$(h_rank down c1-last c2-plain c3-stderr c4-plain)"
 mk_reset; release c1-last
 jrun 1; keep ac2p-1; rc1="$JRC"
 mk_reset
@@ -1608,10 +1487,10 @@ describe "HARNESS-090 AC-1 AC-2 AC-4  TERM with a finished, unprinted suite: eve
 # as soon as e1-held has started and waits, unprinted, behind it; its slot
 # goes to e3-held, which holds. e4-queued and e5-queued are never started.
 reset_suites
-held e1-held   N=1 WAIT_REL=1 BOUND=60
-held e2-done   N=1 WAIT_START=e1-held LONELY=30 BOUND=60
-held e3-held   N=1 WAIT_REL=1 BOUND=60
-held e4-queued N=1
+held e1-held   N=1 WAIT_REL=1 BOUND=60 PAD=8
+held e2-done   N=1 WAIT_START=e1-held LONELY=30 BOUND=60 PAD=6
+held e3-held   N=1 WAIT_REL=1 BOUND=60 PAD=4
+held e4-queued N=1 PAD=2
 held e5-queued N=1
 floors <<'FLOORS'
 floor | e1-held   | 2
@@ -1620,6 +1499,8 @@ floor | e3-held   | 2
 floor | e4-queued | 2
 floor | e5-queued | 2
 FLOORS
+assert_eq "precondition (HARNESS-125 C-5): e1..e5 are padded so that size order is glob order" down \
+  "$(h_rank down e1-held e2-done e3-held e4-queued e5-queued)"
 mk_reset
 jstart 2
 assert_eq "precondition: e2-done has finished and e3-held has started in its slot" yes \
@@ -1676,10 +1557,10 @@ describe "HARNESS-090 AC-4 AC-2  a started suite whose buffer is not a readable 
 # and its buffer is a directory. Its slot goes to k4-held, which holds.
 reset_suites
 held k1-held   N=1 WAIT_REL=1 BOUND=60 \
-  'for d in "$REPO_ROOT"/.claude/state/selftest.*/; do mkdir "${d}k3-later.out"; done'
-held k2-done   N=1 WAIT_START=k1-held LONELY=30 BOUND=60
-held k3-later  N=1
-held k4-held   N=1 WAIT_REL=1 BOUND=60
+  'for d in "$REPO_ROOT"/.claude/state/selftest.*/; do mkdir "${d}k3-later.out"; done' PAD=8
+held k2-done   N=1 WAIT_START=k1-held LONELY=30 BOUND=60 PAD=6
+held k3-later  N=1 PAD=4
+held k4-held   N=1 WAIT_REL=1 BOUND=60 PAD=2
 held k5-queued N=1
 floors <<'FLOORS'
 floor | k1-held   | 2
@@ -1688,6 +1569,8 @@ floor | k3-later  | 2
 floor | k4-held   | 2
 floor | k5-queued | 2
 FLOORS
+assert_eq "precondition (HARNESS-125 C-5): k1..k5 are padded so that size order is glob order" down \
+  "$(h_rank down k1-held k2-done k3-later k4-held k5-queued)"
 mk_reset
 jstart 2
 KBUF="$FIX/.claude/state/selftest.$HP"
@@ -1719,9 +1602,9 @@ describe "HARNESS-090 AC-3  SELFTEST_FAIL_START: the named suite is reported not
 # Four passing suites at SELFTEST_JOBS=2, the hook naming the second in glob
 # order. No holds: nothing here waits on anything.
 reset_suites
-held g1-first   N=1
-held g2-nostart N=1
-held g3-after   N=1
+held g1-first   N=1 PAD=6
+held g2-nostart N=1 PAD=4
+held g3-after   N=1 PAD=2
 held g4-after   N=1
 floors <<'FLOORS'
 floor | g1-first   | 2
@@ -1729,6 +1612,8 @@ floor | g2-nostart | 2
 floor | g3-after   | 2
 floor | g4-after   | 2
 FLOORS
+assert_eq "precondition (HARNESS-125 C-5): g1..g4 are padded so that size order is glob order" down \
+  "$(h_rank down g1-first g2-nostart g3-after g4-after)"
 mk_reset
 jrun_env 2 SELFTEST_FAIL_START=g2-nostart --
 assert_eq "AC-3: a suite whose start failed makes the run exit 1" 1 "$JRC"
@@ -1794,9 +1679,9 @@ describe "HARNESS-090 AC-1 (R-1)  a second TERM while the handler drains does no
 # slot; d4-queued never starts. The first TERM puts the run in its EXIT
 # handler, waiting on d1-held; the second arrives during that wait.
 reset_suites
-held d1-held   N=1 WAIT_REL=1 BOUND=60
-held d2-done   N=1 WAIT_START=d1-held LONELY=30 BOUND=60
-held d3-held   N=1 WAIT_REL=1 BOUND=60
+held d1-held   N=1 WAIT_REL=1 BOUND=60 PAD=6
+held d2-done   N=1 WAIT_START=d1-held LONELY=30 BOUND=60 PAD=4
+held d3-held   N=1 WAIT_REL=1 BOUND=60 PAD=2
 held d4-queued N=1
 floors <<'FLOORS'
 floor | d1-held   | 2
@@ -1804,6 +1689,8 @@ floor | d2-done   | 2
 floor | d3-held   | 2
 floor | d4-queued | 2
 FLOORS
+assert_eq "precondition (HARNESS-125 C-5): d1..d4 are padded so that size order is glob order" down \
+  "$(h_rank down d1-held d2-done d3-held d4-queued)"
 mk_reset
 jstart 2
 assert_eq "precondition: d2-done has finished and d3-held has started in its slot" yes \
@@ -1846,9 +1733,9 @@ describe "HARNESS-090 AC-3 (R-1)  a TERM after a failed start: the handler print
 # main loop cannot print h2-nostart's block while h1-held, before it, is
 # unprinted, so the TERM leaves that block to the handler's STARTERR branch.
 reset_suites
-held h1-held    N=1 WAIT_REL=1 BOUND=60
-held h2-nostart N=1
-held h3-held    N=1 WAIT_REL=1 BOUND=60
+held h1-held    N=1 WAIT_REL=1 BOUND=60 PAD=6
+held h2-nostart N=1 PAD=4
+held h3-held    N=1 WAIT_REL=1 BOUND=60 PAD=2
 held h4-queued  N=1
 floors <<'FLOORS'
 floor | h1-held    | 2
@@ -1856,6 +1743,8 @@ floor | h2-nostart | 2
 floor | h3-held    | 2
 floor | h4-queued  | 2
 FLOORS
+assert_eq "precondition (HARNESS-125 C-5): h1..h4 are padded so that size order is glob order" down \
+  "$(h_rank down h1-held h2-nostart h3-held h4-queued)"
 mk_reset
 jstart_env 2 SELFTEST_FAIL_START=h2-nostart --
 assert_eq "precondition: h1-held and h3-held have both started, h3-held in the slot h2-nostart failed to take" yes \
@@ -1884,6 +1773,241 @@ assert_eq "AC-2: a failed start is not named unreported" 0 \
   "$(h_count_re '^selftest: unreported:' "$HW/out")"
 assert_eq "AC-4: every block printed, so the buffer directory and the lock are gone" "" "$(h_left)"
 h_scrub
+
+# ===========================================================================
+# HARNESS-125: the concurrent path starts the largest suite FILE first (C-1),
+# equal sizes in glob order, and still prints in glob order (C-2); the EXIT
+# handler names as never started exactly the suites start_suite was never
+# entered for (C-3). The one-at-a-time path is unchanged.
+#
+# START ORDER is observed as C-6 gives it, with no hook in selftest.sh. Every
+# suite below carries SEEN_REC ahead of _held.sh, so its FIRST act lists
+# mk/started/ into mk/seen/<name> - before its own start marker exists. Two
+# suites started in the same scheduler pass race to write those markers, so
+# of the first two started only the PAIR is pinned: neither saw a third suite
+# started. Every later start is decided by a hold, not a race: with two slots
+# a third suite starts only when a slot frees, and one of the first two holds
+# (WAIT_START) until the suite meant to start third has started. The holds
+# are bounded (BOUND=60, LONELY=30), and none of them can deadlock under glob
+# order or under size order, so a wrong order fails an assertion rather than
+# timing out.
+#
+# THE RED SHAPE. Today's scheduler starts in glob order. So the reversed
+# fixture's AC-1 assertions, AC-3's start-order precondition and AC-4's
+# precondition, started set, block order and trailer fail; AC-1's control,
+# AC-2 (ties in glob order), AC-3's byte comparison and AC-5 hold today.
+# Every assertion executes unconditionally, and the two loops have fixed
+# lists, so the executed count is the same in RED and GREEN.
+# ===========================================================================
+
+SEEN_REC='mkdir -p "$REPO_ROOT/mk/started" "$REPO_ROOT/mk/seen"; ls "$REPO_ROOT/mk/started" > "$REPO_ROOT/mk/seen/$S"'
+
+# h_besides <name> [allowed...]   The suites <name> saw started as its first
+# act, less the allowed names, space-joined in name order; `<no record>` when
+# it never ran. h_seen <name> is the whole set.
+h_besides() {
+  local n="$1" s="" l a skip
+  shift
+  [ -f "$MK/seen/$n" ] || { printf '<no record>'; return; }
+  while IFS= read -r l; do
+    skip=0
+    for a in "$@"; do [ "$l" = "$a" ] && skip=1; done
+    [ "$skip" = 1 ] || s="$s $l"
+  done < "$MK/seen/$n"
+  printf '%s' "${s# }"
+}
+h_seen() { h_besides "$1"; }
+
+# h_order <name>...   The names in the order they started, by how many suites
+# each saw started; ties keep the order given. Only meaningful where no two
+# start together - the one-at-a-time path.
+h_order() {
+  local n
+  for n in "$@"; do printf '%s %s\n' "$(h_lines "$MK/seen/$n")" "$n"; done \
+    | sort -s -n -k1,1 | awk '{ s = s (s == "" ? "" : " ") $2 } END { print s }'
+}
+
+# order_fixture <pad1> <pad2> <pad3> <pad4>   s1-least..s4-most, glob order,
+# each padded by the PAD given. `0 2 4 6` is THE REVERSED FIXTURE (sizes grow
+# in glob order), `6 4 2 0` its control (sizes shrink in glob order). The
+# holds are the same in both: s1-least holds until s3-more has started, and
+# s4-most until s2-less has. Each executes 2 assertions; floor 2.
+order_fixture() {
+  reset_suites
+  held s1-least N=1 "$SEEN_REC" WAIT_START=s3-more LONELY=30 BOUND=60 PAD="$1"
+  held s2-less  N=1 "$SEEN_REC" PAD="$2"
+  held s3-more  N=1 "$SEEN_REC" PAD="$3"
+  held s4-most  N=1 "$SEEN_REC" WAIT_START=s2-less LONELY=30 BOUND=60 PAD="$4"
+  floors <<'FLOORS'
+floor | s1-least | 2
+floor | s2-less  | 2
+floor | s3-more  | 2
+floor | s4-most  | 2
+FLOORS
+}
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-125 AC-1  the largest suite files start first: four suites whose sizes run against glob order"
+
+# Expected at SELFTEST_JOBS=2: s4-most and s3-more start; s3-more exits and
+# its slot goes to s2-less (s4-most holds until it has); then s1-least, last.
+order_fixture 0 2 4 6
+assert_eq "precondition: the reversed fixture's sizes grow in glob order" up \
+  "$(h_rank up s1-least s2-less s3-more s4-most)"
+mk_reset
+jrun 2
+assert_eq "SELFTEST_JOBS=2 over the reversed fixture exits 0 with no hold timed out" "rc=0 timeouts=0" \
+  "rc=$JRC timeouts=$(h_count timeout)"
+assert_eq "AC-1: the two largest, s3-more and s4-most, are the first two started: neither saw a smaller suite started" \
+  "s3-more saw [] s4-most saw []" \
+  "s3-more saw [$(h_besides s3-more s4-most)] s4-most saw [$(h_besides s4-most s3-more)]"
+assert_eq "AC-1: s2-less, third in size, is started third: it saw exactly the two largest started" \
+  "s3-more s4-most" "$(h_seen s2-less)"
+assert_eq "AC-1: s1-least, the smallest, is started last: it saw every other suite started" \
+  "s2-less s3-more s4-most" "$(h_seen s1-least)"
+assert_eq "AC-1: and the blocks are still printed in glob order" "s1-least s2-less s3-more s4-most" \
+  "$(h_heads "$HW/out")"
+
+describe "HARNESS-125 AC-1  control: the same four suites, padded so that size order is glob order, start in glob order"
+
+order_fixture 6 4 2 0
+assert_eq "control precondition: the control fixture's sizes shrink in glob order" down \
+  "$(h_rank down s1-least s2-less s3-more s4-most)"
+mk_reset
+jrun 2
+assert_eq "control: SELFTEST_JOBS=2 exits 0 with no hold timed out" "rc=0 timeouts=0" \
+  "rc=$JRC timeouts=$(h_count timeout)"
+assert_eq "control: s1-least and s2-less, the two largest here, are the first two started" \
+  "s1-least saw [] s2-less saw []" \
+  "s1-least saw [$(h_besides s1-least s2-less)] s2-less saw [$(h_besides s2-less s1-least)]"
+assert_eq "control: s3-more is started third: it saw exactly s1-least and s2-less started" \
+  "s1-least s2-less" "$(h_seen s3-more)"
+assert_eq "control: s4-most, the smallest here, is started last" \
+  "s1-least s2-less s3-more" "$(h_seen s4-most)"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-125 AC-2  suites of equal size start in glob order among themselves"
+
+# Four files of identical size: the same-length names and the same lines.
+# q1-tie holds until q3-tie has started; the others "wait" on themselves,
+# which clears at once and keeps the sizes equal.
+reset_suites
+held q1-tie N=1 "$SEEN_REC" WAIT_START=q3-tie LONELY=30 BOUND=60
+held q2-tie N=1 "$SEEN_REC" WAIT_START=q2-tie LONELY=30 BOUND=60
+held q3-tie N=1 "$SEEN_REC" WAIT_START=q3-tie LONELY=30 BOUND=60
+held q4-tie N=1 "$SEEN_REC" WAIT_START=q4-tie LONELY=30 BOUND=60
+floors <<'FLOORS'
+floor | q1-tie | 2
+floor | q2-tie | 2
+floor | q3-tie | 2
+floor | q4-tie | 2
+FLOORS
+assert_eq "precondition: q1-tie..q4-tie are all the same size" equal \
+  "$(h_rank equal q1-tie q2-tie q3-tie q4-tie)"
+mk_reset
+jrun 2
+assert_eq "SELFTEST_JOBS=2 over four equal sizes exits 0 with no hold timed out" "rc=0 timeouts=0" \
+  "rc=$JRC timeouts=$(h_count timeout)"
+assert_eq "AC-2: q1-tie and q2-tie, first in glob order, are the first two started" \
+  "q1-tie saw [] q2-tie saw []" \
+  "q1-tie saw [$(h_besides q1-tie q2-tie)] q2-tie saw [$(h_besides q2-tie q1-tie)]"
+assert_eq "AC-2: q3-tie is started third" "q1-tie q2-tie" "$(h_seen q3-tie)"
+assert_eq "AC-2: q4-tie, last in glob order, is started last" "q1-tie q2-tie q3-tie" "$(h_seen q4-tie)"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-125 AC-3  print order is glob order whatever the start order: SELFTEST_JOBS=2 prints SELFTEST_JOBS=1's bytes"
+
+# The reversed fixture plus s5-exits3 (exits 3, floor met), the largest file
+# of all, and s6-short (below its floor). At SELFTEST_JOBS=2, s5-exits3 is
+# started first and printed fifth.
+order_fixture 0 2 4 6
+held s5-exits3 N=2 "$SEEN_REC" EXIT_RC=3 PAD=10
+held s6-short  N=1 "$SEEN_REC"
+floors <<'FLOORS'
+floor | s1-least  | 2
+floor | s2-less   | 2
+floor | s3-more   | 2
+floor | s4-most   | 2
+floor | s5-exits3 | 3
+floor | s6-short  | 3
+FLOORS
+assert_eq "precondition: s1-least..s4-most grow in size in glob order, and s5-exits3 is larger still" up \
+  "$(h_rank up s1-least s2-less s3-more s4-most s5-exits3)"
+mk_reset; release s1-least s4-most
+jrun 1; keep ac3-1; rc1="$JRC"
+mk_reset
+jrun 2; keep ac3-2; rc2="$JRC"
+assert_eq "precondition: at SELFTEST_JOBS=2, s5-exits3, fifth in glob order and largest, is among the first two started" \
+  "" "$(h_besides s5-exits3 s4-most)"
+assert_eq "AC-3: both runs exit 1, the same status" "jobs1=1 jobs2=1" "jobs1=$rc1 jobs2=$rc2"
+assert_eq "AC-3: SELFTEST_JOBS=2's stdout is byte-identical to SELFTEST_JOBS=1's" identical \
+  "$(h_same "$HW/out.ac3-1" "$HW/out.ac3-2")"
+assert_eq "AC-3: SELFTEST_JOBS=2's stderr is byte-identical to SELFTEST_JOBS=1's" identical \
+  "$(h_same "$HW/err.ac3-1" "$HW/err.ac3-2")"
+assert_eq "AC-3: SELFTEST_JOBS=2 prints the six blocks in glob order" \
+  "s1-least s2-less s3-more s4-most s5-exits3 s6-short" "$(h_heads "$HW/out.ac3-2")"
+assert_eq "AC-3: and counts the exit-3 suite and the under-floor suite as its two failures" \
+  "2 of 6 harness suite(s) FAILED." "$(h_last ac3-2)"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-125 AC-4  TERM while the two largest run: the first two in glob order are named never started"
+
+# The reversed sizes again, with the two largest holding until released. At
+# SELFTEST_JOBS=2 both slots stay full, so s1-least and s2-less - first in
+# glob order - cannot have been started when the TERM arrives.
+reset_suites
+held s1-least N=1 "$SEEN_REC"
+held s2-less  N=1 "$SEEN_REC" PAD=2
+held s3-more  N=1 "$SEEN_REC" WAIT_REL=1 BOUND=60 PAD=4
+held s4-most  N=1 "$SEEN_REC" WAIT_REL=1 BOUND=60 PAD=6
+floors <<'FLOORS'
+floor | s1-least | 2
+floor | s2-less  | 2
+floor | s3-more  | 2
+floor | s4-most  | 2
+FLOORS
+assert_eq "precondition: the sizes grow in glob order" up "$(h_rank up s1-least s2-less s3-more s4-most)"
+mk_reset
+jstart 2
+assert_eq "precondition: s3-more and s4-most, the two largest, are both running and held" yes \
+  "$(yn h_wait "$MK/started/s3-more" "$MK/started/s4-most")"
+assert_eq "precondition: and s1-least and s2-less have not been started" \
+  "s1-least=absent s2-less=absent" \
+  "s1-least=$(present "$MK/started/s1-least") s2-less=$(present "$MK/started/s2-less")"
+kill -TERM "$HP" 2>/dev/null
+sleep 2
+release all
+wait "$HP"; rc="$?"
+h_wait "$MK/finished/s3-more" "$MK/finished/s4-most" || :
+assert_eq "AC-4: the TERM ends the run with 143" 143 "$rc"
+assert_eq "AC-4: only the two largest ran (the TERM started no more)" "s3-more s4-most" "$(h_names started)"
+assert_eq "AC-4: every started suite's block is printed, once each, in glob order" "s3-more s4-most" \
+  "$(h_heads "$HW/out")"
+for s in s3-more s4-most; do
+  assert_eq "AC-4: $s's block carries its own summary line" 1 "$(h_exact "$s: 2 passed, 0 failed" "$HW/out")"
+done
+assert_eq "AC-4: the run ends with the ended-before line and a never-started line naming exactly s1-least s2-less" \
+  "
+selftest: ended before its summary: 2 of 4 suite(s) reported (status 143).
+selftest: never started: s1-least s2-less" "$(h_tail 3 "$HW/out")"
+assert_eq "AC-4: no unreported line, since every started block was printed" 0 \
+  "$(h_count_re '^selftest: unreported:' "$HW/out")"
+assert_eq "AC-4: every started block printed, so the buffer directory and the lock are gone" "" "$(h_left)"
+h_scrub
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-125 AC-5  one at a time is unchanged: the reversed fixture starts and prints in glob order"
+
+order_fixture 0 2 4 6
+for mode in unset 1; do
+  mk_reset; release s1-least s4-most
+  if [ "$mode" = unset ]; then jrun -; else jrun 1; fi
+  assert_eq "SELFTEST_JOBS $mode over the reversed fixture exits 0" 0 "$JRC"
+  assert_eq "AC-5: SELFTEST_JOBS $mode starts the suites in glob order, not by size" \
+    "s1-least s2-less s3-more s4-most" "$(h_order s1-least s2-less s3-more s4-most)"
+  assert_eq "AC-5: SELFTEST_JOBS $mode prints them in glob order" \
+    "s1-least s2-less s3-more s4-most" "$(h_heads "$HW/out")"
+done
 
 # ---------------------------------------------------------------------------
 describe "HARNESS-036 AC-6  state, suite and portability hygiene, in this repository"
@@ -2170,7 +2294,7 @@ cfgit add -A >/dev/null 2>&1; cfgit commit -qm "source only" >/dev/null 2>&1
 crun - --changed
 assert_eq "\`--changed\` over a source-only diff exits 1" 1 "$CRC"
 assert_eq "and stdout is exactly the selected-no-suite line, the skip line appended" \
-  "selftest: --changed selected no suite — selftest-needed: skip — no harness path among 1 changed path(s) against main (merge-base $(cfgit rev-parse --short main 2>/dev/null)); CI runs the self-test on the PR" \
+  "selftest: --changed selected no suite — selftest-needed: skip — no harness path among 1 changed path(s) against main (merge-base $(cfgit rev-parse --short main 2>/dev/null)); the full self-test still runs in CI: on the PR, or on its schedule where the workflow uses --ci" \
   "$(tr -d '\r' < "$HW/c.out")"
 assert_eq "and no run.lock was left in the fixture" absent "$(present "$CF/.claude/state/run.lock")"
 
@@ -2203,5 +2327,352 @@ assert_eq "\`--changed -x\` (a usage error from --suites) exits 2" 2 "$CRC"
 assert_eq "and prints nothing on stdout" "" "$(cat "$HW/c.out")"
 assert_eq "and stderr's first line says it cannot select" "selftest: --changed cannot select: " \
   "$(awk 'NR == 1 { print substr($0, 1, length("selftest: --changed cannot select: ")) }' "$HW/c.err")"
+
+# ===========================================================================
+# HARNESS-126: `selftest.sh --ci`. On a pull request whose diff changes no
+# harness path - `selftest-needed.sh origin/$GITHUB_BASE_REF` answers skip,
+# exit 1 - it runs the two tree guards and every project-*.test.sh suite, and
+# no upstream suite. In every other state it is the full run, byte for byte
+# from the first suite header on (Contract C-2, C-3).
+#
+# THE FIXTURE. CI_FX is a project fixture whose scripts/selftest-needed.sh,
+# scripts/check-sigpipe.sh and scripts/check-grep-count.sh are STUBS: each
+# appends a line to ci/ran/<name> when it runs, prints one fixed stdout line,
+# and exits with the status in ci/<name>.rc (needed: 1, the guards: 0, when
+# the file is absent). The needed stub records its arguments, each in <>, so
+# that "asked about origin/<base>" is observable. Its stdout is ci/needed.out,
+# printed only when that file exists. The suites:
+#   upstream        THE MARKER. An upstream suite (3 assertions, floored in
+#                   floors.conf) that appends to ci/ran/upstream. It must NOT
+#                   run on the skip path (AC-1's negative) and MUST run in
+#                   every full state (AC-4's positive): the same file in both.
+#   project-alpha   2 assertions, floored in project-floors.conf (from AC-2)
+#   project-beta    1 assertion, likewise; ci/beta.fail makes it fail.
+# The two GITHUB_* variables are set or removed explicitly on every run,
+# because this suite itself runs in CI, where Actions sets both.
+#
+# THE RED SHAPE. Today `--ci` is a suite name that matches nothing: every
+# `--ci` run exits 1 with `No suites matched '--ci'` on stderr and nothing on
+# stdout, and `--ci x` / `project-alpha --ci` exit 1 the same way. Nothing
+# hangs, every assertion below is unconditional, and the executed count is
+# the same in RED and GREEN.
+# ===========================================================================
+
+describe "HARNESS-126  the --ci fixture"
+
+CI_FX="$(make_project_fixture)"; CFS="$CFS $CI_FX"
+mkdir -p "$CI_FX/.claude/tests"
+cp "$REPO_ROOT/.claude/tests/_lib.sh" "$CI_FX/.claude/tests/_lib.sh"
+
+# ci_stub <script> <marker> <line>   A stub that records, prints, and exits as
+# ci/<marker>.rc says (default 1 for `needed`, 0 otherwise).
+ci_stub() {
+  local def=0
+  [ "$2" = needed ] && def=1
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"\n'
+    printf 'mkdir -p "$R/ci/ran"\n'
+    printf 'for a in "$@"; do printf "<%%s>" "$a"; done >> "$R/ci/ran/%s"\n' "$2"
+    printf 'printf "\\n" >> "$R/ci/ran/%s"\n' "$2"
+    printf 'rc=%s; [ -f "$R/ci/%s.rc" ] && rc="$(cat "$R/ci/%s.rc")"\n' "$def" "$2" "$2"
+    if [ "$2" = needed ]; then
+      printf '[ -f "$R/ci/needed.out" ] && cat "$R/ci/needed.out"\n'
+    else
+      printf 'printf "%s, exit %%s\\n" "$rc"\n' "$3"
+    fi
+    printf 'exit "$rc"\n'
+  } > "$CI_FX/scripts/$1"
+}
+ci_stubs() {
+  ci_stub selftest-needed.sh  needed    ''
+  ci_stub check-sigpipe.sh    sigpipe   'check-sigpipe: stub ran'
+  ci_stub check-grep-count.sh grepcount 'check-grep-count: stub ran'
+}
+
+# ci_suite <name> <n> [failfile]   A suite of <n> assertions that records its
+# run in ci/ran/<name>; with [failfile], its first assertion fails while
+# ci/<failfile> exists.
+ci_suite() {
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '. "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"\n'
+    printf 'mkdir -p "$REPO_ROOT/ci/ran"; printf "ran\\n" >> "$REPO_ROOT/ci/ran/%s"\n' "$1"
+    if [ -n "${3:-}" ]; then
+      printf 'v=x; [ -f "$REPO_ROOT/ci/%s" ] && v=failed\n' "$3"
+    else
+      printf 'v=x\n'
+    fi
+    printf 'assert_eq "case 0" x "$v"\n'
+    printf 'i=1\n'
+    printf 'while [ $i -lt %d ]; do\n' "$2"
+    printf '  assert_eq "case $i" x x\n'
+    printf '  i=$((i+1))\n'
+    printf 'done\n'
+    printf 'summary "%s"\n' "$1"
+  } > "$CI_FX/.claude/tests/$1.test.sh"
+}
+
+ci_stubs
+ci_suite upstream 3 upstream.fail
+printf 'floor | upstream | 3\n' > "$CI_FX/.claude/tests/floors.conf"
+
+CI_SKIP="selftest-needed: skip — no harness path among 1 changed path(s) against origin/main (merge-base 0abc123); the full self-test still runs in CI: on the PR, or on its schedule where the workflow uses --ci"
+CI_RUN="selftest-needed: run — 1 harness path(s) changed against origin/main (merge-base 0abc123): scripts/x.sh"
+CI_PASSED="selftest: --ci — passed. The upstream suites were not run; they run on any pull request that changes a harness path, and in full on schedule."
+CI_HDR0="selftest: --ci — no harness path changed against origin/main: running the tree guards, not the upstream suites"
+CI_HDR2="selftest: --ci — no harness path changed against origin/main: running the tree guards and 2 project suite(s), not the upstream suites"
+
+# ci_reset   No markers, no rc files, the stubs back, and the skip answer.
+ci_reset() {
+  rm -rf "$CI_FX/ci"
+  mkdir -p "$CI_FX/ci/ran"
+  ci_stubs
+  printf '%s\n' "$CI_SKIP" > "$CI_FX/ci/needed.out"
+}
+
+# ci_run <event> <base> [args...]   The fixture's selftest.sh with
+# GITHUB_EVENT_NAME=<event> and GITHUB_BASE_REF=<base>, either removed when
+# given as `-` (an empty <base> is set, empty). SELFTEST_JOBS removed, VERBOSE
+# empty. stdout to $HW/ci.out, stderr to $HW/ci.err, status in CIRC.
+CIRC=""
+ci_run() {
+  local ev="$1" br="$2"
+  shift 2
+  local e=(env -u SELFTEST_JOBS -u GITHUB_EVENT_NAME -u GITHUB_BASE_REF VERBOSE=)
+  [ "$ev" = - ] || e+=("GITHUB_EVENT_NAME=$ev")
+  [ "$br" = - ] || e+=("GITHUB_BASE_REF=$br")
+  ( cd "$CI_FX" && "${e[@]}" bash scripts/selftest.sh "$@" ) > "$HW/ci.out" 2> "$HW/ci.err"
+  CIRC=$?
+}
+ci_keep() { cp "$HW/ci.out" "$HW/ci.out.$1"; cp "$HW/ci.err" "$HW/ci.err.$1"; }
+
+# ci_ran <marker>   How many times that stub or suite ran (lines in its record).
+ci_ran() { h_lines "$CI_FX/ci/ran/$1"; }
+# ci_asked   The needed stub's recorded arguments, or `not asked`.
+ci_asked() { if [ -f "$CI_FX/ci/ran/needed" ]; then tr -d '\r' < "$CI_FX/ci/ran/needed"; else printf 'not asked'; fi; }
+# ci_ran_any   Every record in ci/ran, space-joined; empty when nothing ran.
+ci_ran_any() {
+  local f l=""
+  for f in "$CI_FX"/ci/ran/*; do [ -e "$f" ] && l="$l ${f##*/}"; done
+  printf '%s' "${l# }"
+}
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-126 AC-1  a pull request with no harness path runs the guards and no upstream suite"
+
+ci_reset
+cat > "$HW/golden.ci1" <<GOLDEN
+$CI_SKIP
+$CI_HDR0
+check-sigpipe: stub ran, exit 0
+check-grep-count: stub ran, exit 0
+$CI_PASSED
+GOLDEN
+ci_run pull_request main --ci
+ci_keep ac1
+assert_eq "\`--ci\` on a pull_request against main, needed answering skip, exits 0" 0 "$CIRC"
+assert_eq "the marker suite \`upstream\` did not run" 0 "$(ci_ran upstream)"
+assert_eq "check-sigpipe.sh ran exactly once" 1 "$(ci_ran sigpipe)"
+assert_eq "check-grep-count.sh ran exactly once" 1 "$(ci_ran grepcount)"
+assert_eq "selftest-needed.sh was asked about origin/main, and only that" "<origin/main>" "$(ci_asked)"
+assert_eq "stdout carries the selftest-needed skip line exactly once" 1 "$(h_exact "$CI_SKIP" "$HW/ci.out.ac1")"
+assert_eq "stdout carries C-3's opening line, with no project-suite clause, exactly once" 1 \
+  "$(h_exact "$CI_HDR0" "$HW/ci.out.ac1")"
+assert_eq "stdout carries C-3's closing passed line exactly once" 1 "$(h_exact "$CI_PASSED" "$HW/ci.out.ac1")"
+assert_eq "stdout is the skip line, the opening line, both guards' output and the passed line, in that order, and nothing else" \
+  identical "$(h_same "$HW/golden.ci1" "$HW/ci.out.ac1")"
+assert_eq "with no project suite, stderr carries no \`No suites matched\` line" 0 \
+  "$(grep -c 'No suites matched' "$HW/ci.err.ac1")"
+
+ci_reset
+ci_run pull_request release --ci
+assert_eq "against GITHUB_BASE_REF=release, selftest-needed.sh is asked about origin/release" "<origin/release>" "$(ci_asked)"
+assert_eq "and the opening line names origin/release" 1 \
+  "$(h_exact "selftest: --ci — no harness path changed against origin/release: running the tree guards, not the upstream suites" "$HW/ci.out")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-126 AC-2  the project's own suites still run on the skip path, with their floors"
+
+ci_suite project-alpha 2
+ci_suite project-beta 1 beta.fail
+printf 'floor | project-alpha | 2\nfloor | project-beta | 1\n' > "$CI_FX/.claude/tests/project-floors.conf"
+
+# The reference: C-3 step 3 is the several-name run of exactly those suites.
+ci_reset
+ci_run - - project-alpha project-beta
+ci_keep names
+assert_eq "precondition: \`selftest.sh project-alpha project-beta\` exits 0 in this fixture" 0 "$CIRC"
+assert_eq "precondition: and prints the two-suite floors line" 1 \
+  "$(h_exact 'assertion floors: all 2 suite(s) met their declared floor (3 assertions executed, 3 declared).' "$HW/ci.out.names")"
+{ printf '%s\n%s\n' "$CI_SKIP" "$CI_HDR2"
+  printf 'check-sigpipe: stub ran, exit 0\ncheck-grep-count: stub ran, exit 0\n'
+  cat "$HW/ci.out.names"
+  printf '%s\n' "$CI_PASSED"; } > "$HW/golden.ci2"
+
+ci_reset
+ci_run pull_request main --ci
+ci_keep ac2
+assert_eq "\`--ci\` with two floored project suites exits 0" 0 "$CIRC"
+assert_eq "stdout is the skip line, the opening line naming 2 project suite(s), the guards, the two-suite run's stdout, then the passed line" \
+  identical "$(h_same "$HW/golden.ci2" "$HW/ci.out.ac2")"
+assert_eq "project-alpha ran once" 1 "$(ci_ran project-alpha)"
+assert_eq "project-beta ran once" 1 "$(ci_ran project-beta)"
+assert_eq "the marker suite \`upstream\` still did not run" 0 "$(ci_ran upstream)"
+assert_eq "exactly two suite headers were printed" 2 "$(grep -cE '^=== .* ===$' "$HW/ci.out.ac2")"
+assert_eq "and the floors line for those two suites" 1 \
+  "$(h_exact 'assertion floors: all 2 suite(s) met their declared floor (3 assertions executed, 3 declared).' "$HW/ci.out.ac2")"
+
+ci_reset
+: > "$CI_FX/ci/beta.fail"
+ci_run pull_request main --ci
+ci_keep ac2-fail
+assert_eq "a failing project suite makes \`--ci\` exit 1" 1 "$CIRC"
+assert_eq "its run is reported as one of two failed" 1 "$(h_exact '1 of 2 harness suite(s) FAILED.' "$HW/ci.out.ac2-fail")"
+assert_eq "and the closing passed line is not printed" 0 "$(h_exact "$CI_PASSED" "$HW/ci.out.ac2-fail")"
+assert_eq "both guards still ran" "1 1" "$(ci_ran sigpipe) $(ci_ran grepcount)"
+
+ci_reset
+printf 'floor | project-alpha | 3\nfloor | project-beta | 1\n' > "$CI_FX/.claude/tests/project-floors.conf"
+ci_run pull_request main --ci
+ci_keep ac2-floor
+printf 'floor | project-alpha | 2\nfloor | project-beta | 1\n' > "$CI_FX/.claude/tests/project-floors.conf"
+assert_eq "a project suite under its floor makes \`--ci\` exit 1" 1 "$CIRC"
+assert_eq "the shortfall names project-alpha and project-floors.conf" 1 \
+  "$(h_exact 'FAIL project-alpha  did 2 units of work, below the floor of 3 in .claude/tests/project-floors.conf' "$HW/ci.out.ac2-floor")"
+assert_eq "and the closing passed line is not printed" 0 "$(h_exact "$CI_PASSED" "$HW/ci.out.ac2-floor")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-126 AC-3  a failing tree guard fails the step, and everything else still runs"
+
+ci_reset
+printf '1\n' > "$CI_FX/ci/sigpipe.rc"
+ci_run pull_request main --ci
+ci_keep ac3-sp
+assert_eq "check-sigpipe.sh exiting 1 makes \`--ci\` exit 1" 1 "$CIRC"
+assert_eq "its output is printed" 1 "$(h_exact 'check-sigpipe: stub ran, exit 1' "$HW/ci.out.ac3-sp")"
+assert_eq "check-grep-count.sh still ran, once" 1 "$(ci_ran grepcount)"
+assert_eq "and both project suites still ran" "1 1" "$(ci_ran project-alpha) $(ci_ran project-beta)"
+assert_eq "the marker suite \`upstream\` did not run" 0 "$(ci_ran upstream)"
+assert_eq "the closing passed line is not printed" 0 "$(h_exact "$CI_PASSED" "$HW/ci.out.ac3-sp")"
+
+ci_reset
+printf '1\n' > "$CI_FX/ci/grepcount.rc"
+ci_run pull_request main --ci
+ci_keep ac3-gc
+assert_eq "check-grep-count.sh exiting 1 makes \`--ci\` exit 1" 1 "$CIRC"
+assert_eq "its output is printed" 1 "$(h_exact 'check-grep-count: stub ran, exit 1' "$HW/ci.out.ac3-gc")"
+assert_eq "check-sigpipe.sh ran, once" 1 "$(ci_ran sigpipe)"
+assert_eq "and both project suites still ran" "1 1" "$(ci_ran project-alpha) $(ci_ran project-beta)"
+assert_eq "the closing passed line is not printed" 0 "$(h_exact "$CI_PASSED" "$HW/ci.out.ac3-gc")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-126 AC-4  anything but a clean skip is the full run"
+
+# The reference: `bash scripts/selftest.sh` with no argument, in this fixture.
+# No suite here reads GITHUB_*, ci/ or the three stubbed scripts, so the
+# no-argument run is the same in every state below; it is taken once per
+# fixture content (passing, then with the marker failing).
+ci_reset
+ci_run - -
+ci_keep full
+CI_FULL_RC="$CIRC"
+assert_eq "precondition: the no-argument run of the fixture exits 0" 0 "$CI_FULL_RC"
+assert_eq "precondition: and the marker suite ran in it" 1 "$(ci_ran upstream)"
+CI_FULL_N="$(h_lines "$HW/ci.out.full")"
+
+# ci_full_case <label> <prefix:none|exact|one> <want> <asked> <event> <base>
+# Runs `--ci` in the state already arranged, and asserts: the exit status is
+# the no-argument run's, every suite ran (the marker included), no guard ran,
+# what selftest-needed.sh was asked, the stdout lines before the full run's
+# are exactly <prefix>, and the rest is the no-argument stdout byte for byte.
+#   none    nothing before the first suite: the whole stdout is identical
+#   exact   one line, exactly <want>
+#   one     one line, matching the ERE <want>
+ci_full_case() {
+  local label="$1" kind="$2" want="$3" asked="$4" n pre
+  shift 4
+  ci_run "$@" --ci
+  assert_eq "$label: exits as the no-argument run does" "$CI_FULL_RC" "$CIRC"
+  assert_eq "$label: the marker suite ran" 1 "$(ci_ran upstream)"
+  assert_eq "$label: no tree guard ran" "0 0" "$(ci_ran sigpipe) $(ci_ran grepcount)"
+  assert_eq "$label: selftest-needed.sh was asked: $asked" "$asked" "$(ci_asked)"
+  n="$(h_lines "$HW/ci.out")"
+  tail -n "$CI_FULL_N" "$HW/ci.out" > "$HW/ci.out.tail"
+  assert_eq "$label: stdout from the first suite header on is the no-argument run's, byte for byte" \
+    identical "$(h_same "$HW/ci.out.full" "$HW/ci.out.tail")"
+  # A stdout shorter than the full run's has no prefix to judge: say so, so
+  # that no prefix check below can pass on it.
+  if [ "$n" -lt "$CI_FULL_N" ]; then
+    pre="<stdout has $n line(s), fewer than the full run's $CI_FULL_N>"
+  else
+    pre="$(awk -v k=$((n - CI_FULL_N)) 'NR <= k' "$HW/ci.out" | tr -d '\r')"
+  fi
+  case "$kind" in
+    none)
+      assert_eq "$label: nothing is printed before the first suite header" "" "$pre" ;;
+    exact)
+      assert_eq "$label: the one line before the first suite header is exactly the one expected" "$want" "$pre" ;;
+    one)
+      assert_eq "$label: exactly one line before the first suite header, matching /$want/" "1 1" \
+        "$(printf '%s\n' "$pre" | awk -v re="$want" '$0 ~ re { m++ } END { print NR " " m + 0 }')" ;;
+  esac
+  return 0
+}
+
+ci_reset; ci_full_case "GITHUB_EVENT_NAME unset" none "" "not asked" - main
+ci_reset; ci_full_case "schedule" none "" "not asked" schedule main
+ci_reset; ci_full_case "workflow_dispatch" none "" "not asked" workflow_dispatch main
+ci_reset; ci_full_case "push" none "" "not asked" push main
+ci_reset; ci_full_case "pull_request, GITHUB_BASE_REF empty" one 'GITHUB_BASE_REF' "not asked" pull_request ""
+ci_reset; printf '0\n' > "$CI_FX/ci/needed.rc"; printf '%s\n' "$CI_RUN" > "$CI_FX/ci/needed.out"
+ci_full_case "selftest-needed.sh answering run" exact "$CI_RUN" "<origin/main>" pull_request main
+ci_reset; printf '2\n' > "$CI_FX/ci/needed.rc"; rm -f "$CI_FX/ci/needed.out"
+ci_full_case "selftest-needed.sh exiting 2" one '(^|[^0-9])2([^0-9]|$).*full|full.*(^|[^0-9])2([^0-9]|$)' "<origin/main>" pull_request main
+ci_reset; printf '127\n' > "$CI_FX/ci/needed.rc"; rm -f "$CI_FX/ci/needed.out"
+ci_full_case "selftest-needed.sh exiting 127" one '(^|[^0-9])127([^0-9]|$).*full|full.*(^|[^0-9])127([^0-9]|$)' "<origin/main>" pull_request main
+ci_reset; rm -f "$CI_FX/scripts/selftest-needed.sh"
+ci_full_case "selftest-needed.sh absent" one 'selftest-needed\.sh' "not asked" pull_request main
+ci_reset; rm -f "$CI_FX/scripts/check-sigpipe.sh"
+ci_full_case "check-sigpipe.sh absent" one 'check-sigpipe\.sh' "not asked" pull_request main
+ci_reset; rm -f "$CI_FX/scripts/check-grep-count.sh"
+ci_full_case "check-grep-count.sh absent" one 'check-grep-count\.sh' "not asked" pull_request main
+
+# The exit-status clause, with a status that is not 0: the marker suite fails,
+# so the no-argument run exits 1, and `--ci` in a full state must too.
+ci_reset; : > "$CI_FX/ci/upstream.fail"
+ci_run - -
+ci_keep full-fail
+CI_FULL_RC="$CIRC"
+CI_FULL_N="$(h_lines "$HW/ci.out.full-fail")"
+cp "$HW/ci.out.full-fail" "$HW/ci.out.full"
+assert_eq "precondition: with the marker suite failing, the no-argument run exits 1" 1 "$CI_FULL_RC"
+ci_reset; : > "$CI_FX/ci/upstream.fail"
+ci_full_case "push, the marker suite failing" none "" "not asked" push main
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-126 AC-5  --ci takes no other argument"
+
+# In the skip state, so that an implementation that ignored the extra
+# argument would run the guards and leave a record.
+ci_usage_case() {   # <label> <args...>
+  local label="$1"
+  shift
+  ci_reset
+  ci_run pull_request main "$@"
+  assert_eq "$label: exits 2" 2 "$CIRC"
+  assert_eq "$label: prints nothing on stdout" "" "$(cat "$HW/ci.out")"
+  assert_eq "$label: stderr's first line is a usage line for scripts/selftest.sh" "usage: bash scripts/selftest.sh" \
+    "$(awk 'NR == 1 { sub(/\r$/, ""); print substr($0, 1, length("usage: bash scripts/selftest.sh")) }' "$HW/ci.err")"
+  # A line that begins `usage:` and names --ci: today's `No suites matched
+  # '--ci'` also names it, so the needle is the usage line, not the word.
+  assert_eq "$label: and a usage line on stderr names --ci" yes \
+    "$(awk '{ sub(/\r$/, "") } /^usage:/ && index($0, "--ci") { m = 1 } END { print (m ? "yes" : "no") }' "$HW/ci.err")"
+  assert_eq "$label: runs nothing: no stub and no suite left a record" "" "$(ci_ran_any)"
+}
+ci_usage_case "\`--ci x\`" --ci x
+ci_usage_case "\`--ci --ci\`" --ci --ci
+ci_usage_case "\`--ci ''\`" --ci ""
+ci_usage_case "\`project-alpha --ci\`" project-alpha --ci
 
 summary "selftest"

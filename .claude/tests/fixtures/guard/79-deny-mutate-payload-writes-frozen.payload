@@ -1,0 +1,1 @@
+{"tool_name":"Bash","tool_input":{"command":"bash scripts/mutate.sh docs/notes.md 's/a/b/' -- cp docs/notes.md src/main.ts"}}

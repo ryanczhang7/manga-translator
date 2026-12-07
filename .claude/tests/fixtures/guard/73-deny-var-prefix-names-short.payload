@@ -1,0 +1,1 @@
+{"tool_name":"Bash","tool_input":{"command":"FILE=docs/x.md; F=src/main.ts; rm \"$F\""}}

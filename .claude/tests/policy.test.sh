@@ -38,6 +38,8 @@ scripts/new-story.sh"
 RULES=".claude/harness/rules.md"
 AUDIT=".claude/commands/audit-mutations.md"
 ADVANCE=".claude/commands/advance-story.md"
+# HARNESS-136: the procedure text is in .claude/harness/procedure.md; the guards
+# read it with the command file through procedure_view (_lib.sh).
 COMPLETE=".claude/commands/complete-story.md"
 
 SECTION_NAME='Mutation work per story'
@@ -56,6 +58,13 @@ review_done_section() {
   ' "$1"
 }
 
+# site_text <root> <rel>   The text a guard reads for <rel>: for the command file
+# advance-story.md, procedure_view (_lib.sh), which adds the procedure file
+# when there is one (HARNESS-136); for every other site, the file itself.
+site_text() {
+  if [ "$2" = "$ADVANCE" ]; then procedure_view "$1"; else cat "$1/$2"; fi
+}
+
 # policy_problems <root>   One line `<relative-path>: <reason>` per violation;
 # silent when the tree under <root> is compliant. Always returns 0: the output
 # is the verdict, so a caller compares it against the empty string.
@@ -64,9 +73,9 @@ policy_problems() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     if [ ! -f "$root/$f" ]; then printf '%s: file is missing\n' "$f"; continue; fi
-    grep -qF -- "$SECTION_NAME" "$root/$f" \
+    grep -qF -- "$SECTION_NAME" <(site_text "$root" "$f") \
       || printf '%s: does not name the `%s` section of rules.md\n' "$f" "$SECTION_NAME"
-    if grep -qEiw -- "$COUNT_RE" "$root/$f"; then
+    if grep -qEiw -- "$COUNT_RE" <(site_text "$root" "$f"); then
       printf '%s: still prescribes a per-story mutation count (matches `%s`)\n' "$f" "$COUNT_RE"
     fi
   done <<SITE_LIST
@@ -94,14 +103,14 @@ SITE_LIST
 
   for f in "$ADVANCE" "$COMPLETE"; do
     [ -f "$root/$f" ] || continue          # already reported above
-    grep -qF -- 'mutation-tester' "$root/$f" \
+    grep -qF -- 'mutation-tester' <(site_text "$root" "$f") \
       && printf '%s: dispatches `mutation-tester`; only /audit-mutations may\n' "$f"
-    grep -qF -- '--gate mutation' "$root/$f" \
+    grep -qF -- '--gate mutation' <(site_text "$root" "$f") \
       && printf '%s: runs `--gate mutation`; only /audit-mutations may\n' "$f"
   done
 
   if [ -f "$root/$ADVANCE" ]; then
-    sec="$(review_done_section "$root/$ADVANCE")"
+    sec="$(review_done_section <(procedure_view "$root"))"
     if [ -z "$sec" ]; then
       printf '%s: has no `**REVIEW → DONE.**` paragraph\n' "$ADVANCE"
     else

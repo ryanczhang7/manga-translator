@@ -18,6 +18,16 @@
 # Linux alike - so exactly one contender wins, and nobody can read a record
 # half-written.
 #
+# A DIRECTORY AT THE LOCK PATH (HARNESS-140), there before the take or made at
+# it, is "cannot create": exit 2, run_lock_cannot's line, nothing runs. It is
+# never reclaimed and never removed, and the run removes only the one name its
+# own ln made inside it (ln onto a directory links INTO it and exits 0).
+# The check is made twice: after the failed ln, and again at the top of the
+# reclaim (HARNESS-141), so a lock that became a directory while its pid was
+# read is not called reclaimed. One that arrives after the second check is
+# still never removed, but is announced by a `reclaimed` line and rm's error
+# before the cannot line: no one command both tests a path and removes it.
+#
 # REFUSE, NEVER WAIT. A held lock is exit 2, "nothing ran". Waiting is what
 # turned finding C into an hour-long stall, and a refusal cannot deadlock.
 #
@@ -61,8 +71,16 @@ run_lock_field() {
   awk -v k="$2" 'index($0, k "\t") == 1 { print substr($0, length(k) + 2); exit }' "$1" 2>/dev/null
 }
 
-# run_lock_link <tmp> <lock>   0 if <tmp> is now also <lock>.
-run_lock_link() { ln "$1" "$2" 2>/dev/null; }
+# run_lock_link <tmp> <lock>   0 if <tmp> is now also <lock>. ln onto a
+# directory makes <lock>/<tmp's name> and exits 0: that is not a take. The one
+# name ln made is removed - nothing else, never the directory - and the answer
+# is non-zero, silently, whether or not the removal worked (HARNESS-140).
+run_lock_link() {
+  ln "$1" "$2" 2>/dev/null || return 1
+  [ -d "$2" ] || return 0
+  rm -f "$2/${1##*/}" 2>/dev/null
+  return 1
+}
 
 # run_lock_refuse <self> <lock>   C-2's three refusal lines, from the lock.
 run_lock_refuse() {
@@ -168,12 +186,15 @@ run_lock_acquire() {
   fi
   if run_lock_link "$tmp" "$lock"; then run_lock_taken "$lock" "$tmp"; run_lock_join "$root" "$self"; return 0; fi
 
+  # A directory at the lock path is not a lock: never reclaimed, never removed.
+  if [ -d "$lock" ]; then rm -f "$tmp"; run_lock_cannot; return 2; fi
+
   # (5) ln failed, and not because another run holds the lock. A holder that
   # released in the instant between the two is given one more try.
   if [ ! -e "$lock" ]; then
     if run_lock_link "$tmp" "$lock"; then run_lock_taken "$lock" "$tmp"; run_lock_join "$root" "$self"; return 0; fi
     rm -f "$tmp"
-    if [ -e "$lock" ]; then run_lock_refuse "$self" "$lock"; else run_lock_cannot; fi
+    if [ -f "$lock" ]; then run_lock_refuse "$self" "$lock"; else run_lock_cannot; fi
     return 2
   fi
 
@@ -189,6 +210,7 @@ run_lock_acquire() {
   fi
 
   # (4) Stale or unreadable: reclaim, and try exactly once more.
+  if [ -d "$lock" ]; then rm -f "$tmp"; run_lock_cannot; return 2; fi
   if [ -n "$pid" ]; then
     command="$(run_lock_field "$lock" command)"
     printf 'run-lock: reclaimed a stale lock from pid %s (%s); that process is no longer running.\n' "$pid" "$command" >&2
@@ -198,7 +220,7 @@ run_lock_acquire() {
   rm -f "$lock"
   if run_lock_link "$tmp" "$lock"; then run_lock_taken "$lock" "$tmp"; run_lock_join "$root" "$self"; return 0; fi
   rm -f "$tmp"
-  if [ -e "$lock" ]; then run_lock_refuse "$self" "$lock"; else run_lock_cannot; fi
+  if [ -f "$lock" ]; then run_lock_refuse "$self" "$lock"; else run_lock_cannot; fi
   return 2
 }
 

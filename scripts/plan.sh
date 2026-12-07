@@ -330,9 +330,17 @@ cmd_both() {
 # no-contract exception would be baked in before anybody had a chance to write
 # one, and a plan that is wrong the moment it is written is worse than none.
 #
-# It replaces the section rather than appending to it, because the orchestrator
-# re-runs this after amending the contract and a section that grew a copy each
-# time would be read as a history of decisions nobody made.
+# The PLAN is replaced rather than appended to, because the orchestrator re-runs
+# this after amending the contract and a section that grew a copy each time
+# would be read as a history of decisions nobody made. The RECORD is carried
+# across: whatever the section holds under its first whole-line `**Resolved:**`
+# (blank lines at its front, then the placeholder comment this renders, then
+# the blank lines after that, dropped) is written back directly after the
+# placeholder, byte for byte, inner and trailing blank lines included.
+# HARNESS-139: a re-run used to delete every dispatch already recorded there.
+# A section with no marker has no record and is replaced whole; a record of
+# blank lines only is no record, so a plan with nothing recorded writes
+# exactly what it always did.
 #
 # THE SUCCESS LINE IS A CLAIM ABOUT THE FILE, so nothing prints it until the
 # file that is about to be written has been checked against the plan that was
@@ -369,6 +377,32 @@ cmd_write() {
   local tmp="$ROOT/.claude/state/plan-write.$$.md"
   mkdir -p "$ROOT/.claude/state"
 
+  # The placeholder, in one place: rendered below, and recognised by the
+  # record reader so it is not carried across as if it were a record.
+  local ph1 ph2 ph3
+  ph1='<!-- One line per dispatch, as it happened: phase, agent, the model that'
+  ph2='     actually ran, and — if a phase was planned for one model and ran on'
+  ph3='     another — what that changed. A choice with no verdict is folklore. -->'
+
+  # The record, read off the story BEFORE it is written (C-2): the lines after
+  # the first whole-line `**Resolved:**` of the first `## Model guidance`
+  # section, to the line before the next `## ` heading or the end of file.
+  local record_awk='
+    !seen && /^## Model guidance$/ { on = 1; seen = 1; next }
+    on && /^## / { on = 0 }
+    on && !marked && $0 == "**Resolved:**" { marked = 1; next }
+    on && marked { rec[++n] = $0 }
+    END {
+      i = 1
+      while (i <= n && rec[i] == "") i++
+      if (i + 2 <= n && rec[i] == p1 && rec[i + 1] == p2 && rec[i + 2] == p3) {
+        i += 3
+        for (; i <= n && rec[i] == ""; i++) ;
+      }
+      if (i > n) exit
+      for (; i <= n; i++) print rec[i]
+    }'
+
   {
     printf '## Model guidance\n\n'
     printf 'Planned by `bash scripts/plan.sh write %s` from `.claude/harness/models.conf`.\n' "$id"
@@ -381,10 +415,11 @@ cmd_write() {
       printf '| %s | `%s` | `%s` | %s |\n' "$ph" "$agent" "$model" "$why"
     done
     printf '\n**Resolved:**\n\n'
-    printf -- '<!-- One line per dispatch, as it happened: phase, agent, the model that\n'
-    printf -- '     actually ran, and — if a phase was planned for one model and ran on\n'
-    printf -- '     another — what that changed. A choice with no verdict is folklore. -->\n'
+    printf '%s\n%s\n%s\n' "$ph1" "$ph2" "$ph3"
   } > "$tmp"
+  # The record goes into the same temp file, directly after the placeholder,
+  # so the splice writes it and the post-condition below checks it.
+  awk -v p1="$ph1" -v p2="$ph2" -v p3="$ph3" "$record_awk" "$file" 2>/dev/null >> "$tmp"
 
   # The render can fail with nothing to stop it: `mkdir` refused because a
   # regular file sits at `.claude/state`, the redirect refused for the same
@@ -406,7 +441,8 @@ cmd_write() {
 
   # The post-condition, read off the CANDIDATE: exactly one `## Model guidance`
   # line (whole line, so `### Model guidance` is not one and neither is a second
-  # copy), and the body beneath it is the plan just rendered, byte for byte.
+  # copy), and the body beneath it is the plan just rendered followed by the
+  # record carried across - both are in the temp file - byte for byte.
   #
   # awk rather than `grep -cx`: that prints 0 AND exits 1 on no match, so it
   # needs a status-swallowing fallback beside it - the idiom

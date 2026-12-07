@@ -306,6 +306,7 @@ if [ "$up_has_history" = 1 ]; then
   done
   for f in .claude/harness/phases.conf .claude/harness/models.conf \
            .claude/harness/rules.md .claude/harness/docs-shipped.conf \
+           .claude/harness/procedure.md \
            .claude/settings.json .claude/state/README.md; do
     [ -f "$PROJ/$f" ] && [ -f "$UP/$f" ] || continue
     h="$(git -C "$PROJ" hash-object "$f" 2>/dev/null)" || continue
@@ -433,9 +434,14 @@ if [ -n "$new_lintable" ]; then
 fi
 
 # --- single files upstream owns ---------------------------------------------
+#
+# .claude/harness/procedure.md is the /advance-story procedure (HARNESS-136):
+# the command file only runs scripts/procedure.sh over it, so it travels with
+# .claude/commands/ or that command prints a missing-file line and no procedure.
 for f in .claude/harness/phases.conf .claude/harness/models.conf \
          .claude/harness/rules.md .claude/harness/VERSION \
          .claude/harness/docs-shipped.conf \
+         .claude/harness/procedure.md \
          .claude/settings.json .claude/state/README.md; do
   [ -f "$UP/$f" ] || continue
   act "mkdir -p \"$PROJ/$(dirname "$f")\" && cp \"$UP/$f\" \"$PROJ/$f\""
