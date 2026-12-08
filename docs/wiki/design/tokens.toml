@@ -267,7 +267,13 @@ size-min       = 14              # page px; below this, flag the bubble as overf
 size-max       = 42              # page px
 size-step      = 1
 padding-ratio  = 0.12            # of the bubble's short axis
-hyphenate      = false
+hyphenate      = true            # a word may break with a drawn hyphen (typeset-font.md §7.1, MT-187)
+hyphenate-language = "en-US"     # the pattern set the dictionary points come from
+hyphenate-min-before = 2         # fewest letters of the word before a break
+hyphenate-min-after = 3          # fewest letters of the word after its last break
+hyphenate-min-gain = 1.10        # a broken block must be at least this many times the unbroken size
+hyphenate-max-consecutive = 2    # most lines in a row that may end in a drawn hyphen
+hyphenate-stretch-run = 3        # this many of one letter in a row makes a stretched word
 max-lines      = 0               # 0 = unbounded; the fit loop is bounded by size-min
 
 # ---------------------------------------------------------------------------

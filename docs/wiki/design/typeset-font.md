@@ -152,8 +152,7 @@ These are typesetting decisions, and they belong with the font choice.
   `typeset.padding-ratio` (0.12 of the bubble's short axis) of clearance.
 - **Line breaking**: break on spaces, and after a hyphen the text already
   holds. A word is broken with a drawn hyphen only as a last resort, under the
-  rule in §7.1 (until MT-187 lands the code never breaks a word and
-  `typeset.hyphenate` is `false`);
+  rule in §7.1;
   prefer a break after terminal punctuation; among candidate break sets, choose
   the one minimising the difference between the longest and shortest line, so the
   block sets as the rough diamond conventional lettering uses. There is **no

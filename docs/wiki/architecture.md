@@ -597,6 +597,42 @@ directory `-text` so git never rewrites a byte. **Never subset or modify these
 files** (Reserved Font Name, `typeset-font.md` §5). A replacement font is a new
 story with a new table.
 
+### The hyphenation patterns, vendored (MT-187)
+
+Where an ordinary English word may break (`typeset-font.md` §7.1, W-3) comes
+from the en-US Liang patterns of the wheel `pyphen==0.19.0`, file
+`pyphen/dictionaries/hyph_en_US.dic` (106,414 bytes, 11,130 lines, SHA-256
+`486fb6840b1049d5d252ef784be11cd4dc2be0bf296568b74b41e4f4e17cba7d`). The text is
+held **whole and unchanged**, decoded as UTF-8, in one string literal in
+`src/mangatl/typeset/_hyph_en_us.py` (`HYPH_EN_US`), and read by the project's
+own reader in `src/mangatl/typeset/wordbreak.py`. pyphen's code is not used and
+is not a dependency, runtime or test (MT-187 PO-1, the user's Q-5).
+
+| vendored as | source | bytes | SHA-256 |
+|---|---|---|---|
+| `_hyph_en_us.HYPH_EN_US` | `pyphen==0.19.0`, `pyphen/dictionaries/hyph_en_US.dic` | 106,414 | `486fb6840b1049d5d252ef784be11cd4dc2be0bf296568b74b41e4f4e17cba7d` |
+| the module docstring's licence text | the same wheel, `pyphen/dictionaries/README_hyph_en_US.txt` (whole file 1,888 bytes, SHA-256 `9bcae072bff45cc0333d6b3c508c92d85b9065fc861c743c1506b303eba3f4a1`), its "License" and "Licenses" sections verbatim | 1,389 | `5442a1b592e455196c845bc59724f6111af95a1bfadcc447bb4fe7fd5ebdabd2` |
+
+**Licence.** The pattern file's own terms, from its README: "BSD-style.
+Unlimited copying, redistribution and modification of this file is permitted
+with this copyright and license information", over Knuth's `hyphen.tex`
+("Unlimited copying and redistribution of this file are permitted as long as
+this file is not modified. Modifications are permitted, but only if the
+resulting file is not named hyphen.tex") and the TUGboat exception log ("You may
+freely use, modify and/or distribute this file"). The notice travels in the
+module's docstring. pyphen's own code (GPL-2.0-or-later OR LGPL-2.1-or-later OR
+MPL-1.1) is not shipped. An engineer's reading, not legal advice, as D13 says of
+the others.
+
+**Packaging.** A Python module, so PyInstaller collects it from the import in
+`wordbreak.py`; `packaging/mangatl.spec` has no `datas` line for it.
+`tests/core/test_typeset_wordbreak.py` pins the text's size and hash, and holds
+the reader to pyphen's own answers on 5,999 words (`tests/core/
+hyph_en_us_points.tsv`). The module carries a file-level `RUF001`
+suppression, because the text holds U+2019 and the ligatures U+FB00 to U+FB04
+and may not change (MT-187 `## Suppressions`). **Never edit the text**; a
+different pattern source is a new story with a new table.
+
 ## 9. What this architecture deliberately cannot do
 
 Carried from the brief's non-goals so that a later reader does not mistake an
