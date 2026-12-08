@@ -3,7 +3,7 @@ id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
 status: todo
 release: v1
-stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181]
+stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187]
 ---
 
 *Planned 2026-11-07 by `lead-po` (Claude Opus 5.5, `claude-opus-5-5`) from
@@ -298,6 +298,23 @@ After the EPIC-07 mutation audit (filed 2026-12-06,
 - **MT-181** - tests only: a slip onto an OCR-empty region is counted, and
   an empty proposal still separates its neighbours. Here, not in EPIC-07,
   because `bench/slip.py` and its rule are MT-150's.
+
+After the live run (filed 2026-12-08 from the user's review of it,
+`docs/wiki/audits/EPIC-13-live-run-2026-12-07.md`; the user's decision on
+its two defect clusters: "File both"). Both are outside line 7's three
+failures, and line 7 stays met. They are here because each is a sentence
+of this epic's Goal ("at a size that fits", "No Japanese is visible beside
+it") that the review of the benchmark found not yet true:
+
+- **MT-186** (spike) - why Japanese is left in four balloons of the live
+  run (p012, p016, p018, p020), why the bench's residual measure flagged
+  only two of them, and what rule and what measure would catch it. A spike
+  because nobody has looked at the cause and a light look at the
+  development set did not reproduce it.
+- **MT-187** - English fills a tall narrow balloon instead of shrinking to
+  its longest word: a word may break, with a drawn hyphen, where that lets
+  the block be set larger. It reverses the design's "never break a word"
+  and waits on the user's answer (MT-187 Q-1, Q-2).
 
 ## Deliberately not in this epic
 
