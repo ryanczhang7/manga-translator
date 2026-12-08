@@ -516,7 +516,7 @@ def test_the_named_examples_carry_native_types(committed_tokens_gen: ModuleType)
     assert committed_tokens_gen.OVERLAY_DIM_OPACITY == 0.55
     assert type(committed_tokens_gen.SPACE_S2) is int
     assert committed_tokens_gen.SPACE_S2 == 8
-    assert committed_tokens_gen.TYPESET_HYPHENATE is False
+    assert committed_tokens_gen.TYPESET_HYPHENATE is True
 
 
 def test_tokens_is_keyed_by_every_dotted_name_in_source_order_with_text_values(
