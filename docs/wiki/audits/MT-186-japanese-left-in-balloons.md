@@ -62,7 +62,7 @@ is the same on both, so one figure is given, and the one exception is said.
 | p012 `t3` (right lobe; `t4`, the left lobe, is clean) | **H-6** | The inpainter left and drew ink inside the erase mask: a dark smear the size of one glyph where 永 and its ruby えい stood. 231 px in `t3`'s polygon, 189 of them where the scan was paper |
 | p016 `t0` (upper lobe; `t1`, the lower lobe, is clean) | **H-6** | The same: two marks at the ruby せい/どう, 51 px, 47 of them where the scan was paper |
 | p018 `t7` (left lobe, the one the user named; `t6` is clean) | **H-6** | The same: one smear over the lower half of 験, the last glyph of the column, 101 px, 35 of them where the scan was paper |
-| p020, stored `r0` (no truth region) | **H-1, compounded by H-3** | No region reaches the う at the top of the scream: the detector's one region starts at y888, below it. The う is also one ink component with the balloon's outline, so the size clause would refuse it even if a region touched it. About 9,000 px of it are left, whole. A fragment of the first あ's dakuten is left too (527 px) |
+| p020, stored `r0` (no truth region) | **H-1, compounded by H-3** | No region reaches the う at the top of the scream: the detector's one region starts at y888, below it, and none of the う's own pixels is in the union of the region masks. The う is also one ink component with the balloon's outline and the art (comp 423, box 1238x1354). That component *was* touched by the union elsewhere, and the size clause refused it. About 9,000 px of it are left, whole. A fragment of the first あ's dakuten is left too (527 px) |
 
 On the three H-6 balloons the erase mask's component took the inpainter's
 **model** path and not its flat fill, on 9, 2 and 2 ink pixels in a ring of
@@ -121,24 +121,36 @@ By the rules restated under "Spike code", on 253 truth regions of 46 pages:
 
 | Cause | Balloons with text left | Note |
 |---|---|---|
-| H-1, not touched | **8** (9 rows; p066 `t5` and `t6` share one balloon) | 5 truth regions the matching missed, with text left; 3 matched regions with one piece 1 to 4 px from the mask |
+| H-1, not touched | **8** (9 rows; p066 `t5` and `t6` share one balloon) | 5 truth regions the matching missed, with text left; 4 matched regions in 3 balloons (p063 `t10`, p066 `t5` and `t6`, p081 `t1`) with one piece 1 to 4 px from the mask |
 | H-2, size, inside the balloon | **0** | |
 | H-3, size, joined to the outline | **0** | Cannot be developed against this set. A set with hand-lettered screams or sound effects drawn through a balloon's outline would carry it |
 | H-4, ring, text left *outside* the erase mask | **0** | Four ring-class text specks exist, all inside the mask, so not the ring clause's doing |
 | H-5, excluded as art | **0 by construction** | A run without translation has no region excluded as art. Only a translated (paid) run carries it |
-| H-6, text remnant inside the erase mask | **9 regions** | 6 are specks of 6 to 24 px; p075 `t2` and `t3` (159 and 68 px) are MT-159's declined case; p084 `t0` is 132 px. Every one is on the model path |
+| H-6, text remnant inside the erase mask | **10 regions** | 6 are specks of 6 to 24 px; p075 `t2` and `t3` (159 and 68 px) are MT-159's declined case; p084 `t0` is 132 px; p105 `t0` is one whole ellipsis dot on art, 215 of its 227 px left, in a blob of 692 px. Every one is on the model path |
 
-Nothing on the development set is the size of the live three (231, 101 and
-51 px of mark in an otherwise clean balloon) except p075 and p084. The squeeze cannot be measured on this run at all:
-it has no English.
+By the size of the mark, the development set has four regions at or over
+the smallest of the live three (231, 101 and 51 px): p105 `t0` (692), p075
+`t2` (159), p084 `t0` (132) and p075 `t3` (68). p105 `t0` is the only
+development case of a *whole* glyph left inside the erase mask, and it is
+unlike the live three in two ways: it sits on art, not on paper, and its
+truth region is one the matching missed. None of the four is a mark in an
+otherwise clean balloon on paper beside ruby, which is what the live three
+are. The squeeze cannot be measured on this run at all: it has no English.
 
 **PO-2, the residual line.** EPIC-13's third "Done when" line was read by
-MT-159 on the development set with `ink_fraction`. Of the 9 development
-regions with a text remnant inside the mask, `ink_fraction` flags 2 (p075
-`t2` and `t3`) and passes 7. The 5 missed regions with text left are not
-measured at all, and the 3 matched regions with an untouched piece pass. So
-that verdict rested on a measure that could not see 14 of the 16 regions
-this audit lists with text left. Recorded; this audit reopens nothing.
+MT-159 on the development set with `ink_fraction`. 16 development truth
+regions have text left by this audit's rules, each counted once:
+
+- 9 matched regions with a text remnant inside the mask. `ink_fraction`
+  flags 2 of them (p075 `t2` and `t3`) and passes 7. Two of the 7 (p063
+  `t10`, p081 `t1`) also have an untouched piece.
+- 2 more matched regions whose only text left is an untouched dot (p066
+  `t5` and `t6`). Both pass.
+- 5 regions the matching missed, which are not measured at all. One of
+  them, p105 `t0`, is the tenth H-6 region.
+
+So that verdict rested on a measure that could not see 14 of the 16.
+Recorded; this audit reopens nothing.
 
 ### One verdict per cause (AC-5)
 
@@ -146,7 +158,7 @@ this audit lists with text left. Recorded; this audit reopens nothing.
   most `F = 0.03` of a component's ring is below 225 and the ring's paper
   pixels alone are flat (spread at most `FLAT_MAX_SPREAD`).* It would write
   `src/mangatl/clean/inpaint.py` and `tests/core/test_clean_inpaint.py`.
-  On the development set it switches 7 components, fixes **1** of the 9
+  On the development set it switches 7 components, fixes **1** of the 10
   regions (p090 `t4`, measured), and erases **0** non-text components on
   the 46 pages, so there are no three largest to name. **It is predicted to
   change none of the four live balloons**: their rings' paper parts have
@@ -171,7 +183,8 @@ this audit lists with text left. Recorded; this audit reopens nothing.
   reports all four balloons. The one measured, CM-1 (the count of ink-like
   pixels per matched region), does not separate text from non-text on the
   development set: outline crossings and frames reach 275 to 426 px and
-  tone reaches 17,874, while six of the nine text remnants are 12 to 19 px.
+  tone reaches 17,874, while four of the nine matched regions with a text
+  remnant read 12 to 19 (p101 `t3`, p090 `t4`, p063 `t10`, p081 `t1`).
   At the limit that keeps the non-text out (276) it reports one of the four
   balloons; at the limit that catches the smallest remnant (12) it reports
   three of the four and 24 development regions, most of them not text.
@@ -213,11 +226,18 @@ None is filed. Each is the user's to accept.
   send the whole component to the model. CR-1 treats the ring; the other
   end is taking those glyphs into the mask. No number is proposed; every
   one would be derived on the development set. It needs Q-4 answered first.
+  **It does not cover p105 `t0`.** That dot's ring is art (295 ink pixels
+  in it), not paper broken by the balloon's own glyphs, so a flat fill is
+  not available there. FU-1's aim and its derivation are unchanged by that
+  row, but the derivation must count p105 `t0` as an H-6 region the rule
+  leaves, and may not report "the H-6 regions" as its denominator without
+  it.
 - **FU-2 - "Text a pixel or two outside a region's mask: a last dot, a
-  closing bracket, the tail of a column" (spike).** Would write
-  `docs/wiki/audits/`. This is MT-166's open Q-9 with counts now: 3
-  matched development balloons and the tails of p105 `t0` and `t1`, and on
-  the live run one 8 px ruby fragment on p012.
+  closing bracket, the tail of a column" (spike).** Would write one audit
+  file under `docs/wiki/audits/`, its name given when the spike is filed.
+  This is MT-166's open Q-9 with counts now: 4 matched development regions
+  in 3 balloons, the tails of p105 `t0` and `t1`, and on the live run one
+  8 px ruby fragment on p012.
 - **FU-3 - "The bench reports residual ink per erased stored region,
   matched or not" (spike on the development set, then a story).** Would
   write `src/mangatl/bench/residual.py`, `src/mangatl/bench/s2.py`,
@@ -267,7 +287,7 @@ Not settled. A story that uses a number below verifies it first.
   clean balloon p012 `t0`, picked from its crop at 16:05:13Z before the
   first `left.py` run at 16:05:45Z, reports 0 leftover components and 0
   redrawn px. DV-3: `bake._bake` in the script's process gives the baked
-  page byte for byte on all four pages. DV-4: 26 bench lines equal to four
+  page byte for byte on all four pages. DV-4: 24 bench lines equal to four
   places, missed lists equal. DV-5: p062 `t0` with its erase put back
   reports 21 of 21 components as whole glyphs left, and 0 untouched.
 - **Tool:** `ident.sh`, `left.py`, `interior.py`, `resid.py`; logs
@@ -302,7 +322,7 @@ excluded or missed. One paper `B` of 114,543 px holds both lobes.
 | 23920 | x479 y1066 8x7 | 11 of 22, part | 11 | grown | ruby |
 | 24007 | x484 y1071 5x6 | 8 of 11, part | 6 | ring, paper 0.787 | ruby |
 
-63 leftover px in 7 components, 57 of them inside `M`; one component is
+63 leftover px in 7 components, 54 of them inside `M`; one component is
 "whole" by the rule (8 px). **Redrawn: 205 px.** No whole glyph is left to
 the eye: what the crop shows is one smear. The H-6 rule on `t3`: 5 blobs,
 231 px, 42 kept and 189 redrawn; on `t4`: 0. The mask component over `t3`
@@ -443,7 +463,12 @@ The run: `mangatl-run --no-translate`, exit 0; the bench, exit 0: `recall
 0.5306 / max 0.0100`, S5 `no priced calls`. 60 of 253 truth regions have a
 leftover component, and 21 have an H-6 blob. "Text?" is the writer's
 judgement from the contact sheets and zooms; the measurer's judgement was
-the same on every row.
+the same on every row but one. **p105 `t0`'s H-6 blob was called art by
+the measurer, and by the writer at first, from the contact sheet.** The
+diff review of 2026-12-08 found it in `left-dev-all.log` (comp 3891,
+`grown`, 215 of 227 left, all inside `M`). The writer then opened
+`h6-dev-p105-t0.png` at full size: it is an ellipsis dot, left whole. The
+same review found p066 `t6`'s H-6 row in no list; it is below, not text.
 
 *Rows with text left:*
 
@@ -452,7 +477,7 @@ the same on every row.
 | p062 `t2` | missed | not touched | a chapter title on art, whole (17,132 px) | `sheet-00` |
 | p087 `t2` | missed | not touched | three strokes in a small balloon, whole (63 px) | `zoomdev-p087-860-1140` |
 | p096 `t1` | missed | not touched | the same, whole (33 px) | `zoomdev-p096-600-1260` |
-| p105 `t0` | missed | not touched | the column is erased; its ellipsis dots on art are left | `sheet-09` |
+| p105 `t0` | missed | not touched | あなたは and the two dots on paper are erased. Of the four dots on art, three are not touched: 228, 225 and 224 px, whole, 20, 24 and 70 px from the union | `sheet-09`, `h6-dev-p105-t0` |
 | p105 `t1` | missed | not touched | the column is erased; its "......?" is left | `sheet-09`, `zoomdev-p105-190-1160` |
 | p063 `t10` | `r10` | not touched, 1.0 px | the last dot of an ellipsis, 10 px | `sheet-00`, `sheet6-00` |
 | p066 `t5`, `t6` | `r6`, `r7` | not touched, 4.0 px | one dot beside the column, 17 px (one balloon, two rows) | `zoomdev-p066-680-1395` |
@@ -466,14 +491,21 @@ the same on every row.
 | p090 `t4` | `r4` | H-6, 7 px | a mark at が's dakuten | `sheet6-02`, `cr1-p090-M6` |
 | p101 `t3` | `r3` | H-6, 6 px (leftover rule: ring, 24 px, all in `M`) | a bar where を's lower stroke was | `sheet6-02` |
 | p104 `t4` | `r5` | H-6, 6 px | the first ellipsis dot | `sheet6-03` |
+| p105 `t0` | missed | H-6, blob 692 px (469 kept, 223 redrawn); leftover rule: comp 3891, `grown`, 215 of 227 left, whole, all in `M` | the fourth of the four dots on art: a mask component lies over it and the stored page still shows the dot in its white ring. Model path (ring spread 255, 295 ink px in the ring) | `h6-dev-p105-t0` (full size) |
 
 Three more single specks of 6 to 8 px, not legible, lie inside the mask
 and are reported by the leftover rule (class `ring`) and not by the H-6
 rule: p078 `t2`, p079 `t1`, p082 `t2` (`zoomdev-p078-950-560`,
 `-p079-240-795`, `-p082-1210-1325`).
 
-*Rows judged not text* (43 of the 60 leftover rows, and 12 of the 21 H-6
-rows): balloon outline or a panel frame the polygon crosses (p063 `t5`,
+*Rows judged not text* (43 of the 60 leftover rows, and 11 of the 21 H-6
+rows: p061 `t0`, p063 `t5`, p066 `t6`, p075 `t0`, p075 `t7`, p088 `t0`,
+p091 `t3`, p091 `t4`, p098 `t2`, p104 `t1`, p107 `t2`). **p066 `t6`'s H-6
+row** is one blob of 7 px, all kept, at x551 y1344, part of comp 31228
+(`size`, joined to the outline): on `h6-dev-p066-t6.png` at full size it is
+the balloon's outline where the mask's top corner meets it, and the balloon
+is otherwise clean. Not text. By kind: balloon outline or a panel frame
+the polygon crosses (p063 `t5`, p066 `t6`'s blob,
 p066 `t7`, p067 `t1`, p075 `t0`, p075 `t7`, p077 `t0`, p078 `t4`, p091
 `t1`, p091 `t3`, p093 `t3`, p094 `t1`, p094 `t5`, p095 `t0`, p095 `t2`,
 p095 `t5`, p098 `t2`, p100 `t1`, p104 `t1`, p104 `t4`'s three leftover
@@ -492,8 +524,13 @@ shape as p020.
   (every row with its components, classes and crop path), `out/h6-dev.log`,
   `out/flat-dev.log`, `out/sheets.log`, `out/sheets6.log`.
 - **How it could be wrong:** the judgement was made on contact sheets at
-  0.3 to 2 times scale, six regions each, and on 15 zooms. A speck of
-  text inside a row called "outline" at that scale would be missed. The
+  0.3 to 2 times scale, six regions each, and on 8 zooms; only p105 `t0`
+  and p066 `t6` were opened as full-size per-region crops. A speck of
+  text inside a row called "outline" at that scale would be missed, and
+  one whole dot was: p105 `t0`, caught by the diff review from the log and
+  not by either reader of the sheet. The other rows called outline or art
+  were not re-opened at full size after that, so the same error may stand
+  in one of them. The
   rule takes each truth region as its own balloon with `B` the paper
   around it, so art inside a leaked or wide `B` is listed, and lettering
   no truth region covers is never a row of its own. 193 regions have no
@@ -512,6 +549,7 @@ shape as p020.
 | p084 `t0` | 0.0011 | no |
 | p081 `t1` | 0.0006 | no |
 | p101 `t3` | 0.0002 | no |
+| p105 `t0` | none: the matching missed the region | not measured |
 
 Over the limit on this run: p061 `t0` 0.5306, p088 `t0` 0.1000, p075 `t2`
 0.0826, p075 `t3` 0.0418, p075 `t0` 0.0202. Source: `bench-dev.txt`,
@@ -575,8 +613,10 @@ p063 `t5` 275 (frame), p104 `t4` 199, p075 `t2` 189, p084 `t0` 149, p094
   scream. If it should have one, p020 is a missed region and B-1 is the
   bench's reason.
 - That the development set's lettering is like the benchmark chapter's.
-  It has no hand-lettered scream through an outline, and the live marks
-  are larger than every development remnant but p075's and p084's.
+  It has no hand-lettered scream through an outline, and no mark beside
+  ruby in an otherwise clean balloon on paper. Its four largest remnants
+  (p105 `t0`, p075 `t2` and `t3`, p084 `t0`) are a dot on art, two
+  strokes in small balloons and two specks.
 - That the measurer's and the writer's "text or not" agree with the
   user's. Both read the same sheets.
 - That the faces resolved on this machine are the ones the live run baked
@@ -628,7 +668,8 @@ All under `D:/bench/review/mt186/crops/`. Live: `left-live-p012-t3t4`,
 `sheet6-03`, `zoomdev-p061-640-100`, `-p066-680-1395`, `-p078-950-560`,
 `-p079-240-795`, `-p082-1210-1325`, `-p087-860-1140`, `-p096-600-1260`,
 `-p105-190-1160`, `dev-p061-t2-plain`, `dev-p088-t0-plain`,
-`cr1-p067-M4`, `cr1-p090-M6`.
+`cr1-p067-M4`, `cr1-p090-M6`; and, after the diff review,
+`h6-dev-p105-t0` and `h6-dev-p066-t6` at full size.
 
 ## Amendments the measuring made to the Contract's measures
 
@@ -636,7 +677,7 @@ Each was made in place with a reason, as C-1 allows; the classes and
 settings the Contract defines are still printed as written.
 
 - **A-1.** Each leftover component also reports `inM`. On p012 four of
-  seven leftover components are class `ring`, yet 57 of 63 left pixels are
+  seven leftover components are class `ring`, yet 54 of 63 left pixels are
   inside the mask through the union's dilation. C-6's "classes 2 to 4 are
   outside the erase mask" does not hold component by component.
 - **A-2.** On p020 the hand polygon is united with `B`, not put in its
