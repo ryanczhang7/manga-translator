@@ -491,7 +491,7 @@ same review found p066 `t6`'s H-6 row in no list; it is below, not text.
 | p090 `t4` | `r4` | H-6, 7 px | a mark at が's dakuten | `sheet6-02`, `cr1-p090-M6` |
 | p101 `t3` | `r3` | H-6, 6 px (leftover rule: ring, 24 px, all in `M`) | a bar where を's lower stroke was | `sheet6-02` |
 | p104 `t4` | `r5` | H-6, 6 px | the first ellipsis dot | `sheet6-03` |
-| p105 `t0` | missed | H-6, blob 692 px (469 kept, 223 redrawn); leftover rule: comp 3891, `grown`, 215 of 227 left, whole, all in `M` | the fourth of the four dots on art: a mask component lies over it and the stored page still shows the dot in its white ring. Model path (ring spread 255, 295 ink px in the ring) | `h6-dev-p105-t0` (full size) |
+| p105 `t0` | missed | H-6, blob 692 px (469 kept, 223 redrawn); leftover rule: comp 3891, `grown`, 215 of 227 left, whole, all in `M` | the second of the four dots on art (the fourth dot of the column): a mask component lies over it and the stored page still shows the dot in its white ring. Model path (ring spread 255, 295 ink px in the ring) | `h6-dev-p105-t0` (full size) |
 
 Three more single specks of 6 to 8 px, not legible, lie inside the mask
 and are reported by the leftover rule (class `ring`) and not by the H-6
