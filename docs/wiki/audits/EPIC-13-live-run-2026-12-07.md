@@ -35,3 +35,7 @@ Bench page numbers are 0-based ordinals: page N is file p(N+3). Regions over the
   1. **Japanese not fully erased, and the English squeezed into what is left** — p012 and p016 (connected double balloons), p018 bottom-left (left half of a connected double balloon), p020 ("beep beep beep"). The bench flags p012 r3 (0.0259) and p016 r0 (0.0140) over the limit; it does **not** flag p018 or p020, so the residual-ink metric misses at least two of the four.
   2. **English set much smaller than its balloon allows** — p017 (two "ouch" balloons), p018 bottom-right and bottom-left's right half, p027 (connected double balloon, fully erased), p053, p054, p056, and "a few more", less concerning.
 - Also named: p020's English does not carry the Japanese's intensity; p034 and p035 (bench: four missed truth regions there) are wanted translated later, not now.
+
+## Line 7: verdict
+
+**`met`** (the user, 2026-12-08). Asked whether the review found any balloon translated twice, any art text typeset over, or any line in a neighbour's balloon, the user answered: *"i didnt see any of those three"*. The bench agrees on the third: `slips (identical English, different Japanese)  0`. The two defect clusters above are outside line 7 and are filed as stories (2026-12-08).
