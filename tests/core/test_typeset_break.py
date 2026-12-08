@@ -22,6 +22,8 @@ fixture self-checks: a case they do not hold for does not discriminate.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import _typeset_oracle as oracle
 import pytest
 
@@ -48,8 +50,25 @@ def _w(text: str, size: float) -> float:
     return oracle.advance_px(text, "regular", size)
 
 
-def _break(text: str, widths: list[float], faces: Faces, size: float) -> list[str] | None:
-    lines = break_lines([Run(text, False, False)], widths, faces, size)
+def _hyphen(size: float, key: str = "regular") -> Callable[[int], float]:
+    """The advance of U+002D in face `key`, for `_typeset_oracle.broken_optimum`."""
+    return lambda end: oracle.advance_px("-", key, size)
+
+
+def _break(
+    text: str,
+    widths: list[float],
+    faces: Faces,
+    size: float,
+    *,
+    word_breaks: bool | None = None,
+) -> list[str] | None:
+    # No keyword unless one is asked for: MT-020's tests call `break_lines` exactly
+    # as they did before MT-187, so its default is what they pin.
+    if word_breaks is None:
+        lines = break_lines([Run(text, False, False)], widths, faces, size)
+    else:
+        lines = break_lines([Run(text, False, False)], widths, faces, size, word_breaks=word_breaks)
     if lines is None:
         return None
     return ["".join(run.text for run in line) for line in lines]
@@ -159,11 +178,24 @@ def test_a_hyphenated_word_breaks_after_its_hyphen_which_stays_on_the_line(
     assert _break("self-aware", [width, width], faces, size) == ["self-", "aware"]
 
 
-def test_a_word_is_never_broken_and_no_hyphen_is_inserted(faces: Faces, size: float) -> None:
-    # Any internal split of "moonlight" into two lines would fit these widths;
-    # no break opportunity exists, so there is no split at all.
+def test_a_word_is_broken_only_when_asked_and_then_at_its_point_with_an_inserted_hyphen(
+    faces: Faces, size: float
+) -> None:
+    # MT-187 C-8, corrected from MT-020's "a word is never broken": any internal
+    # split of "moonlight" into two lines fits these widths. With no keyword
+    # `break_lines` is the unbroken rule, which has no opportunity inside a word,
+    # so there is no split at all. With `word_breaks=True` the word breaks at its
+    # one pattern point (4, `moon-light`) and a hyphen is drawn after "moon".
     width = _w("moonlight", size) - 1.0
-    assert _break("moonlight", [width, width], faces, size) is None
+    widths = [width, width]
+    adv = _adv("moonlight", size)
+    assert oracle.optimum("moonlight", widths, adv) is None  # fixture: no plain split
+    assert oracle.broken_optimum("moonlight", widths, adv, _hyphen(size), (4,)) == [
+        "moon-",
+        "light",
+    ]
+    assert _break("moonlight", widths, faces, size) is None, "broke a word with no keyword"
+    assert _break("moonlight", widths, faces, size, word_breaks=True) == ["moon-", "light"]
 
 
 def test_a_hyphen_after_a_space_is_not_a_break_opportunity(faces: Faces, size: float) -> None:
@@ -215,3 +247,109 @@ def test_an_italic_run_is_measured_with_the_italic_face(faces: Faces, size: floa
     exact = _w(f"{word} ", size) + oracle.advance_px(word, "italic", size)
     assert break_lines(runs, [exact], faces, size) is not None
     assert break_lines(runs, [exact - 1.0], faces, size) is None
+
+
+# --- MT-187: word breaks, against the oracle's brute force (C-4, C-7) ---------------
+#
+# The inserted opportunities are given to the oracle as character offsets, from
+# the Design notes' table (`Ouuuccchhhh!!` 2, 3, 5, 6, 8; `Unexpected...` 2, 4;
+# `Emergency!!` 4; `moonlight` 4): the oracle reads no patterns. Each fixture
+# also shows that the rule it pins changes the oracle's answer.
+
+OUCH = "Ouuuccchhhh!!"
+OUCH_POINTS = (2, 3, 5, 6, 8)
+
+
+def test_no_more_than_two_lines_in_a_row_end_in_an_inserted_hyphen(
+    faces: Faces, size: float
+) -> None:
+    # W fits each of "Ou-", "uuc-", "cch-", "hhh!!" - four pieces, three hyphens
+    # in a row - and no three-piece split (each would need "Ouuucc-",
+    # "uccch-" or "chhhh!!" on one line, all wider than W).
+    width = max(_w(piece, size) for piece in ("Ou-", "uuc-", "cch-", "hhh!!"))
+    adv = _adv(OUCH, size)
+    four = ["Ou-", "uuc-", "cch-", "hhh!!"]
+    assert (
+        oracle.broken_optimum(OUCH, [width] * 4, adv, _hyphen(size), OUCH_POINTS, max_consecutive=3)
+        == four
+    )
+    assert oracle.broken_optimum(OUCH, [width] * 4, adv, _hyphen(size), OUCH_POINTS) is None
+    assert oracle.broken_optimum(OUCH, [width] * 3, adv, _hyphen(size), OUCH_POINTS) is None
+    assert _break(OUCH, [width] * 4, faces, size, word_breaks=True) is None
+    assert _break(OUCH, [width] * 3, faces, size, word_breaks=True) is None
+
+
+def test_the_two_in_a_row_limit_counts_across_a_space(faces: Faces, size: float) -> None:
+    # "Emer-" / "gency!! Ou-" / "uuc-" / "cchhhh!!": the second line ends at an
+    # inserted hyphen in the NEXT word, so three lines in a row end in one even
+    # though no word is in more than three pieces. The widths are exactly those
+    # lines'; the limit leaves no four-line split at all.
+    text = f"Emergency!! {OUCH}"
+    points = (4, *(12 + p for p in OUCH_POINTS))
+    widths = [_w(line, size) for line in ("Emer-", "gency!! Ou-", "uuc-", "cchhhh!!")]
+    adv = _adv(text, size)
+    assert oracle.broken_optimum(text, widths, adv, _hyphen(size), points, max_consecutive=3) == [
+        "Emer-",
+        "gency!! Ou-",
+        "uuc-",
+        "cchhhh!!",
+    ]
+    assert oracle.broken_optimum(text, widths, adv, _hyphen(size), points) is None
+    assert _break(text, widths, faces, size, word_breaks=True) is None
+
+
+def test_a_fragment_between_two_inserted_hyphens_holds_at_least_two_letters(
+    faces: Faces, size: float
+) -> None:
+    # Breaks at 2 and 3 are each allowed, but together leave "u" alone between
+    # them. The widths fit exactly "Ou-" / "u-" / "uccchhhh!!" and nothing else.
+    widths = [_w("Ou-", size), _w("u-", size), _w("uccchhhh!!", size)]
+    adv = _adv(OUCH, size)
+    assert oracle.broken_optimum(OUCH, widths, adv, _hyphen(size), OUCH_POINTS, min_fragment=1) == [
+        "Ou-",
+        "u-",
+        "uccchhhh!!",
+    ]
+    assert oracle.broken_optimum(OUCH, widths, adv, _hyphen(size), OUCH_POINTS) is None
+    assert _break(OUCH, widths, faces, size, word_breaks=True) is None
+
+
+def test_a_stretched_word_breaks_where_the_oracle_puts_it(faces: Faces, size: float) -> None:
+    # AC-4's lines, "Ouu-" / "uccch-" / "hhh!!", set as widths: the oracle's
+    # optimum is exactly them, and break_lines agrees.
+    widths = [_w(line, size) for line in ("Ouu-", "uccch-", "hhh!!")]
+    expected = oracle.broken_optimum(OUCH, widths, _adv(OUCH, size), _hyphen(size), OUCH_POINTS)
+    assert expected == ["Ouu-", "uccch-", "hhh!!"]
+    assert _break(OUCH, widths, faces, size, word_breaks=True) == expected
+
+
+def test_fewer_inserted_hyphens_beat_a_more_even_split(faces: Faces, size: float) -> None:
+    # Two lines of the width of "Unexpected...". "moon" / "Unexpected..." has no
+    # hyphen; "moon Un-" / "expected..." has one and costs less (slack shared
+    # between the lines). W-7: the hyphen count is compared first.
+    text = "moon Unexpected..."
+    width = _w("Unexpected...", size)
+    adv = _adv(text, size)
+    points = (5 + 2, 5 + 4)
+    by_cost = oracle.broken_optimum(
+        text, [width, width], adv, _hyphen(size), points, hyphens_first=False
+    )
+    assert by_cost == ["moon Un-", "expected..."]  # fixture: cost alone would break
+    expected = oracle.broken_optimum(text, [width, width], adv, _hyphen(size), points)
+    assert expected == ["moon", "Unexpected..."]
+    assert _break(text, [width, width], faces, size, word_breaks=True) == expected
+
+
+def test_the_inserted_hyphen_is_measured_in_the_face_of_the_letter_before_it(
+    faces: Faces, size: float
+) -> None:
+    # Bold "-" is wider than regular "-" (519 against 483 units), so a width one
+    # unit short of bold "moon-" still holds "moon" plus a REGULAR hyphen.
+    bold = "bold"
+    assert oracle.advance_units("-", bold) != oracle.advance_units("-", "regular")  # fixture
+    first = oracle.advance_px("moon", bold, size) + oracle.advance_px("-", bold, size)
+    second = oracle.advance_px("light", bold, size)
+    runs = [Run("moonlight", False, True)]
+    lines = break_lines(runs, [first, second], faces, size, word_breaks=True)
+    assert lines == [[Run("moon-", False, True)], [Run("light", False, True)]]
+    assert break_lines(runs, [first - 1.0, second], faces, size, word_breaks=True) is None
