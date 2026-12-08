@@ -3,7 +3,7 @@ id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
 status: todo
 release: v1
-stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187]
+stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188]
 ---
 
 *Planned 2026-11-07 by `lead-po` (Claude Opus 5.5, `claude-opus-5-5`) from
@@ -211,6 +211,35 @@ On the development set, before and after the epic:
 - A live run of the benchmark chapter, made once, after the last story and on
   the user's request, is reviewed by the user. They find no balloon translated
   twice, no art text typeset over, and no line in a neighbour's balloon.
+- *Added 2026-12-08 (the user, answering MT-186's Q-3: "Stay open" - the
+  epic stays open, with a line about the Japanese left in the balloons the
+  live review named).* On one re-bake of the live run of the benchmark
+  chapter, made after MT-188 closes, without a paid call and on the user's
+  request, the user finds no Japanese left in the four balloons they named
+  on 2026-12-08: p012 (the right lobe of the joined double balloon), p016
+  (its upper lobe), p018 (the left lobe of the joined double balloon at
+  the bottom left) and p020 (the scream set as "BEEP BEEP BEEP").
+
+  *How this line is read (the Lead PO's, 2026-12-08).* It is judged by the
+  user's eye on the baked pages, as the line above is, and by nothing
+  else: MT-186 found no measure over truth polygons that reports all four
+  (`docs/wiki/audits/MT-186-japanese-left-in-balloons.md`, "The bench: no
+  measure is proposed"). Pages 3 to 58 stay held out: the re-bake is a
+  look, and nothing seen on it sets a number in any story. Each balloon is
+  answered on its own, and the line is met only when all four are.
+  **p012, p016 and p018** are MT-188's aim; whether its rule clears them is
+  a prediction until the re-bake. **p020 is not covered by any filed
+  story.** Its cause is different (no region reaches the う, which is one
+  ink component with the balloon's outline; MT-186 H-1 and H-3, "not
+  fixable in the cleaner"). The user decided on 2026-12-08 (MT-186 Q-5,
+  "Translate it") that the scream is speech, so the truth document gains a
+  region there, which is the user's edit, and finding the う is detection,
+  which this epic leaves out ("Deliberately not in this epic"). So as
+  written this line cannot be met for p020 by MT-188, and what happens to
+  p020 is an open question for the user (MT-188 `## Notes`, Q-2): a
+  detection story or spike for it, here or in another epic, or p020 taken
+  out of this line and named as a known miss, as p075's three balloons
+  were on 2026-12-07.
 
 **How the first two lines are read (the Lead PO's reading, 2026-11-25;
 confirmed by the user on 2026-11-25, after seeing MT-159's figures:
@@ -315,6 +344,23 @@ it") that the review of the benchmark found not yet true:
   its longest word: a word may break, with a drawn hyphen, where that lets
   the block be set larger. It reverses the design's "never break a word"
   and waits on the user's answer (MT-187 Q-1, Q-2).
+
+After MT-186's audit (filed 2026-12-08,
+`docs/wiki/audits/MT-186-japanese-left-in-balloons.md`, follow-up FU-1; the
+user's answers to its questions: Q-3 "Stay open", Q-4 "Reopen", Q-5
+"Translate it"). Q-4 reopens the decline of 2026-11-25 of MT-159's
+candidate 5, the inpainter's strokes inside an erased balloon:
+
+- **MT-188** - a balloon's erase stays on the flat fill when only its own
+  glyphs break the ring: ruby the mask cuts, or a last glyph in two
+  halves, no longer sends the whole balloon to the inpainter. Aimed at the
+  cause of p012, p016 and p018. Its planning starts with a derivation on
+  the development set, because the one rule MT-186 measured (CR-1) is
+  predicted to change none of the three; if no rule passes the non-text
+  control there, it is not built. p020 is not its to fix (see the "Done
+  when" line of 2026-12-08). FU-2 (text a pixel or two outside a mask) and
+  FU-3 (the bench reads residual ink per erased stored region) are not
+  filed.
 
 ## Deliberately not in this epic
 
