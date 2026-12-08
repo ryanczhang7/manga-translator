@@ -3,7 +3,7 @@ id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
 status: todo
 release: v1
-stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-167, MT-168, MT-181]
+stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181]
 ---
 
 *Planned 2026-11-07 by `lead-po` (Claude Opus 5.5, `claude-opus-5-5`) from
@@ -285,6 +285,10 @@ three of its six candidates and declined the other three):
   the first two "Done when" lines not met.
 - **MT-167** - an art mark on text inside a closed balloon is not applied,
   and the balloon stays in review (p075's three hand-lettered balloons).
+  **Closed, not built (2026-12-07, the user's decision):** neither a
+  page-only balloon test nor a region-only second call separated the three
+  balloons from drawn art text; moved to `docs/backlog/parked/MT-167.md`, and
+  the three p075 balloons stay a known miss.
 - **MT-168** - a long dash the erase mask covers at both ends is erased
   whole (the stroke left on p082's cleaned page).
 
