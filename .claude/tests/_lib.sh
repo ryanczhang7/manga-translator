@@ -477,17 +477,53 @@ disagreements() {
 # line_of <n> <file>   Line n of a file, for the trim controls.
 line_of() { awk -v n="$1" 'NR == n { print; exit }' "$2"; }
 
+# TRACE_PS4   The PS4 traced_bash gives a traced script (HARNESS-146). bash
+# repeats its FIRST character once per nesting level, so a record reads
+# `+@xt@ cmd`, `++@xt@ cmd`. The marker, `${TRACE_PS4#+}`, is the six bytes
+# `@xt@ `, chosen to occur in no traced command of this repository's scripts:
+# with it, trace_externals finds a record that did not start its own line.
+TRACE_PS4='+@xt@ '
+
+# traced_bash <out-prefix> <bash arguments...>   `bash -x <bash arguments...>`
+# with PS4 set to TRACE_PS4 and the trace (stderr) to <out-prefix>.trace.
+# stdin, stdout and the working directory are the caller's; the status is
+# bash's. PS4 goes in through BASH_ENV, from the one-line file
+# <out-prefix>.ps4, never through the environment: a root shell ignores an
+# inherited PS4. The file unsets BASH_ENV, so the traced script's own child
+# shells start as they would untraced. The file's own line is traced under the
+# old PS4, as `+ PS4='+@xt@ '`; trace_externals counts nothing in it.
+traced_bash() {
+  local pre="$1"; shift
+  printf "PS4='%s'; unset BASH_ENV\n" "$TRACE_PS4" > "$pre.ps4"
+  BASH_ENV="$pre.ps4" bash -x "$@" 2> "$pre.trace"
+}
+
 # trace_externals <trace> <script>...   AC-1's and AC-2's instrument. One
 # "<count> <name>" line per external command found in a `bash -x` trace, then
 # "<total> TOTAL".
 #
-# What it counts: every trace line (one or more `+`, then a space - the depth
-# marks subshells and command substitutions) whose FIRST WORD, after stripping
-# the quotes bash -x adds (`'['`), is a program on PATH and is neither a bash
+# What it counts: every trace record whose FIRST WORD, after stripping the
+# quotes bash -x adds (`'['`), is a program on PATH and is neither a bash
 # builtin or keyword nor a function defined in the named scripts. Pure
-# assignments (`+ kind=gate`) are skipped. One such line is one exec'd process:
+# assignments (`+ kind=gate`) are skipped. One record is one exec'd process:
 # bash -x traces each element of a pipeline, and each command substitution's
-# commands, on a line of its own.
+# commands, as a record of its own.
+#
+# What a record is (HARNESS-146). Several processes write one trace file, and
+# a record can land in the middle of another's line: a long record goes out in
+# more than one write(), at the 2048-byte stdio buffer, and another process's
+# record can arrive between them. So:
+#   1. In a trace taken with TRACE_PS4 (traced_bash), every occurrence of one
+#      or more `+` then the marker starts a record, WHEREVER it is in the line
+#      (the `+`s are the depth: subshells and command substitutions). It runs
+#      to the next occurrence or the end of the line.
+#   2. The text before a line's first marker, or a whole line with no marker,
+#      is a record only in the unmarked form, `+`s then a space at the START of
+#      the line: a `set -x` trace taken inside a suite's shell. Anything else
+#      there - the tail of a record cut by an intruder, a continuation line of
+#      a multi-line value - is a fragment and is not counted.
+# Known limit: a continuation line that itself begins with `+`s and a space is
+# counted, as it always was.
 #
 # What it does not count: forks that exec nothing (a `$(...)` whose body is all
 # builtins). The criteria are about external processes, which is what the
@@ -504,13 +540,35 @@ trace_externals() {
     case "$t" in *" builtin "*|*" keyword "*) continue ;; *" file "*) ;; *) continue ;; esac
     printf '%s %s\n' "$n" "$w"; total=$((total+n))
   done <<EOT
-$(awk '
-    /^\++ / {
-      sub(/^\++ /, "")
-      w = $1
-      if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=/) next
+$(awk -v M="${TRACE_PS4#+}" '
+    BEGIN { RE = "[+]+" M }
+    function record(s,   a, w) {
+      split(s, a)
+      w = a[1]
+      if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=/) return
       gsub(/^\047|\047$/, "", w)
       if (w != "") n[w]++
+    }
+    {
+      rest = $0
+      if (match(rest, RE)) {
+        head = substr(rest, 1, RSTART - 1)
+        rest = substr(rest, RSTART + RLENGTH)
+        marked = 1
+      } else {
+        head = rest
+        marked = 0
+      }
+      if (head ~ /^\++ /) { sub(/^\++ /, "", head); record(head) }
+      while (marked) {
+        if (match(rest, RE)) {
+          record(substr(rest, 1, RSTART - 1))
+          rest = substr(rest, RSTART + RLENGTH)
+        } else {
+          record(rest)
+          marked = 0
+        }
+      }
     }
     END { for (w in n) print n[w], w }' "$trace")
 EOT
@@ -522,15 +580,16 @@ EOT
 ext_count() { printf '%s\n' "$1" | awk -v w="$2" '$2 == w { print $1; f = 1 } END { if (!f) print 0 }'; }
 
 # trace_script <fixture> <out-prefix> <script> [args...]   Runs scripts/<script>
-# in the fixture under `bash -x`: the trace to <out-prefix>.trace, stdout to
-# <out-prefix>.out, the exit status to <out-prefix>.rc. Prints trace_externals'
-# table for it, not counting functions defined in that script or in the hooks'
-# lib.sh it may source. `-x` writes nothing to stdout, so <out-prefix>.out is
-# the script's ordinary output - except inside a subshell whose stderr the
-# script itself sends to stdout, as gates.sh does for a gate command.
+# in the fixture under traced_bash: the trace to <out-prefix>.trace (its PS4
+# file beside it, <out-prefix>.ps4), stdout to <out-prefix>.out, the exit
+# status to <out-prefix>.rc. Prints trace_externals' table for it, not counting
+# functions defined in that script or in the hooks' lib.sh it may source. `-x`
+# writes nothing to stdout, so <out-prefix>.out is the script's ordinary output
+# - except inside a subshell whose stderr the script itself sends to stdout, as
+# gates.sh does for a gate command.
 trace_script() {
   local fix="$1" pre="$2" s="$3"; shift 3
-  ( cd "$fix" && bash -x "scripts/$s" "$@" > "$pre.out" 2> "$pre.trace" )
+  ( cd "$fix" && traced_bash "$pre" "scripts/$s" "$@" > "$pre.out" )
   printf '%s\n' "$?" > "$pre.rc"
   trace_externals "$pre.trace" "$fix/scripts/$s" "$fix/.claude/hooks/lib.sh"
 }
@@ -550,4 +609,80 @@ $2
 by command, padded:
 $3"
   fi
+}
+
+# --- files refresh-harness.sh LEAVES (HARNESS-145) ---------------------------
+
+# The rule (HARNESS-070, HARNESS-099, gates.test.sh above ship69): a suite may
+# read the real tree, but an assertion over a file refresh-harness.sh LEAVES
+# (CLAUDE.md, project.conf, project-floors.conf, project-*.test.sh) must
+# execute the same number of assertions whatever that file says, because the
+# floor is measured on the template and a consumer cannot lower it; and it may
+# not be about the template's text when the tree is not the template.
+#
+# HARNESS-145 moves "is this the template" here, one reader for every suite,
+# and gives it three answers. left_reading <root> <story id>:
+#   bootstrapped  BOOTSTRAPPED, read as gates.sh reads it, is yes: a real
+#                 project, the file is its own;
+#   template      it is not, and the tree holds docs/backlog/stories/<id>.md:
+#                 this repository, or a copy fresh enough that the file must
+#                 still say what the pins say;
+#   adopted       it is not, and the tree does not hold that story file: a
+#                 copy taken before the pins it now carries, whose file is the
+#                 template's as it was then. docs/** is never overwritten by a
+#                 refresh, so the story files a tree holds date its copy.
+#
+# Two things a later story must know:
+#   - a story that adds a CLAUDE.md pin, or changes the text one expects, sets
+#     LEFT_SINCE_CLAUDE_MD to its own id in the same commit;
+#   - a pin over another LEFT file names its own story the same way, in a
+#     LEFT_SINCE_<FILE> constant of its own (LEFT_SINCE_PROJECT_CONF below).
+# Nothing enforces either. And the story file a constant names must never be
+# pruned from this repository: without it this tree reads adopted and every pin
+# stands down in silence.
+LEFT_SINCE_CLAUDE_MD="HARNESS-145"
+# HARNESS-137 added the `# Format:  repeated-by` line of project.conf, the one
+# line gates.test.sh's doc143 pins there, and nothing has changed it since.
+LEFT_SINCE_PROJECT_CONF="HARNESS-137"
+
+# left_reading <root> <story id>   prints bootstrapped, template or adopted
+# and nothing else; nothing on stderr, exit 0, whatever the tree holds. The
+# file is tested for first and handed to awk as an argument: a redirect from a
+# missing file is the shell's, and prints. The first ^BOOTSTRAPPED= line, the
+# text after the first =, all whitespace (a CRLF's CR included) removed, empty
+# meaning no: gates.sh's reading.
+left_reading() {
+  local _b=""
+  if [ -f "$1/.claude/harness/project.conf" ]; then
+    _b="$(awk '/^BOOTSTRAPPED=/ { print; exit }' "$1/.claude/harness/project.conf")"
+  fi
+  _b="${_b#*=}"; _b="${_b//[[:space:]]/}"; [ -n "$_b" ] || _b=no
+  if [ "$_b" = yes ]; then printf bootstrapped; elif [ -f "$1/docs/backlog/stories/$2.md" ]; then printf template; else printf adopted; fi
+  return 0
+}
+
+# left_pin <reading> <what> <expected> <actual>   EXACTLY ONE assertion on
+# every reading. template: assert_eq, title unchanged. bootstrapped, adopted:
+# one pass, and <expected> and <actual> are neither compared nor printed.
+# Anything else: one failure - a reading that is none of the three words is
+# never a stand-down.
+left_pin() {
+  case "$1" in
+    template) assert_eq "$2" "$3" "$4" ;;
+    bootstrapped|adopted) _ok "$2 [not judged: $1 tree, the file is the project's own]" ;;
+    *) _bad "$2" "the reading is '$1', which is not bootstrapped, template or adopted" ;;
+  esac
+}
+
+# left_drop <reading> <relative path>   filters a guard's verdict, whose lines
+# are `<relative path>: <reason>`. bootstrapped, adopted: every line that
+# BEGINS `<relative path>: ` (a fixed string at column 0, so docs/CLAUDE.md
+# and a reason that mentions the path both survive) is dropped, every other
+# line passes in order. template, or any other word: everything passes. It
+# reads all of stdin, so it is safe after a pipe under pipefail.
+left_drop() {
+  case "$1" in
+    bootstrapped|adopted) awk -v p="$2: " 'index($0, p) != 1' ;;
+    *) cat ;;
+  esac
 }

@@ -1970,12 +1970,29 @@ tool_entries() {
        f && index($0, "allowed-tools:") == 1 { sub(/^allowed-tools:[ ]*/, ""); n = split($0, a, /,[ ]*/); for (i = 1; i <= n; i++) print a[i] }' "$1" 2>/dev/null
 }
 
-md_section "$REPO_ROOT/CLAUDE.md" "## Running things" > "$W/rt.sect"
-first_fence < "$W/rt.sect" > "$W/rt.fence"
-assert_eq "HARNESS-120 AC-6 (a): CLAUDE.md's Running things command block has one line beginning bash scripts/run-status.sh, then a # comment" 1 \
-  "$(count_span "bash scripts/run-status.sh" '^ +# [^ ]' "$W/rt.fence")"
-assert_eq "HARNESS-120 AC-6 (a): CLAUDE.md's Running things section names run-queue.lock" yes "$(has run-queue.lock < "$W/rt.sect")"
-assert_eq "HARNESS-120 AC-6 (a): CLAUDE.md's Running things section carries: $NEVER" yes "$(has "$NEVER" < "$W/rt.sect")"
+# HARNESS-145: CLAUDE.md is a file refresh-harness.sh LEAVES, so these pins go
+# through left_pin (_lib.sh): judged only where the tree reads template, and
+# exactly one assertion each on every reading. rt_files <label> <CLAUDE.md
+# file> writes the section and its first fence beside $W and prints the stem;
+# cm120 and cm121 <label> <root> <CLAUDE.md file> compute the reading inside,
+# never passed in. An empty label gives today's titles byte for byte.
+rt_files() {
+  local _d="$W/rt${1:+.$1}"
+  md_section "$2" "## Running things" > "$_d.sect"
+  first_fence < "$_d.sect" > "$_d.fence"
+  printf '%s' "$_d"
+}
+cm120() {
+  local _r _d _l="${1:+[$1] }"
+  _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"; _d="$(rt_files "$1" "$3")"
+  left_pin "$_r" "${_l}HARNESS-120 AC-6 (a): CLAUDE.md's Running things command block has one line beginning bash scripts/run-status.sh, then a # comment" 1 \
+    "$(count_span "bash scripts/run-status.sh" '^ +# [^ ]' "$_d.fence")"
+  left_pin "$_r" "${_l}HARNESS-120 AC-6 (a): CLAUDE.md's Running things section names run-queue.lock" yes "$(has run-queue.lock < "$_d.sect")"
+  left_pin "$_r" "${_l}HARNESS-120 AC-6 (a): CLAUDE.md's Running things section carries: $NEVER" yes "$(has "$NEVER" < "$_d.sect")"
+}
+n0=$((_pass + _fail))
+cm120 "" "$REPO_ROOT" "$REPO_ROOT/CLAUDE.md"
+cm145_real120="$((_pass + _fail - n0))"
 
 # HARNESS-136: the GREEN → GATES block is read through procedure_view (_lib.sh),
 # the command file and .claude/harness/procedure.md; tool_entries below reads the
@@ -2477,12 +2494,30 @@ usage_case "HARNESS-121 AC-5 all, without dashes" all
 # ---------------------------------------------------------------------------
 describe "HARNESS-121 AC-6  the list is named in CLAUDE.md's Running things command block, on a line of its own"
 
-assert_eq "HARNESS-121 AC-6: the Running things command block has one line beginning bash scripts/run-status.sh --all, then a # comment" 1 \
-  "$(count_span "bash scripts/run-status.sh --all" '^ +# [^ ]' "$W/rt.fence")"
-assert_eq "HARNESS-121 AC-6: it and HARNESS-120's no-argument line are two different lines of that block" 2 \
-  "$(awk -v p="bash scripts/run-status.sh" -v q="bash scripts/run-status.sh --all" '
-      (index($0, p) == 1 && substr($0, length(p) + 1) ~ /^ +# [^ ]/) ||
-      (index($0, q) == 1 && substr($0, length(q) + 1) ~ /^ +# [^ ]/) { n++ } END { print n + 0 }' "$W/rt.fence" 2>/dev/null)"
+cm121() {
+  local _r _d _l="${1:+[$1] }"
+  _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"; _d="$(rt_files "$1" "$3")"
+  left_pin "$_r" "${_l}HARNESS-121 AC-6: the Running things command block has one line beginning bash scripts/run-status.sh --all, then a # comment" 1 \
+    "$(count_span "bash scripts/run-status.sh --all" '^ +# [^ ]' "$_d.fence")"
+  left_pin "$_r" "${_l}HARNESS-121 AC-6: it and HARNESS-120's no-argument line are two different lines of that block" 2 \
+    "$(awk -v p="bash scripts/run-status.sh" -v q="bash scripts/run-status.sh --all" '
+        (index($0, p) == 1 && substr($0, length(p) + 1) ~ /^ +# [^ ]/) ||
+        (index($0, q) == 1 && substr($0, length(q) + 1) ~ /^ +# [^ ]/) { n++ } END { print n + 0 }' "$_d.fence" 2>/dev/null)"
+}
+n0=$((_pass + _fail))
+cm121 "" "$REPO_ROOT" "$REPO_ROOT/CLAUDE.md"
+cm145_real121="$((_pass + _fail - n0))"
+# HARNESS-145 C-2: a bootstrapped consumer whose CLAUDE.md is its own, with
+# none of the pinned text. Both blocks execute as many assertions there as on
+# the real tree, and fail none.
+CM145="$W/cm145-consumer"; mkdir -p "$CM145/.claude/harness"
+printf '%s\n' 'BOOTSTRAPPED=yes' 'gate | unit | required | . | printf ok' 'evidence | unit | -' > "$CM145/.claude/harness/project.conf"
+printf '%s\n' '# house rules' > "$CM145/CLAUDE.md"
+f0=$_fail
+n0=$((_pass + _fail)); cm120 consumer-fixture "$CM145" "$CM145/CLAUDE.md"; cm145_fix120="$((_pass + _fail - n0))"
+n0=$((_pass + _fail)); cm121 consumer-fixture "$CM145" "$CM145/CLAUDE.md"; cm145_fix121="$((_pass + _fail - n0))"
+assert_eq "HARNESS-145 AC-5: the two CLAUDE.md blocks execute as many assertions on a consumer's tree as on this one, and fail none there (real | consumer | failed)" \
+  "3 2 | 3 2 | 0" "$cm145_real120 $cm145_real121 | $cm145_fix120 $cm145_fix121 | $((_fail - f0))"
 
 # ===========================================================================
 # HARNESS-138  a queue lock that turns into a directory mid-take is refused,

@@ -949,8 +949,30 @@ describe "HARNESS-030 AC-7: the sentinel is documented where the state, the comm
 # the file: no pipeline, so no SIGPIPE.
 assert_eq "AC-7: .claude/state/README.md has the mutations/*.active row" 1 \
   "$(whole_lines '| `mutations/*.active` | `scripts/mutate.sh` | `mutate.sh --check`, and `gates.sh` through it | yes |' "$(tr -d '\r' < "$REPO_ROOT/.claude/state/README.md")")"
-assert_eq "AC-7: CLAUDE.md's Running things block lists bash scripts/mutate.sh --check" 1 \
-  "$(count_re_m '^bash scripts/mutate\.sh --check +# is a killed mutation still in the tree\? gates\.sh asks first$' "$(tr -d '\r' < "$REPO_ROOT/CLAUDE.md")")"
+# HARNESS-145: CLAUDE.md is a file refresh-harness.sh LEAVES, so this pin goes
+# through left_pin (_lib.sh): it judges the file only where the tree reads
+# template, and executes exactly one assertion on every reading. cm030 <label>
+# <root> <CLAUDE.md file>; the reading is computed inside, never passed in. An
+# empty label gives HARNESS-030's title byte for byte.
+cm030() {
+  local _r; _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"
+  left_pin "$_r" "${1:+[$1] }AC-7: CLAUDE.md's Running things block lists bash scripts/mutate.sh --check" 1 \
+    "$(count_re_m '^bash scripts/mutate\.sh --check +# is a killed mutation still in the tree\? gates\.sh asks first$' "$(tr -d '\r' 2>/dev/null < "$3")")"
+}
+n0=$((_pass + _fail))
+cm030 "" "$REPO_ROOT" "$REPO_ROOT/CLAUDE.md"
+cm145_real="$((_pass + _fail - n0))"
+# HARNESS-145 C-2: a bootstrapped consumer whose CLAUDE.md is its own, with
+# none of the pinned text. The block executes the same number of assertions
+# there as on the real tree, and fails none.
+CM145="$W/cm145-consumer"; mkdir -p "$CM145/.claude/harness"
+printf '%s\n' 'BOOTSTRAPPED=yes' 'gate | unit | required | . | printf ok' 'evidence | unit | -' > "$CM145/.claude/harness/project.conf"
+printf '%s\n' '# house rules' > "$CM145/CLAUDE.md"
+n0=$((_pass + _fail)); f0=$_fail
+cm030 consumer-fixture "$CM145" "$CM145/CLAUDE.md"
+cm145_fix="$((_pass + _fail - n0))"; cm145_bad="$((_fail - f0))"
+assert_eq "HARNESS-145 AC-5: the CLAUDE.md block executes as many assertions on a consumer's tree as on this one, and fails none there (real | consumer | failed)" \
+  "1 | 1 | 0" "$cm145_real | $cm145_fix | $cm145_bad"
 bak_bullet="$(awk '{ sub(/\r$/, "") }
   /^- Do not commit `\.claude\/state\/\*\*`/ { f = 1; printf "%s ", $0; next }
   f && /^- / { exit }
