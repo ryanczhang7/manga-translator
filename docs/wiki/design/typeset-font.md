@@ -150,7 +150,10 @@ These are typesetting decisions, and they belong with the font choice.
   generally.
 - **Centred horizontally and vertically** in the bubble's inscribed area, with
   `typeset.padding-ratio` (0.12 of the bubble's short axis) of clearance.
-- **Line breaking**: break on spaces only; never hyphenate; never break a word;
+- **Line breaking**: break on spaces, and after a hyphen the text already
+  holds. A word is broken with a drawn hyphen only as a last resort, under the
+  rule in §7.1 (until MT-187 lands the code never breaks a word and
+  `typeset.hyphenate` is `false`);
   prefer a break after terminal punctuation; among candidate break sets, choose
   the one minimising the difference between the longest and shortest line, so the
   block sets as the rough diamond conventional lettering uses. There is **no
@@ -168,3 +171,141 @@ These are typesetting decisions, and they belong with the font choice.
   Italic and Bold faces. A literal asterisk is escaped `\*`. Nested or unbalanced
   markers are rendered literally rather than guessed at.
 - **Line height** `typeset.line-height` = 1.08. Comic lettering sets tight.
+
+### 7.1 Breaking a word
+
+Decided 2026-12-08 for MT-187, on the user's answers of that day: a word may
+break "when it helps", at "proper hyphenation" points and inside a run of one
+repeated letter. This replaces "never hyphenate; never break a word" (MT-020).
+The reason for the reversal is measured, not aesthetic: the balloons were drawn
+for vertical Japanese, so they are tall and narrow, and a block that may not
+break a word is set at whatever size makes its longest word fit on one line,
+with the height above and below left empty.
+
+A hyphen is still a cost to the reader. Every clause below exists to keep the
+break a letterer's last resort rather than the typesetter's habit. Clauses
+marked *(taste)* are this document's choice where practice allows more than
+one answer; the rest are ordinary lettering and typesetting practice.
+
+The numbers are design tokens. MT-187 adds them to `tokens.toml` under
+`[typeset]` beside `hyphenate`; the names here are the names to use.
+
+| Token | Value | Meaning |
+|---|---|---|
+| `hyphenate` | `true` | a word may be broken under this section |
+| `hyphenate-language` | `"en-US"` | the pattern set the dictionary points come from |
+| `hyphenate-min-before` | `2` | fewest letters of the word before a break |
+| `hyphenate-min-after` | `3` | fewest letters of the word after its last break |
+| `hyphenate-min-gain` | `1.10` | a broken block must be at least this many times the unbroken size |
+| `hyphenate-max-consecutive` | `2` | most lines in a row that may end in a drawn hyphen |
+| `hyphenate-stretch-run` | `3` | this many of one letter in a row makes a stretched word |
+
+**W-1. When a word may break at all.** First set the block as before, breaking
+on spaces and the text's own hyphens only: call that the *unbroken block* and
+its size `U`. A block with a broken word is used instead only when
+
+- the unbroken block overflows at `size-min`, and some broken block fits at any
+  size; or
+- a broken block fits at a size of at least `hyphenate-min-gain` x `U`
+  (so 14 needs 16, 17 needs 19, 25 needs 28, 38 needs 42, and 39 or more is
+  never broken, because 42 is the cap).
+
+Otherwise the unbroken block stands, exactly as it is today. The broken block
+used is the one at the largest size at which any fits. It follows that a word
+is never broken at a size where the words fit whole, and that a text with
+spaces enough to fill the balloon is never touched. *(taste: the 1.10. Practice
+says only "do not hyphenate for a gain nobody can see"; one size step is not
+seen, a tenth is.)*
+
+**W-2. Which words can break.** A *word* is a run of characters between
+spaces (U+0020 or U+00A0). It is *breakable* only if it has this shape: any
+marks, then one unbroken run of the letters A-Z and a-z, then any marks, where
+a mark is any character that is neither a letter nor a digit. So `Emergency!!`,
+`...unexpected`, `"Impossible!"` and `'Impossible'` are breakable. A word is
+never broken if it holds
+
+- a digit anywhere (`Operation7`, `3rd`, `1970s`): a number split from its
+  unit or its word is misread;
+- an apostrophe with a letter on both sides (`couldn't`, `doctor's`): the
+  contraction is the unit the eye reads;
+- a hyphen or dash of its own between letters (`twenty-three`): it already has
+  a break, after that hyphen, with nothing inserted, and a second hyphen in one
+  compound is a ladder;
+- any other character inside its letters (`U.S.A.`, `and/or`), or a letter
+  outside A-Z and a-z (`café`): out of the pattern set's alphabet.
+
+*(taste: `doctor's` could be set `doc-`/`tor's` in practice. The one-shape rule
+is kept because it is small and errs toward not breaking.)*
+
+**W-3. Where it can break.** Only between two letters of the word's letter
+run, never beside a mark: leading marks stay with the first fragment and
+trailing marks with the last, so `!!` or `...` is never alone on a line and
+never separated from its word. Which gaps between letters are allowed depends
+on the kind of word:
+
+- A **stretched word** has `hyphenate-stretch-run` (3) or more of the same
+  letter in a row somewhere in it, compared without case (`Ouuuccchhhh`,
+  `Noooo`, `Aaaargh`). English has no such word, so this is always a drawn-out
+  sound. It may break only *inside* such a run, between two of the same
+  letter. The dictionary is not asked (the patterns answer nonsense for it).
+  A gap at the edge of a run is not allowed: it can leave a cluster no one can
+  sound (`Aaaa-`/`rgh`).
+- An **ordinary word** may break only at the points the `en-US` hyphenation
+  patterns give for its letter run, looked up in lower case, so a shouted
+  `EMERGENCY` breaks where `emergency` does. A word the patterns give no point
+  for is not broken (`strength`, `through`, `July`, `surgery`).
+
+**W-4. Fragment sizes, for both kinds alike.** Counting letters only, never
+marks: at least `hyphenate-min-before` (2) letters before the first break, at
+least 2 letters in every fragment, and at least `hyphenate-min-after` (3)
+letters after the last break. No fragment is ever a single letter, and no word
+of four letters or fewer breaks, which also keeps short capitals such as `FBI`
+and `NASA` whole. There is no separate rule for longer acronyms: in a balloon a
+run of capitals is far more often a shout than an acronym, and the two cannot
+be told apart. *(taste: 2 and 3 are the values the pattern sets were built
+for; stretched words use the same pair so there is one rule, not two.)*
+
+**W-5. How many.** At most `hyphenate-max-consecutive` (2) lines in a row end
+in a drawn hyphen, so a word is in at most three pieces. The last line never
+ends in a drawn hyphen (a break means the word continues). The last word of
+the block may break: most of the balloons this is for hold one word.
+*(taste: 2; some houses allow 3.)*
+
+**W-6. The mark.** A drawn hyphen is U+002D HYPHEN-MINUS, set immediately
+after the last letter of the fragment with no space, in the face (regular,
+italic, bold, bold italic) of that letter. It is U+002D and not U+2010 because
+U+002D is in the coverage the font must have (§6) and is the hyphen the text
+itself uses, so the two look the same on the page. Its advance counts toward
+the line's width and its ink must lie inside the fitting area like any glyph.
+It is drawn on the page only: the stored English never gains it, and the line
+editor never shows it.
+
+**W-7. Choosing among broken blocks.** At the size W-1 picks, among the splits
+that fit: the fewest drawn hyphens first; then the existing measure (the
+split that fills its lines most evenly); then the existing tie-breaks. Fewer
+hyphens beats better balance.
+
+**W-8. What does not change.** Sizes, line height, the inset, centring, the
+overflow rule and its flag. A block that still fits nowhere overflows at
+`size-min` as the unbroken block, with no word broken. There is still no
+manual control: a reviewer who dislikes a break rewrites the line.
+
+**Worked examples.** Dictionary points are those of the `en-US` set as
+shipped in pyphen 0.19.0 (`hyph_en_US`), read with 2 before and 3 after. A
+different pattern source may move them; the story's tests pin whichever source
+it ships. `/` is a line end. "May be set" lists every allowed form; which is
+used, if any, is W-1 and W-7.
+
+| Text | Kind | May be set | Never |
+|---|---|---|---|
+| `Unexpected...` | ordinary, `un-ex-pected` | `Un-`/`expected...`, `Unex-`/`pected...`, `Un-`/`ex-`/`pected...` | `Unexpec-`/`ted...`, `Unexpected`/`...` |
+| `Emergency!!` | ordinary, `emer-gency` | `Emer-`/`gency!!` | `Emergency`/`!!`, `Emerg-`/`ency!!` |
+| `EMERGENCY!!` | ordinary, looked up in lower case | `EMER-`/`GENCY!!` | |
+| `Ouuuccchhhh!!` | stretched | a break after `Ou`, `Ouu`, `Ouuuc`, `Ouuucc` or `Ouuuccch`; up to two of them, each fragment 2 letters or more, e.g. `Ouu-`/`ucc-`/`chhhh!!` | `Ouuu-`/`ccchhhh!!` (edge of a run), `Ouuuccchh-`/`hh!!` (2 after), `O-`/`uuuccchhhh!!` |
+| `Noooo!` | stretched | `No-`/`ooo!` | `Noo-`/`oo!`, `Nooo-`/`o!` |
+| `Aaah!` | stretched | not broken (no gap leaves 2 before and 3 after) | `Aa-`/`ah!` |
+| `Operation7` | holds a digit | not broken | `Op-`/`eration7` |
+| `Couldn't`, `Doctor's` | apostrophe between letters | not broken | `Could-`/`n't`, `Doc-`/`tor's` |
+| `Twenty-three` | its own hyphen | `Twenty-`/`three`, as today, nothing inserted | `Twen-`/`ty-three` |
+| `Strength!`, `Through`, `July...` | ordinary, no point | not broken; set as today | any break |
+| `I'm no different...` | three words | whole words first; if W-1 allows, `dif-`/`ferent...` or `differ-`/`ent...` | any break in `I'm` |
