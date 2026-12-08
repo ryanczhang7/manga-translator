@@ -489,8 +489,39 @@ L_RUN="$CLAUDEMD: Running things does not list story.sh"
 # ---------------------------------------------------------------------------
 describe "AC-3: the real tree"
 
-assert_eq "story_problems over the real tree prints nothing: advance-story reads by section through a per-phase table and no longer reads the whole file first, complete-story and lead-po name \`bash scripts/story.sh section\`, both commands permit story.sh, and CLAUDE.md's Running things block lists it" \
-  "" "$(story_problems "$REPO_ROOT")"
+# HARNESS-145: CLAUDE.md is a file refresh-harness.sh LEAVES; the other three
+# files the guard reads are REPLACED. So over a tree whose reading (_lib.sh,
+# left_reading) is not template, the guard's CLAUDE.md lines are dropped from
+# the verdict (left_drop) and every other line still counts. st145 <label>
+# <root>; the reading is computed inside, never passed in. An empty label
+# gives today's title byte for byte. The guard itself is unchanged.
+st145() {
+  local _r; _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"
+  assert_eq "${1:+[$1] }story_problems over the real tree prints nothing: advance-story reads by section through a per-phase table and no longer reads the whole file first, complete-story and lead-po name \`bash scripts/story.sh section\`, both commands permit story.sh, and CLAUDE.md's Running things block lists it" \
+    "" "$(story_problems "$2" | left_drop "$_r" "$CLAUDEMD")"
+}
+n0=$((_pass + _fail))
+st145 "" "$REPO_ROOT"
+st145_real="$((_pass + _fail - n0))"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-145: a bootstrapped consumer's CLAUDE.md is its own: the real-tree assertion stands down on it, and nothing else does"
+
+# A compliant tree made a consumer: BOOTSTRAPPED=yes, and a CLAUDE.md of one
+# line, which the guard reports as `CLAUDE.md: Running things does not list
+# story.sh`.
+fresh_case h145-consumer
+mkdir -p "$d/.claude/harness"
+printf '%s\n' 'BOOTSTRAPPED=yes' 'gate | unit | required | . | printf ok' 'evidence | unit | -' > "$d/.claude/harness/project.conf"
+printf '%s\n' '# house rules' > "$d/$CLAUDEMD"
+f0=$_fail; n0=$((_pass + _fail))
+st145 consumer-fixture "$d"
+st145_fix="$((_pass + _fail - n0))"; st145_bad="$((_fail - f0))"
+assert_eq "HARNESS-145 AC-5: the real-tree assertion executes as many assertions on a consumer's tree as on this one, and fails none there (real | consumer | failed)" \
+  "1 | 1 | 0" "$st145_real | $st145_fix | $st145_bad"
+write_complete "$d" 'allowed-tools: Read, Task' "$GOOD_COMPLETE_BODY"
+assert_eq "HARNESS-145 AC-1 (b): in that consumer, complete-story.md (REPLACED) without the story.sh entry is still reported, and is the only line: no CLAUDE.md line" \
+  "$L_CMP_TOOL" "$(story_problems "$d" | left_drop "$(left_reading "$d" "$LEFT_SINCE_CLAUDE_MD")" "$CLAUDEMD")"
 
 # ---------------------------------------------------------------------------
 describe "AC-3: the fixture, compliant by construction"

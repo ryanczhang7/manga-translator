@@ -869,24 +869,39 @@ expect_suites "a DELETED .claude/tests/gamma.test.sh prints all, not gamma, and 
 # ---------------------------------------------------------------------------
 describe "HARNESS-094 AC-8: CLAUDE.md's command list names both, directly after the selftest-needed.sh line"
 
-CM="$REPO_ROOT/CLAUDE.md"
+# HARNESS-145: CLAUDE.md is a file refresh-harness.sh LEAVES, so the pins of
+# this block, of HARNESS-096 AC-4's and of HARNESS-115 AC-8's go through
+# left_pin (_lib.sh): judged only where the tree reads template, and exactly
+# one assertion each on every reading. cm094, cm096 and cm115 <label> <root>
+# <CLAUDE.md file> compute the reading inside, never passed in, and read the
+# text from the file they are given. An empty label gives today's titles byte
+# for byte.
 CM_ANCHOR="bash scripts/selftest-needed.sh  # does this story's diff touch a harness path? exit 0 run / 1 skip"
 CM_L1='bash scripts/selftest-needed.sh --suites   # which suites that diff can break, one per line, or `all`'
 CM_L2='SELFTEST_JOBS=4 bash scripts/selftest.sh --changed   # run exactly those; the local self-test before a PR (HARNESS-095 switches the procedure to it)'
-CM_TEXT="$(tr -d '\r' < "$CM")"
+# cm_text <CLAUDE.md file>   its text, CRs removed; nothing on stderr.
+cm_text() { tr -d '\r' 2>/dev/null < "$1"; }
+# cm_count <line> <text>   lines of <text> exactly <line>
 cm_count() {
   awk -v l="$1" '$0 == l { c++ } END { print c + 0 }' <<CM_LINES
-$CM_TEXT
+$2
 CM_LINES
 }
-assert_eq "precondition: CLAUDE.md holds the existing selftest-needed.sh line exactly once" 1 "$(cm_count "$CM_ANCHOR")"
-assert_eq "the two lines directly after it are the --suites line, then the --changed line" "$CM_L1
+cm094() {
+  local _r _t _l="${1:+[$1] }"
+  _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"; _t="$(cm_text "$3")"
+  left_pin "$_r" "${_l}precondition: CLAUDE.md holds the existing selftest-needed.sh line exactly once" 1 "$(cm_count "$CM_ANCHOR" "$_t")"
+  left_pin "$_r" "${_l}the two lines directly after it are the --suites line, then the --changed line" "$CM_L1
 $CM_L2" "$(awk -v a="$CM_ANCHOR" 'f && n < 2 { print; n++ } $0 == a { f = 1 }' <<CM_AFTER
-$CM_TEXT
+$_t
 CM_AFTER
 )"
-assert_eq "the --suites line appears exactly once" 1 "$(cm_count "$CM_L1")"
-assert_eq "the --changed line appears exactly once" 1 "$(cm_count "$CM_L2")"
+  left_pin "$_r" "${_l}the --suites line appears exactly once" 1 "$(cm_count "$CM_L1" "$_t")"
+  left_pin "$_r" "${_l}the --changed line appears exactly once" 1 "$(cm_count "$CM_L2" "$_t")"
+}
+n0=$((_pass + _fail))
+cm094 "" "$REPO_ROOT" "$REPO_ROOT/CLAUDE.md"
+cm145_real094="$((_pass + _fail - n0))"
 
 # ---------------------------------------------------------------------------
 # HARNESS-096. R3 counts a mention only where it ends where the path ends
@@ -1041,22 +1056,25 @@ CM_P2='where the path ends, comments and test data included. A path a suite name
 CM_P3='only as test data counts as mentioned, never as unmapped (which gives `all`).'
 CM_O3='only as test data is mapped by that mention and does not reach `all`.'
 CM_GATES_HEAD='`gates.sh` judges the **code**'
-assert_eq "CLAUDE.md's declaration line 1 appears exactly once" 1 "$(cm_count "$CM_P1")"
-assert_eq "CLAUDE.md's declaration line 2 appears exactly once" 1 "$(cm_count "$CM_P2")"
-assert_eq "CLAUDE.md's declaration line 3 appears exactly once" 1 "$(cm_count "$CM_P3")"
-assert_eq "CLAUDE.md's old declaration line 3 (ending \`does not reach \`all\`.\`) is gone" 0 "$(cm_count "$CM_O3")"
-assert_eq "no line of CLAUDE.md still claims a test-data mention does not reach \`all\`" 0 \
-  "$(awk 'index($0, "does not reach `all`") { c++ } END { print c + 0 }' <<CM_CLAIM
-$CM_TEXT
-CM_CLAIM
-)"
 # HARNESS-115 C-6 / C-8 supersedes this paragraph's shape: three lines become
 # six, the last three stating the `# fixture-only:` declaration. CM_P4-CM_P6
 # are its new lines; the HARNESS-115 AC-8 block below counts each.
 CM_P4='A suite'"'"'s `# fixture-only: <path>` line says it only writes its own copy of'
 CM_P5='that path: the suite is then not selected for it, unless its source also'
 CM_P6='names the path under `$REPO_ROOT/`.'
-assert_eq "the declaration is its own paragraph directly before the one beginning \`gates.sh\` judges the **code**" "[]
+cm096() {
+  local _r _t _l="${1:+[$1] }"
+  _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"; _t="$(cm_text "$3")"
+  left_pin "$_r" "${_l}CLAUDE.md's declaration line 1 appears exactly once" 1 "$(cm_count "$CM_P1" "$_t")"
+  left_pin "$_r" "${_l}CLAUDE.md's declaration line 2 appears exactly once" 1 "$(cm_count "$CM_P2" "$_t")"
+  left_pin "$_r" "${_l}CLAUDE.md's declaration line 3 appears exactly once" 1 "$(cm_count "$CM_P3" "$_t")"
+  left_pin "$_r" "${_l}CLAUDE.md's old declaration line 3 (ending \`does not reach \`all\`.\`) is gone" 0 "$(cm_count "$CM_O3" "$_t")"
+  left_pin "$_r" "${_l}no line of CLAUDE.md still claims a test-data mention does not reach \`all\`" 0 \
+    "$(awk 'index($0, "does not reach `all`") { c++ } END { print c + 0 }' <<CM_CLAIM
+$_t
+CM_CLAIM
+)"
+  left_pin "$_r" "${_l}the declaration is its own paragraph directly before the one beginning \`gates.sh\` judges the **code**" "[]
 [$CM_P1]
 [$CM_P2]
 [$CM_P3]
@@ -1066,29 +1084,33 @@ assert_eq "the declaration is its own paragraph directly before the one beginnin
 []" "$(awk -v g="$CM_GATES_HEAD" '
     { b[NR] = $0 }
     substr($0, 1, length(g)) == g { for (i = NR - 8; i < NR; i++) print "[" b[i] "]"; exit }' <<CM_BEFORE
-$CM_TEXT
+$_t
 CM_BEFORE
 )"
-assert_eq "the declaration sits in ## Running things" "## Running things" \
-  "$(awk -v l="$CM_P1" '/^## / { h = $0 } $0 == l { print h; exit }' <<CM_HEAD
-$CM_TEXT
+  left_pin "$_r" "${_l}the declaration sits in ## Running things" "## Running things" \
+    "$(awk -v l="$CM_P1" '/^## / { h = $0 } $0 == l { print h; exit }' <<CM_HEAD
+$_t
 CM_HEAD
 )"
-assert_eq "the code block holding --suites still closes directly into the \`mutate.sh\` exists paragraph" "
+  left_pin "$_r" "${_l}the code block holding --suites still closes directly into the \`mutate.sh\` exists paragraph" "
 \`mutate.sh\` exists because" "$(awk -v a="$CM_L1" '
     f == 0 && $0 == a { f = 1; next }
     f == 1 && $0 == "```" { f = 2; next }
     f == 2 && n < 1 { print; n++; next }
     f == 2 { print substr($0, 1, 26); exit }' <<CM_FENCE
-$CM_TEXT
+$_t
 CM_FENCE
 )"
-assert_eq "CLAUDE.md lines 160-162 are still the selftest-needed.sh, --suites and --changed lines, byte for byte" "$CM_ANCHOR
+  left_pin "$_r" "${_l}CLAUDE.md lines 160-162 are still the selftest-needed.sh, --suites and --changed lines, byte for byte" "$CM_ANCHOR
 $CM_L1
 $CM_L2" "$(awk 'NR >= 160 && NR <= 162' <<CM_LINENO
-$CM_TEXT
+$_t
 CM_LINENO
 )"
+}
+n0=$((_pass + _fail))
+cm096 "" "$REPO_ROOT" "$REPO_ROOT/CLAUDE.md"
+cm145_real096="$((_pass + _fail - n0))"
 
 # ===========================================================================
 # HARNESS-115. A suite that names a path only to write its own fixture copy
@@ -1454,9 +1476,28 @@ $SNH_TEXT
 SNH_DECL
 )"
 
-assert_eq "CLAUDE.md's declaration line 4 (the fixture-only rule) appears exactly once" 1 "$(cm_count "$CM_P4")"
-assert_eq "CLAUDE.md's declaration line 5 appears exactly once" 1 "$(cm_count "$CM_P5")"
-assert_eq "CLAUDE.md's declaration line 6 appears exactly once" 1 "$(cm_count "$CM_P6")"
+cm115() {
+  local _r _t _l="${1:+[$1] }"
+  _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"; _t="$(cm_text "$3")"
+  left_pin "$_r" "${_l}CLAUDE.md's declaration line 4 (the fixture-only rule) appears exactly once" 1 "$(cm_count "$CM_P4" "$_t")"
+  left_pin "$_r" "${_l}CLAUDE.md's declaration line 5 appears exactly once" 1 "$(cm_count "$CM_P5" "$_t")"
+  left_pin "$_r" "${_l}CLAUDE.md's declaration line 6 appears exactly once" 1 "$(cm_count "$CM_P6" "$_t")"
+}
+n0=$((_pass + _fail))
+cm115 "" "$REPO_ROOT" "$REPO_ROOT/CLAUDE.md"
+cm145_real115="$((_pass + _fail - n0))"
+# HARNESS-145 C-2: a bootstrapped consumer whose CLAUDE.md is its own, with
+# none of the pinned text. The three blocks execute as many assertions there
+# as on the real tree, and fail none.
+CM145="$WORK/cm145-consumer"; mkdir -p "$CM145/.claude/harness"
+printf '%s\n' 'BOOTSTRAPPED=yes' 'gate | unit | required | . | printf ok' 'evidence | unit | -' > "$CM145/.claude/harness/project.conf"
+printf '%s\n' '# house rules' > "$CM145/CLAUDE.md"
+f0=$_fail
+n0=$((_pass + _fail)); cm094 consumer-fixture "$CM145" "$CM145/CLAUDE.md"; cm145_fix094="$((_pass + _fail - n0))"
+n0=$((_pass + _fail)); cm096 consumer-fixture "$CM145" "$CM145/CLAUDE.md"; cm145_fix096="$((_pass + _fail - n0))"
+n0=$((_pass + _fail)); cm115 consumer-fixture "$CM145" "$CM145/CLAUDE.md"; cm145_fix115="$((_pass + _fail - n0))"
+assert_eq "HARNESS-145 AC-5: the three CLAUDE.md blocks execute as many assertions on a consumer's tree as on this one, and fail none there (real | consumer | failed)" \
+  "4 9 3 | 4 9 3 | 0" "$cm145_real094 $cm145_real096 $cm145_real115 | $cm145_fix094 $cm145_fix096 $cm145_fix115 | $((_fail - f0))"
 
 # advance-story.md's step 2 of GATES -> REVIEW is a reflowed paragraph, so
 # its clause is matched in the step's text with its lines joined by single
@@ -1685,7 +1726,7 @@ assert_eq "step 2 no longer says only \`or the library changed;\`" 0 \
 # ===========================================================================
 
 H131_CM='CLAUDE.md'
-H131_NS_CM="${H115_NS}attest lib phase-guard plan refresh rules-trim shipped-docs sigpipe worktree"
+H131_NS_CM="${H115_NS}lib phase-guard plan refresh rules-trim shipped-docs sigpipe worktree"
 
 # Before the commit on main: a tracked CLAUDE.md, so the change is an edit.
 h131_claude() { put "$H131_CM" '# house rules'; }
@@ -1693,16 +1734,21 @@ h131_claude() { put "$H131_CM" '# house rules'; }
 h131_decl_mutate() { h131_claude; printf '# fixture-only: %s\n' "$H131_CM" >> "$d/.claude/tests/mutate.test.sh"; }
 
 # ---------------------------------------------------------------------------
-describe "HARNESS-131 AC-1: a CLAUDE.md edit over the real suites selects the five suites that read it"
+describe "HARNESS-131 AC-1: a CLAUDE.md edit over the real suites selects the six suites that read it"
 
+# HARNESS-145 (AC-6, C-4): attest reads the real CLAUDE.md through
+# green_close_problems since HARNESS-134, and no longer declares it
+# fixture-only: six selected, eight declaring.
 h115_real h131_claude
 h115_edit "$H131_CM"
-h115_expect "AC-1: CLAUDE.md changed over the real suites prints mutate, reporting, run-queue, selftest-needed and story, and names the nine that declare it" \
-  "mutate
+h115_expect "AC-1: CLAUDE.md changed over the real suites prints attest, mutate, reporting, run-queue, selftest-needed and story, and names the eight that declare it" \
+  "attest
+mutate
 reporting
 run-queue
 selftest-needed
-story" first "$(hdr 5 "$H115_M" 1)" "$H131_NS_CM" \
+story" first "$(hdr 6 "$H115_M" 1)" "$H131_NS_CM" \
+  "attest|$H131_CM|mentioned" \
   "mutate|$H131_CM|mentioned" \
   "reporting|$H131_CM|mentioned" \
   "run-queue|$H131_CM|mentioned" \
@@ -1726,11 +1772,13 @@ describe "HARNESS-131 AC-3: a suite that reads the real CLAUDE.md is selected wh
 h115_real h131_decl_mutate
 h115_edit "$H131_CM"
 h115_expect "AC-3: a copy of the real mutate.test.sh declaring CLAUDE.md is still printed when CLAUDE.md changes, saying why" \
-  "mutate
+  "attest
+mutate
 reporting
 run-queue
 selftest-needed
-story" first "$(hdr 5 "$H115_M" 1)" "$H131_NS_CM" \
+story" first "$(hdr 6 "$H115_M" 1)" "$H131_NS_CM" \
+  "attest|$H131_CM|mentioned" \
   "mutate|$H131_CM|$H115_DESPITE" \
   "reporting|$H131_CM|mentioned" \
   "run-queue|$H131_CM|mentioned" \

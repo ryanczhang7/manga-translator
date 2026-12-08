@@ -322,4 +322,117 @@ got="$( export CLAUDE_PROJECT_DIR="$H031A"
         printf '%s\n' fixtures/ | classify_stdin )"
 assert_eq "AC-5 control: an already-slashed fixtures/ is one line, unchanged" \
   "test	fixtures/" "$got"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-144: markdown under a test path is a test file"
+
+# paths.conf is first-match-wins, and its markdown catch-all `docs | **/*.md`
+# sat in the docs block, ABOVE every test rule. So markdown under a test
+# directory classified `docs` - writable in every phase, and dropped from the
+# gate stamp - while every other file beside it was `test`. The settled fix
+# (the user's, ported from fantasy-world-builder WORLD-098) makes the catch-all
+# the file's LAST rule. The suite above never noticed: none of the paths it
+# asks about is markdown under a test path.
+#
+# Its own fixture, holding the real paths.conf with no rule added (C-3: never
+# the shared FIX, which an earlier block appends a rule to). AC-2(b) inserts a
+# rule into it, so that is this block's LAST step.
+H144="$(make_project_fixture)"; H031_FIXES="$H031_FIXES $H144"
+
+# One classifier call for every AC-1, AC-3 and AC-4 path (a process spawn costs
+# most of a second on Windows), and one whole-line comparison per path, each
+# line picked out by its path field being exactly that path.
+h144_out="$( cd "$H144" && bash scripts/classify.sh \
+  tests/fixtures/a.md tests/unit/b.md src/__tests__/c.md lib/spec/d.md packages/core/test/e.md \
+  docs/notes.md docs/tests/e.md README.md NOTES.md src/d.md \
+  node_modules/pkg/test/readme.md .claude/tests/fixtures/y.md scripts/README.md 2>&1 )"
+# Reads its whole input (no early `exit`), so the printf upstream is never cut off.
+h144_line() { printf '%s\n' "$h144_out" | awk -F'\t' -v p="$1" '$2 == p && !f { print; f = 1 }'; }
+h144_class() { # <AC label> <expected category> <path>
+  assert_eq "HARNESS-144 $1: $3 classifies as $2" "$2	$3" "$(h144_line "$3")"
+}
+
+# AC-1 - the defect. All five are `docs` while the catch-all is above the test rules.
+h144_class AC-1 test tests/fixtures/a.md
+h144_class AC-1 test tests/unit/b.md
+h144_class AC-1 test src/__tests__/c.md
+h144_class AC-1 test lib/spec/d.md
+h144_class AC-1 test packages/core/test/e.md
+
+# AC-3 - markdown not under a test path is still a document. `docs/tests/e.md`:
+# `docs/**` is above every test rule and still wins. `src/d.md` is the control:
+# markdown under a source path matches no rule but the catch-all, and must not
+# fall through to `source` (which a fix that DELETED the catch-all would give).
+h144_class AC-3 docs docs/notes.md
+h144_class AC-3 docs docs/tests/e.md
+h144_class AC-3 docs README.md
+h144_class AC-3 docs NOTES.md
+h144_class "AC-3 control" docs src/d.md
+
+# AC-4 - vendor and harness markdown keep their category. The node_modules path
+# is also under a test rule; vendor is first and must stay first.
+h144_class AC-4 vendor  node_modules/pkg/test/readme.md
+h144_class AC-4 harness .claude/tests/fixtures/y.md
+h144_class AC-4 harness scripts/README.md
+
+# AC-2(a) - the REAL shipped file. One value of two parts: how many whole lines
+# are exactly the catch-all, and the text of the last RULE line (not blank, first
+# non-space character not `#`). Both parts: the count alone is 1 today, and the
+# last line alone would pass with a second copy left in the docs block.
+h144_conf="$REPO_ROOT/.claude/harness/paths.conf"
+h144_n="$(grep -cxF 'docs | **/*.md' "$h144_conf")"
+h144_last="$(awk '!/^[[:space:]]*(#|$)/ { last = $0 } END { print last }' "$h144_conf")"
+assert_eq "HARNESS-144 AC-2(a): the shipped paths.conf has the catch-all exactly once, as its last rule line" \
+  "1/docs | **/*.md" "$h144_n/$h144_last"
+
+# AC-5 - the phase lock, through the real hook, on this fixture. The reason is
+# asserted with the hook's own spacing (five spaces after `path:`, its newline
+# then the two-space indent of `category:` read as three spaces). An empty
+# reason means the write was ALLOWED, which is the failure, not a skip.
+set_phase "$H144" GREEN
+h144_r="$(guard "$H144" Write file_path tests/fixtures/a.md)"
+if [ -z "$h144_r" ]; then
+  _bad "HARNESS-144 AC-5: in GREEN the Write tool is refused on tests/fixtures/a.md as category test" \
+    "not blocked at all"
+else
+  assert_contains "HARNESS-144 AC-5: in GREEN the Write tool is refused on tests/fixtures/a.md as category test" \
+    "path:     tests/fixtures/a.md   category: test " "$h144_r"
+fi
+assert_blocked "$H144" 'echo x > tests/fixtures/a.md' tests/fixtures/a.md \
+  "HARNESS-144 AC-5: in GREEN a redirect into tests/fixtures/a.md is refused on that path"
+# Controls: a real document stays writable in GREEN.
+assert_eq "HARNESS-144 AC-5 control: in GREEN the Write tool may still write docs/notes.md" \
+  "" "$(guard "$H144" Write file_path docs/notes.md)"
+assert_allowed "$H144" 'echo x > docs/notes.md' \
+  "HARNESS-144 AC-5 control: in GREEN a redirect into docs/notes.md"
+# RED may write the fixture.
+set_phase "$H144" RED
+assert_eq "HARNESS-144 AC-5: in RED the Write tool may write tests/fixtures/a.md" \
+  "" "$(guard "$H144" Write file_path tests/fixtures/a.md)"
+assert_allowed "$H144" 'echo x > tests/fixtures/a.md' \
+  "HARNESS-144 AC-5: in RED a redirect into tests/fixtures/a.md"
+set_phase "$H144" ""
+
+# AC-6 - the gate stamp. classify_stdin then gated_stdin, sourced against the
+# fixture as the HARNESS-031 AC-5 assertion above does: the markdown test
+# fixture is kept, as `test`, and the document is dropped. Today the whole
+# output is empty.
+got="$( export CLAUDE_PROJECT_DIR="$H144"
+        . "$H144/.claude/hooks/lib.sh"
+        printf '%s\n' tests/fixtures/a.md docs/notes.md | classify_stdin | gated_stdin )"
+assert_eq "HARNESS-144 AC-6: the gate stamp keeps tests/fixtures/a.md as test and drops docs/notes.md" \
+  "test	tests/fixtures/a.md" "$got"
+
+# AC-2(b) - a project rule placed where a consumer is told to put it: directly
+# above the LAST RULE LINE of the fixture's copy. Placed by position, never by
+# searching for the catch-all: on today's file a search would put it above the
+# docs block and pass over the defect. One value, e2e/c.md's category then
+# e2e/c.json's; the second part is the control that the inserted rule is live.
+h144_f="$H144/.claude/harness/paths.conf"
+h144_lastno="$(awk '!/^[[:space:]]*(#|$)/ { n = NR } END { print n }' "$h144_f")"
+awk -v n="$h144_lastno" 'NR == n { print "test | e2e/**" } { print }' "$h144_f" > "$h144_f.new" \
+  && mv "$h144_f.new" "$h144_f"
+h144_out="$( cd "$H144" && bash scripts/classify.sh e2e/c.md e2e/c.json 2>&1 )"
+assert_eq "HARNESS-144 AC-2(b): a project rule directly above the last rule decides e2e/c.md (test/test, md/json)" \
+  "test/test" "$(h144_line e2e/c.md | cut -f1)/$(h144_line e2e/c.json | cut -f1)"
 summary "classify"

@@ -200,6 +200,17 @@ assert_eq "paths.conf is NOT overwritten" "OLD paths" "$(cat "$PROJ/.claude/harn
 assert_eq "CLAUDE.md is NOT overwritten"  "OLD claude md" "$(cat "$PROJ/CLAUDE.md")"
 assert_contains "and both are named for review" "paths.conf" "$out"
 assert_contains "CLAUDE.md too"                 "CLAUDE.md"  "$out"
+# HARNESS-144 AC-7. paths.conf is first-match-wins and its markdown catch-all,
+# `docs | **/*.md`, is its LAST rule: a project rule appended below it never
+# decides a .md path. So the instruction says where yours go - directly above
+# that rule - and names it. Two whole-line counts only the new text satisfies,
+# leading spaces included, and the absence of the old `append yours`, which
+# alone any text would satisfy.
+h144_put="$(printf '%s\n' "$out" | grep -cxF '                                 Take upstream as the base and put yours')"
+h144_above="$(printf '%s\n' "$out" | grep -cxF '                                 directly ABOVE its last rule, docs | **/*.md')"
+h144_append="$(printf '%s\n' "$out" | grep -cF 'append yours')"
+assert_eq "HARNESS-144 AC-7: the paths.conf instruction says put yours directly above the last rule, docs | **/*.md, never append (put/above/append)" \
+  "1/1/0" "$h144_put/$h144_above/$h144_append"
 
 # ---------------------------------------------------------------------------
 describe "it reports before it acts"

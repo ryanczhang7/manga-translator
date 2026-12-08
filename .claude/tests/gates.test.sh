@@ -1351,13 +1351,55 @@ printf 'x\n' | sed 's/x/y/' | cut -c1 >/dev/null
 v="$(printf 'ab' | tr a b)"
 f
 CTL
-bash -x "$_h24/ctl.sh" 2> "$_h24/ctl.trace" >/dev/null
+traced_bash "$_h24/ctl" "$_h24/ctl.sh" >/dev/null
 _ctl="$(trace_externals "$_h24/ctl.trace" "$_h24/ctl.sh")"
 assert_eq "the counter sees the one sed in a trace with one sed" "1" "$(ext_count "$_ctl" sed)"
 assert_eq "the counter sees the one cut in a trace with one cut" "1" "$(ext_count "$_ctl" cut)"
 assert_eq "a builtin (printf) is not counted as a process"       "0" "$(ext_count "$_ctl" printf)"
 assert_eq "a function the script defines is not counted"         "0" "$(ext_count "$_ctl" f)"
 assert_eq "and the total is exactly the three externals"         "3" "$(ext_count "$_ctl" TOTAL)"
+
+describe "HARNESS-146: the counter finds a record wherever it lands in a line"
+
+# Context item 3's shape: two processes writing one trace file, and one record
+# lands mid-line, 2048 bytes into another's longer record, whose tail follows on
+# the next line with no marker. Trace R is that shape built by hand (C-3): line 2
+# is `+@xt@ printf '%s\n' '` (21 bytes) plus 2027 x, so the awk record starts at
+# byte 2049; line 3 is the printf record's tail, a fragment whose first word is a
+# program on PATH. Trace T puts two records mid-line at two depths. Both are
+# counted with ctl.sh (which defines f) as the named script. The child-shell
+# script checks that a script traced through traced_bash starts its own shells
+# with no BASH_ENV, as it would untraced. Pinned values: C-3's table.
+_h146_x="$(awk 'BEGIN { while (n++ < 2027) printf "x" }')"
+{
+  printf '%s\n' "+ PS4='+@xt@ '"
+  printf '%s\n' "+@xt@ printf '%s\\n' '${_h146_x}+@xt@ awk '{ n++ } END { }'"
+  printf '%s\n' "cat xxxxxxxxxxxxxxxxxxxxxx'"
+  printf '%s\n' "++@xt@ sed s/a/b/"
+  printf '%s\n' "+@xt@ cut -c1"
+  printf '%s\n' "+@xt@ kind=gate"
+  printf '%s\n' "+@xt@ f"
+} > "$_h24/h146.r.trace"
+printf '%s\n' "+@xt@ printf '%s\\n' 'aa++@xt@ tr a b+@xt@ tr c d" > "$_h24/h146.t.trace"
+printf '%s\n' "bash -c 'printf \"%s\" \"\${BASH_ENV-unset}\"'" > "$_h24/h146.ch.sh"
+
+_h146_r="$(trace_externals "$_h24/h146.r.trace" "$_h24/ctl.sh")"
+_h146_t="$(trace_externals "$_h24/h146.t.trace" "$_h24/ctl.sh")"
+assert_eq "HARNESS-146 AC-1: a command whose trace record begins 2048 bytes into another record's line is counted once" \
+  "1" "$(ext_count "$_h146_r" awk)"
+assert_eq "HARNESS-146 AC-2: the fragment line after it (first word cat, a program on PATH) is not counted, and the total is the three externals" \
+  "0 3" "$(ext_count "$_h146_r" cat) $(ext_count "$_h146_r" TOTAL)"
+assert_eq "HARNESS-146 AC-2: the whole table is awk, cut and sed once each - no builtin, assignment, function or fragment" \
+  "$(printf '%s\n' '1 awk' '1 cut' '1 sed' '3 TOTAL')" "$(printf '%s\n' "$_h146_r" | LC_ALL=C sort)"
+assert_eq "HARNESS-146 AC-1: two records landing mid-line in one line, at two depths, are both counted" \
+  "2 2" "$(ext_count "$_h146_t" tr) $(ext_count "$_h146_t" TOTAL)"
+assert_eq "HARNESS-146 AC-3 (a): the control's trace has one unmarked line, the PS4 assignment itself, and eleven marked records" \
+  "1 1 11" "$(awk -v ps4="+ PS4='+@xt@ '" '
+    /^[+]+ / { u++; if ($0 == ps4) p++ }
+    /^[+]+@xt@ / { m++ }
+    END { print u + 0, p + 0, m + 0 }' "$_h24/ctl.trace")"
+assert_eq "HARNESS-146 AC-3 (b): a child shell a traced script starts sees no BASH_ENV" \
+  "unset" "$(traced_bash "$_h24/h146.ch" "$_h24/h146.ch.sh")"
 
 describe "HARNESS-024 fixtures: the padded copy is the same manifest, 100 lines longer"
 
@@ -5027,10 +5069,91 @@ describe "HARNESS-137 AC-8  the line is documented where a reader looks for it"
 
 # One assertion per part, so each part as it stands before the story is
 # reported by exactly one failing line (AC-8's control).
+#
+# HARNESS-143: (a) read the comments of the REAL project.conf and failed in
+# every consumer refreshed past release 137 (clean_calendar, release 130 to
+# 161: `gates: 1231 passed, 1 failed`, `0 0` against `1 0`), because
+# refresh-harness.sh LEAVES that file and a consumer's carries no format line.
+# The rule above ship69 (HARNESS-070, HARNESS-099): a suite may read the real
+# tree, but an assertion over a file refresh-harness.sh LEAVES must execute the
+# same number of assertions whatever that file says, and may not be about the
+# template's text when the file is not the template. "Is this the template" is
+# gates.sh's reading of BOOTSTRAPPED, as ship69 reads it. So (a) is doc143:
+# EXACTLY ONE assertion on either path, both paths pinned on fixtures below.
+# HARNESS-145: the real-tree call now passes the tree's root, and the reading
+# is _lib.sh's left_reading, whose third word is adopted (doc143, below).
+# path143 <conf>   prints bootstrapped or template, and nothing else.
+path143() {
+  local _b
+  _b="$(tr -d '\r' < "$1" | grep -E '^BOOTSTRAPPED=' | head -n 1)"
+  _b="${_b#*=}"; _b="${_b//[[:space:]]/}"; [ -n "$_b" ] || _b=no
+  if [ "$_b" = yes ]; then printf bootstrapped; else printf template; fi
+}
+# obs143 <conf> <audit exit status>   the value (a) compares; asserts nothing.
+# Template: `<format lines> <status>`. Bootstrapped: `<status>` alone - no
+# comment of a consumer's file is counted, matched or printed.
+obs143() {
+  if [ "$(path143 "$1")" = bootstrapped ]; then printf '%s' "$2"; return 0; fi
+  printf '%s %s' "$(tr -d '\r' < "$1" | awk 'index($0, "# Format:  repeated-by | <gate id> | <gate id that repeats it>") == 1 { n++ } END { print n + 0 }')" "$2"
+}
+# doc143 <label> <conf> <audit exit status> [<root>]   EXACTLY ONE assert_eq on
+# every path; the path is left in DOC143_PATH. An empty label on the template
+# path gives HARNESS-137's title byte for byte.
+# HARNESS-145: without <root> it is HARNESS-143's function, path143's two
+# paths. With <root> the path is left_reading's (_lib.sh) for the story that
+# added the format line, LEFT_SINCE_PROJECT_CONF, and has a third word:
+# adopted, a copy of the harness that has not bootstrapped and was taken
+# before that line existed. There the assertion is the audit's exit status
+# alone, and <conf> is not read. Any word but bootstrapped and adopted is
+# judged as the template.
+doc143() {
+  local _p="AC-8 (a)${1:+ ($1)}:"
+  if [ -n "${4:-}" ]; then DOC143_PATH="$(left_reading "$4" "$LEFT_SINCE_PROJECT_CONF")"; else DOC143_PATH="$(path143 "$2")"; fi
+  if [ "$DOC143_PATH" = adopted ]; then
+    assert_eq "$_p --audit exits 0 on a copy's project.conf taken before the format line existed, so no format line is looked for" 0 "$3"
+  elif [ "$DOC143_PATH" = bootstrapped ]; then
+    assert_eq "$_p --audit exits 0 on this project's own project.conf, whose comments are the project's, so no format line is looked for" 0 "$(obs143 "$2" "$3")"
+  else
+    assert_eq "$_p project.conf has the # Format:  repeated-by comment line, and --audit still exits 0 on it" "1 0" "$(obs143 "$2" "$3")"
+  fi
+}
 PC137="$REPO_ROOT/.claude/harness/project.conf"
 ( cd "$REPO_ROOT" && bash scripts/gates.sh --audit >/dev/null 2>&1 ); ra=$?
-assert_eq "AC-8 (a): project.conf has the # Format:  repeated-by comment line, and --audit still exits 0 on it" "1 0" \
-  "$(tr -d '\r' < "$PC137" | awk 'index($0, "# Format:  repeated-by | <gate id> | <gate id that repeats it>") == 1 { n++ } END { print n + 0 }') $ra"
+doc143 "" "$PC137" "$ra" "$REPO_ROOT"
+# HARNESS-143 C-3: both paths on fixture manifests, so both execute and both
+# counts are pinned in every tree, whichever path the real file takes. The
+# audit is not run here; the status is a literal argument.
+H143="$M69/h143"; mkdir -p "$H143"
+printf '%s\n' 'BOOTSTRAPPED=yes' 'gate | unit | required | . | printf ok' 'evidence | unit | -' > "$H143/consumer.conf"
+printf '%s\n' '# Format:  repeated-by | <gate id> | <gate id that repeats it>' 'BOOTSTRAPPED=no' > "$H143/tmpl.conf"
+printf '%s\n' 'BOOTSTRAPPED=no' '# an unrelated comment' > "$H143/bare.conf"
+n0=$((_pass + _fail)); doc143 consumer-fixture "$H143/consumer.conf" 0; n1=$((_pass + _fail))
+assert_eq "HARNESS-143 AC-3: a consumer's project.conf takes the bootstrapped path and (a) executes exactly one assertion there" "1 bootstrapped" "$((n1 - n0)) $DOC143_PATH"
+n0=$((_pass + _fail)); doc143 template-fixture "$H143/tmpl.conf" 0; n1=$((_pass + _fail))
+assert_eq "HARNESS-143 AC-3: the template takes the template path and (a) executes exactly one assertion there" "1 template" "$((n1 - n0)) $DOC143_PATH"
+assert_eq "HARNESS-143 AC-2: a template without the format line reads 0 0, which is not the passing value" "0 0" "$(obs143 "$H143/bare.conf" 0)"
+assert_eq "HARNESS-143 AC-1 (b): a consumer whose audit exited 1 reads 1, which is not the passing value" 1 "$(obs143 "$H143/consumer.conf" 1)"
+assert_eq "HARNESS-143 AC-1 (c): BOOTSTRAPPED=  yes  , read as gates.sh reads it, is bootstrapped" bootstrapped "$(path143 "$M69/ws.conf")"
+# HARNESS-145 C-10: the real-tree call takes the tree's root, so a copy that
+# has not bootstrapped and predates the format line reads adopted. Two roots:
+# adopted (BOOTSTRAPPED=no, no format line, no docs/) and current (the format
+# line, BOOTSTRAPPED=no, and the story file LEFT_SINCE_PROJECT_CONF names).
+# The audit is not run on them; the status is a literal.
+H145A="$H143/adopted"; H145C="$H143/current"
+mkdir -p "$H145A/.claude/harness" "$H145C/.claude/harness" "$H145C/docs/backlog/stories"
+printf '%s\n' 'BOOTSTRAPPED=no' '# an unrelated comment' > "$H145A/.claude/harness/project.conf"
+printf '%s\n' '# Format:  repeated-by | <gate id> | <gate id that repeats it>' 'BOOTSTRAPPED=no' > "$H145C/.claude/harness/project.conf"
+: > "$H145C/docs/backlog/stories/$LEFT_SINCE_PROJECT_CONF.md"
+n0=$((_pass + _fail)); doc143 adopted-fixture "$H145A/.claude/harness/project.conf" 0 "$H145A"; n1=$((_pass + _fail))
+assert_eq "HARNESS-145 AC-7 (a): a copy that has not bootstrapped and does not hold the story file takes the adopted path and (a) executes exactly one assertion there" "1 adopted" "$((n1 - n0)) $DOC143_PATH"
+n0=$((_pass + _fail)); doc143 current-fixture "$H145C/.claude/harness/project.conf" 0 "$H145C"; n1=$((_pass + _fail))
+assert_eq "HARNESS-145 AC-7 (c): a tree that has not bootstrapped and holds the story file takes the template path and (a) executes exactly one assertion there" "1 template" "$((n1 - n0)) $DOC143_PATH"
+assert_eq "HARNESS-145 AC-7 (b): on the adopted path an audit that exited 1 fails (executed 1, failed 1)" "1 1" \
+  "$( ( _pass=0; _fail=0; doc143 x "$H145A/.claude/harness/project.conf" 1 "$H145A" >/dev/null; printf '%s %s' "$((_pass + _fail))" "$_fail" ) )"
+grep -v '^# Format:  repeated-by ' "$H145C/.claude/harness/project.conf" > "$H143/current-bare.conf"
+cp "$H143/current-bare.conf" "$H145C/.claude/harness/project.conf"
+assert_eq "HARNESS-145 AC-7 (c): a tree that holds the story file is judged: without the format line it fails (executed 1, failed 1)" "1 1" \
+  "$( ( _pass=0; _fail=0; doc143 x "$H145C/.claude/harness/project.conf" 0 "$H145C" >/dev/null; printf '%s %s' "$((_pass + _fail))" "$_fail" ) )"
 CFG137="$REPO_ROOT/.claude/skills/quality-gates/reference/configuring.md"
 assert_eq "AC-8 (b): configuring.md lists the repeated-by row and says Ten more kinds" "1 1" \
   "$(count_line '    repeated-by  | <gate id> | <gate id that repeats it>' "$(tr -d '\r' < "$CFG137")") $(count_line 'Ten more kinds, each explained in the skill and in `project.conf`'"'"'s own' "$(tr -d '\r' < "$CFG137")")"

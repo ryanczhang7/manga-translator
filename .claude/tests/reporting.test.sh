@@ -405,14 +405,46 @@ drop() {
 # ---------------------------------------------------------------------------
 describe "the real tree"
 
-missing=""
-for f in "$RULES" "$CLAUDE_MD" "$LEAD_PO" "$CMD_DIR/advance-story.md"; do
-  [ -f "$REPO_ROOT/$f" ] || missing="$missing $f"
-done
-assert_eq "every file the guard reads exists in this repository" "" "$missing"
+# HARNESS-145: CLAUDE.md is a file refresh-harness.sh LEAVES; every other file
+# the guard reads is REPLACED. So over a tree whose reading (_lib.sh,
+# left_reading) is not template, CLAUDE.md is left out of the existence check
+# and its lines are dropped from the verdict (left_drop), and every other file
+# is judged exactly as before. rp145 <label> <root>; the reading is computed
+# inside, never passed in. An empty label gives today's titles byte for byte.
+# The guard itself is unchanged: the fixtures below still see every
+# CLAUDE.md line it prints.
+rp145() {
+  local _r _l="${1:+[$1] }" f missing=""
+  _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"
+  for f in "$RULES" "$CLAUDE_MD" "$LEAD_PO" "$CMD_DIR/advance-story.md"; do
+    if [ "$f" = "$CLAUDE_MD" ]; then case "$_r" in bootstrapped|adopted) continue ;; esac; fi
+    [ -f "$2/$f" ] || missing="$missing $f"
+  done
+  assert_eq "${_l}every file the guard reads exists in this repository" "" "$missing"
+  assert_eq "${_l}reporting_problems over the real tree prints nothing: every site that speaks to the user carries the reporting rule" \
+    "" "$(reporting_problems "$2" | left_drop "$_r" "$CLAUDE_MD")"
+}
+n0=$((_pass + _fail))
+rp145 "" "$REPO_ROOT"
+rp145_real="$((_pass + _fail - n0))"
 
-assert_eq "reporting_problems over the real tree prints nothing: every site that speaks to the user carries the reporting rule" \
-  "" "$(reporting_problems "$REPO_ROOT")"
+# ---------------------------------------------------------------------------
+describe "HARNESS-145  a bootstrapped consumer's CLAUDE.md is its own: the real-tree block stands down on it, and nothing else does"
+
+# A compliant tree made a consumer: BOOTSTRAPPED=yes, and no CLAUDE.md at all,
+# which the guard reports as `CLAUDE.md: file is missing`.
+d="$(fresh_case h145-consumer)"
+printf '%s\n' 'BOOTSTRAPPED=yes' 'gate | unit | required | . | printf ok' 'evidence | unit | -' > "$d/.claude/harness/project.conf"
+rm -f "$d/$CLAUDE_MD"
+f0=$_fail; n0=$((_pass + _fail))
+rp145 consumer-fixture "$d"
+rp145_fix="$((_pass + _fail - n0))"; rp145_bad="$((_fail - f0))"
+assert_eq "HARNESS-145 AC-5: the real-tree block executes as many assertions on a consumer's tree as on this one, and fails none there (real | consumer | failed)" \
+  "2 | 2 | 0" "$rp145_real | $rp145_fix | $rp145_bad"
+drop "$d/$RULES" '- **Plain words.**'
+assert_eq "HARNESS-145 AC-1 (b): in that consumer, a label deleted from rules.md (REPLACED) is still reported, and is the only line: no CLAUDE.md line" \
+  "$RULES: \`$RULES_HEADING\` has 0 bullets beginning \`- **Plain words.**\`, wants exactly 1" \
+  "$(reporting_problems "$d" | left_drop "$(left_reading "$d" "$LEFT_SINCE_CLAUDE_MD")" "$CLAUDE_MD")"
 
 # ---------------------------------------------------------------------------
 describe "the fixture: compliant by construction"

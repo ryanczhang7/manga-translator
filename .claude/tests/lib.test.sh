@@ -1219,4 +1219,87 @@ x" "$(h116_file "$h116_sfix/.claude/harness/VERSION")"
 assert_not_contains "HARNESS-116 AC-3: and 999 appears nowhere in the fixture's VERSION" \
   "999" "$(h116_file "$h116_sfix/.claude/harness/VERSION")"
 
+# ---------------------------------------------------------------------------
+describe "HARNESS-145 left_reading, left_pin, left_drop: the reader of a LEFT file"
+
+# Each tree holds only what its row says. "story" is HARNESS-900.md, and every
+# left_reading call names HARNESS-900, so no row depends on which story the
+# real LEFT_SINCE_* constants name (Contract C-5).
+h145="$h116_work/h145"
+h145_tree() { # <name> <project.conf body, or - for no file> <story: yes|no> [<other story file>]
+  local t="$h145/$1"
+  mkdir -p "$t/.claude/harness"
+  [ "$2" = - ] || printf '%s' "$2" > "$t/.claude/harness/project.conf"
+  if [ "$3" = yes ] || [ -n "${4:-}" ]; then mkdir -p "$t/docs/backlog/stories"; fi
+  [ "$3" = yes ] && : > "$t/docs/backlog/stories/HARNESS-900.md"
+  [ -n "${4:-}" ] && : > "$t/docs/backlog/stories/$4"
+  printf '%s' "$t"
+}
+h145_read() { left_reading "$1" HARNESS-900; }
+
+assert_eq "HARNESS-145 AC-3 (c): BOOTSTRAPPED=yes and no story file reads bootstrapped" \
+  bootstrapped "$(h145_read "$(h145_tree r1 $'BOOTSTRAPPED=yes\n' no)")"
+assert_eq "HARNESS-145 AC-3 (c): BOOTSTRAPPED=yes and the story file reads bootstrapped" \
+  bootstrapped "$(h145_read "$(h145_tree r2 $'BOOTSTRAPPED=yes\n' yes)")"
+assert_eq "HARNESS-145 AC-3 (b): BOOTSTRAPPED=no and the story file reads template" \
+  template "$(h145_read "$(h145_tree r3 $'BOOTSTRAPPED=no\n' yes)")"
+assert_eq "HARNESS-145 AC-3 (a): BOOTSTRAPPED=no and no story file (another story beside it) reads adopted" \
+  adopted "$(h145_read "$(h145_tree r4 $'BOOTSTRAPPED=no\n' no HARNESS-001.md)")"
+assert_eq "HARNESS-145 AC-4: BOOTSTRAPPED=  yes  , read as gates.sh reads it, is bootstrapped" \
+  bootstrapped "$(h145_read "$(h145_tree r5 $'BOOTSTRAPPED=  yes  \n' yes)")"
+assert_eq "HARNESS-145 AC-4: a CRLF BOOTSTRAPPED=yes is bootstrapped" \
+  bootstrapped "$(h145_read "$(h145_tree r6 $'BOOTSTRAPPED=yes\r\n' yes)")"
+assert_eq "HARNESS-145 AC-4: of BOOTSTRAPPED=no then BOOTSTRAPPED=yes the first decides: template" \
+  template "$(h145_read "$(h145_tree r7 $'BOOTSTRAPPED=no\nBOOTSTRAPPED=yes\n' yes)")"
+assert_eq "HARNESS-145 AC-4: BOOTSTRAPPED=YES is not yes: template" \
+  template "$(h145_read "$(h145_tree r8 $'BOOTSTRAPPED=YES\n' yes)")"
+assert_eq "HARNESS-145 AC-4: BOOTSTRAPPED=yes only inside a comment is not bootstrapped: template" \
+  template "$(h145_read "$(h145_tree r9 $'# BOOTSTRAPPED=yes\n' yes)")"
+assert_eq "HARNESS-145 AC-4: no project.conf reads template, and stdout and stderr together hold nothing else" \
+  template "$(h145_read "$(h145_tree r10 - yes)" 2>&1)"
+
+assert_eq "HARNESS-145 C-1: LEFT_SINCE_CLAUDE_MD names a story id" \
+  yes "$(printf '%s\n' "$LEFT_SINCE_CLAUDE_MD" | grep -qxE 'HARNESS-[0-9]+' && printf yes || printf 'no: %s' "$LEFT_SINCE_CLAUDE_MD")"
+assert_eq "HARNESS-145 C-1: LEFT_SINCE_PROJECT_CONF names a story id" \
+  yes "$(printf '%s\n' "$LEFT_SINCE_PROJECT_CONF" | grep -qxE 'HARNESS-[0-9]+' && printf yes || printf 'no: %s' "$LEFT_SINCE_PROJECT_CONF")"
+
+# Rows 12 to 18: left_pin in a subshell with its own counters, so a pin meant
+# to fail registers no failure here; the subshell prints `<executed> <failed>`.
+h145_pin() { ( _pass=0; _fail=0; left_pin "$@" >/dev/null; printf '%s %s' "$((_pass + _fail))" "$_fail" ); }
+assert_eq "HARNESS-145 AC-3: a template pin whose value matches executes one assertion and passes" \
+  "1 0" "$(h145_pin template t 1 1)"
+assert_eq "HARNESS-145 AC-3 control: a template pin whose value differs executes one assertion and fails it" \
+  "1 1" "$(h145_pin template t 1 0)"
+assert_eq "HARNESS-145 AC-1: a bootstrapped pin whose value differs executes one assertion and passes" \
+  "1 0" "$(h145_pin bootstrapped t 1 0)"
+assert_eq "HARNESS-145 AC-3 (a): an adopted pin whose value differs executes one assertion and passes" \
+  "1 0" "$(h145_pin adopted t 1 0)"
+assert_eq "HARNESS-145 AC-4: a pin given a reading that is none of the three words executes one assertion and fails it" \
+  "1 1" "$(h145_pin templte t 1 1)"
+h145_said="$( ( _pass=0; _fail=0; VERBOSE=1; left_pin bootstrapped t e SENTINEL-ACTUAL ) 2>&1)"
+assert_contains "HARNESS-145 AC-1: a bootstrapped pin says it did not judge, and why" \
+  "not judged: bootstrapped tree" "$h145_said"
+assert_not_contains "HARNESS-145 AC-1: and prints nothing of the file's text" \
+  "SENTINEL-ACTUAL" "$h145_said"
+
+h145_five='.claude/harness/rules.md: a
+CLAUDE.md: b
+docs/CLAUDE.md: c
+xCLAUDE.md: d
+other.md: mentions CLAUDE.md: e'
+h145_four='.claude/harness/rules.md: a
+docs/CLAUDE.md: c
+xCLAUDE.md: d
+other.md: mentions CLAUDE.md: e'
+assert_eq "HARNESS-145 AC-2: left_drop template passes a verdict whole" \
+  "$h145_five" "$(printf '%s\n' "$h145_five" | left_drop template CLAUDE.md)"
+assert_eq "HARNESS-145 AC-1: left_drop bootstrapped drops only the lines that begin 'CLAUDE.md: '" \
+  "$h145_four" "$(printf '%s\n' "$h145_five" | left_drop bootstrapped CLAUDE.md)"
+assert_eq "HARNESS-145 AC-3: left_drop adopted drops only the lines that begin 'CLAUDE.md: '" \
+  "$h145_four" "$(printf '%s\n' "$h145_five" | left_drop adopted CLAUDE.md)"
+assert_eq "HARNESS-145 AC-4: left_drop given a reading that is none of the three words passes the verdict whole" \
+  "$h145_five" "$(printf '%s\n' "$h145_five" | left_drop templte CLAUDE.md)"
+assert_eq "HARNESS-145 AC-1: left_drop bootstrapped over an empty verdict prints nothing" \
+  "" "$(printf '' | left_drop bootstrapped CLAUDE.md)"
+
 summary "lib"

@@ -39,8 +39,11 @@
 # and pinning the variable to a different tree is what makes that observable
 # on every host rather than only on the ones that happen to set it.
 #
-# fixture-only: CLAUDE.md
-#   writes its fixtures' own copies to hash and edit; never reads the real one.
+# CLAUDE.md: the fixtures write their own copies to hash and edit, and
+# green_close_problems (HARNESS-134) also reads the REAL one, over REPO_ROOT.
+# So this suite declares no `fixture-only` for it, and a CLAUDE.md change
+# selects it (HARNESS-145). That read is filtered by left_drop off the
+# template (_lib.sh): the file is the project's own in a consumer.
 
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
@@ -1750,7 +1753,20 @@ committed or not, and matches them.
 EOF
 
 describe "HARNESS-134 AC-6..AC-8  the guard is silent on the real tree"
-assert_eq "green_close_problems over REPO_ROOT prints nothing" "" "$(green_close_problems "$REPO_ROOT")"
+# HARNESS-145: CLAUDE.md is a file refresh-harness.sh LEAVES; every other file
+# green_close_problems reads is REPLACED. So over a tree whose reading
+# (_lib.sh, left_reading) is not template, the guard's CLAUDE.md lines are
+# dropped from the verdict (left_drop) and every other line still counts.
+# gc145 <label> <root>; the reading is computed inside, never passed in. An
+# empty label gives today's title byte for byte. The guard is unchanged: the
+# fixtures below still see every CLAUDE.md line it prints.
+gc145() {
+  local _r; _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"
+  assert_eq "${1:+[$1] }green_close_problems over REPO_ROOT prints nothing" "" "$(green_close_problems "$2" | left_drop "$_r" "$CLAUDE_MD")"
+}
+n0=$((_pass + _fail))
+gc145 "" "$REPO_ROOT"
+gc145_real="$((_pass + _fail - n0))"
 
 describe "HARNESS-134 AC-6..AC-8  ...and on a tree compliant by construction, and fires once per regression"
 gc_tree "$WORK/gc-good"
@@ -1841,6 +1857,25 @@ expect_gc "AC-8 control: quality-gates' covers paragraph as it is today: exactly
 
 R="$WORK/gc-gone"; rm -rf "$R"; gc_tree "$R"; rm -f "$R/$QG_SKILL"
 expect_gc "a missing site is reported, once" "$R" ".claude/skills/quality-gates/SKILL.md: file is missing"
+
+# ==============================================================================
+describe "HARNESS-145  a bootstrapped consumer's CLAUDE.md is its own: the real-tree assertion stands down on it, and nothing else does"
+
+# A compliant tree made a consumer: BOOTSTRAPPED=yes, and the CLAUDE.md of a
+# project that last merged it before HARNESS-134 changed the wording, which
+# the guard reports as `CLAUDE.md: still says GREEN ends with --fast`.
+R="$(gc_replace h145-consumer "$CLAUDE_MD" "$WORK/cm.today")"
+mkdir -p "$R/.claude/harness"
+printf '%s\n' 'BOOTSTRAPPED=yes' 'gate | unit | required | . | printf ok' 'evidence | unit | -' > "$R/.claude/harness/project.conf"
+f0=$_fail; n0=$((_pass + _fail))
+gc145 consumer-fixture "$R"
+gc145_fix="$((_pass + _fail - n0))"; gc145_bad="$((_fail - f0))"
+assert_eq "HARNESS-145 AC-5: the real-tree assertion executes as many assertions on a consumer's tree as on this one, and fails none there (real | consumer | failed)" \
+  "1 | 1 | 0" "$gc145_real | $gc145_fix | $gc145_bad"
+cp "$WORK/td.today" "$R/$TDD_SKILL"
+assert_eq "HARNESS-145 AC-1 (b): in that consumer, tdd-cycle's SKILL.md (REPLACED) as it read before HARNESS-134 is still reported, and is the only line: no CLAUDE.md line" \
+  ".claude/skills/tdd-cycle/SKILL.md: still says GREEN ends with --fast" \
+  "$(green_close_problems "$R" | left_drop "$(left_reading "$R" "$LEFT_SINCE_CLAUDE_MD")" "$CLAUDE_MD")"
 
 # ==============================================================================
 describe "HARNESS-134 AC-4  a restored mutation leaves GREEN's full run standing"
