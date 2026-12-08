@@ -3,7 +3,7 @@ id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
 status: todo
 release: v1
-stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188]
+stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189]
 ---
 
 *Planned 2026-11-07 by `lead-po` (Claude Opus 5.5, `claude-opus-5-5`) from
@@ -228,18 +228,23 @@ On the development set, before and after the epic:
   look, and nothing seen on it sets a number in any story. Each balloon is
   answered on its own, and the line is met only when all four are.
   **p012, p016 and p018** are MT-188's aim; whether its rule clears them is
-  a prediction until the re-bake. **p020 is not covered by any filed
-  story.** Its cause is different (no region reaches the う, which is one
-  ink component with the balloon's outline; MT-186 H-1 and H-3, "not
-  fixable in the cleaner"). The user decided on 2026-12-08 (MT-186 Q-5,
-  "Translate it") that the scream is speech, so the truth document gains a
-  region there, which is the user's edit, and finding the う is detection,
-  which this epic leaves out ("Deliberately not in this epic"). So as
-  written this line cannot be met for p020 by MT-188, and what happens to
-  p020 is an open question for the user (MT-188 `## Notes`, Q-2): a
-  detection story or spike for it, here or in another epic, or p020 taken
-  out of this line and named as a known miss, as p075's three balloons
-  were on 2026-12-07.
+  a prediction until the re-bake. **p020 is MT-189's, and MT-189 is a
+  spike** (updated 2026-12-08; the user, answering MT-188's Q-2: "File a
+  detection story"). Its cause is different (no region reaches the う,
+  which is one ink component with the balloon's outline; MT-186 H-1 and
+  H-3, "not fixable in the cleaner"). The user decided on 2026-12-08
+  (MT-186 Q-5, "Translate it") that the scream is speech, so the truth
+  document gains a region there, which is the user's edit and is not yet
+  made; until it is, no bench figure on p020 means anything. Finding the う
+  is detection. MT-189 measures why no region reaches such lettering and
+  whether one can without taking drawn art or the balloon's outline; it
+  builds nothing, and the development set has no case of p020's kind
+  (MT-189 `## Notes`, Q-1). So this line still cannot be met for p020 by
+  any filed story: it can be met only by a follow-up MT-189's audit
+  proposes and the user accepts, seen on the same one re-bake or a later
+  one. If the audit's verdict is that nothing in reach finds the う, the
+  question comes back to the user: p020 taken out of this line and named
+  as a known miss, as p075's three balloons were on 2026-12-07.
 
 **How the first two lines are read (the Lead PO's reading, 2026-11-25;
 confirmed by the user on 2026-11-25, after seeing MT-159's figures:
@@ -361,6 +366,14 @@ candidate 5, the inpainter's strokes inside an erased balloon:
   when" line of 2026-12-08). FU-2 (text a pixel or two outside a mask) and
   FU-3 (the bench reads residual ink per erased stored region) are not
   filed.
+- **MT-189** (spike; filed 2026-12-08 on the user's answer to MT-188's
+  Q-2, "File a detection story") - why no region reaches display
+  lettering drawn into a balloon's outline (p020's scream, which the user
+  decided is speech), what would make one reach it, what that costs in
+  drawn art newly taken, and whether such lettering can be erased without
+  the outline. Its output is an audit; it changes no code. Derived on the
+  development set, which has no case of this kind (its Q-1 asks the user
+  for pages). The truth region on p020 is the user's own edit.
 
 ## Deliberately not in this epic
 
@@ -371,5 +384,16 @@ candidate 5, the inpainter's strokes inside an erased balloon:
   own story if the development set shows it matters.
 - Retraining or replacing the detector, or changing `MASK_THRESHOLD`,
   `BOX_CONFIDENCE` or NMS.
+
+  *Amended 2026-12-08 (the user, asked what happens to p020 after deciding
+  its scream is speech: "File a detection story").* One piece of detector
+  work is now in this epic: MT-189, a spike on why no region reaches
+  display lettering drawn into a balloon's outline. It measures and
+  builds nothing. The line above still stands for what may be *built*
+  here: retraining or replacing the detector, and shipping a different
+  `MASK_THRESHOLD`, `BOX_CONFIDENCE` or NMS, stay out. MT-189 may measure
+  at other values and must label them so; if its audit finds that only
+  such a change reaches the lettering, that is put to the user and is not
+  this epic's to build without their say.
 - Re-detecting projects made before these stories. Their regions stay as
   stored until the user runs again on a fresh project.
