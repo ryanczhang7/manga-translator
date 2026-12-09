@@ -366,3 +366,71 @@ WORLDS: dict[str, Callable[[], World]] = {
 TAKEN = ("ac1-ruby", "ac2-halves", "ac3-outline-clear", "ac10-dilation-cuts")
 #: The pages on which the rule must take nothing: the mask stays as shipped.
 HELD_BACK = ("ac3-outline", "ac4a-art-blob", "ac4b-large-shape", "ac5-tone", "ac10-unreached")
+
+
+# -- Diff review round 1 (R-2..R-4): pages the C-5 set did not reach -------------
+
+#: R-3's page: plain paper, no balloon; a mask at x 170..200, y 80..201 (AC-1's)
+#: and a 2 x 2 dot at x 201..202, y 140..141 - outside the raw mask, wholly
+#: inside its dilation (to x 202).
+DOT_MASK: Rect = AC1_MASK
+DOT: Rect = (201, 140, 203, 142)
+
+
+def repapered(world: World, low: int, high: int) -> World:
+    """`world` with every paper pixel (255) redrawn as a checkerboard of `low`
+    (where `x + y` is even) and `high`: every ring of any size on it holds both
+    values, so its minimum is `low` and its spread is `high - low`. Ink, the
+    outline and every pixel set are unchanged."""
+    grey = world.grey.copy()
+    paper = grey == PAPER
+    yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH]
+    even = (xx + yy) % 2 == 0
+    grey[paper & even] = low
+    grey[paper & ~even] = high
+    return dataclasses.replace(world, name=f"{world.name}-paper-{low}-{high}", grey=grey)
+
+
+def dot_in_band() -> World:
+    """R-3: a dot only the mask's dilation holds, on plain paper. The shipped
+    component already stands on flat paper, so the rule must take nothing."""
+    grey = np.full((HEIGHT, WIDTH), PAPER, dtype=np.uint8)
+    dot = rects(DOT)
+    grey[dot] = BLACK
+    return World(
+        name="dot-in-dilation-band",
+        grey=grey,
+        union=rects(DOT_MASK),
+        cut=blank(),
+        outline=blank(),
+        interior=blank(),
+        control=dot,
+        grown=blank(),
+    )
+
+
+#: R-4's second component: a 26 x 26 glyph block at x 210..235, y 90..115 under
+#: its own mask, x 210..239, y 88..117. Its shipped component (x 208..241) is one
+#: paper column (x 207) from AC-1's tentative one (the ruby, dilated, ends at
+#: x 206), and the block's own ink at x 210, in rows beside the ruby, lies
+#: inside that component's 4 px ring: only a ring that excludes every pixel of
+#: the mask, not only the component's own, stands on paper. (The review's page,
+#: the block at x 212, leaves only paper in the ring either way.)
+SECOND_BLOCK: Rect = (210, 90, 236, 116)
+SECOND_MASK: Rect = (210, 88, 240, 118)
+
+
+def ac1_second_column() -> World:
+    """R-4: AC-1's page plus a second glyph block under its own mask, whose ink
+    lies in the ring of AC-1's tentative component."""
+    world = ac1()
+    grey = world.grey.copy()
+    block = rects(SECOND_BLOCK)
+    grey[block] = BLACK
+    return dataclasses.replace(
+        world,
+        name="ac1-second-column",
+        grey=grey,
+        union=world.union | rects(SECOND_MASK),
+        control=block,
+    )

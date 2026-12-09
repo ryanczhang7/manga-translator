@@ -2037,3 +2037,67 @@ def test_with_no_page_the_mask_is_the_raw_mask_dilated_whatever_the_rule(name: s
 
     expected = own.dilate(world.union)
     assert np.array_equal(result, expected), own.differs(result, expected)
+
+
+# -- Diff review round 1 (R-2..R-4): the paper-flat limits, a shipped component
+# already on flat paper, and a ring beside a second mask component -----------
+
+
+@pytest.mark.parametrize("over", [0, 1], ids=["spread-at-limit", "spread-one-over"])
+def test_paper_whose_spread_is_at_the_limit_takes_the_ruby_and_one_level_more_does_not(
+    over: int,
+) -> None:
+    """**R-2, C-2 step 3**: AC-1's page with the paper redrawn as a checkerboard
+    of 255 and `255 - spread`. At `OWN_GLYPH_MAX_SPREAD` (8) exactly the ruby
+    is taken whole; at one level more the mask is exactly as shipped."""
+    spread = mask_module.OWN_GLYPH_MAX_SPREAD + over
+    world = own.repapered(own.ac1(), own.PAPER - spread, own.PAPER)
+    if over == 0:
+        _assert_taken_whole(world, f"the ruby on paper of spread {spread}")
+    else:
+        _assert_held_back(world, f"paper of spread {spread}, over the limit")
+
+
+@pytest.mark.parametrize("under", [0, 1], ids=["grey-at-limit", "grey-one-under"])
+def test_flat_paper_at_the_paper_grey_takes_the_ruby_and_one_level_darker_does_not(
+    under: int,
+) -> None:
+    """**R-2, C-2 step 3**: AC-1's page with the paper redrawn flat. At
+    `OWN_GLYPH_PAPER_GREY` (225) exactly the ruby is taken whole; one level
+    darker the mask is exactly as shipped."""
+    grey = mask_module.OWN_GLYPH_PAPER_GREY - under
+    world = own.repapered(own.ac1(), grey, grey)
+    if under == 0:
+        _assert_taken_whole(world, f"the ruby on flat paper at {grey}")
+    else:
+        _assert_held_back(world, f"flat paper at {grey}, under the paper grey")
+
+
+def test_a_dot_inside_the_dilation_band_of_a_mask_already_on_flat_paper_adds_nothing() -> None:
+    """**R-3, C-2 step 4**: on plain paper, a 2 x 2 dot at x 201..202 that only
+    the mask's dilation holds. Its tentative component stands on flat paper,
+    but so does the shipped component inside it, so the rule takes nothing: the
+    mask is exactly as shipped."""
+    world = own.dot_in_band()
+    assert not bool((world.union & world.control).any()), "the fixture: the raw mask holds the dot"
+    assert bool((world.control <= world.shipped).all()), "the fixture: the dilation misses the dot"
+    grown = own.dilate(world.union | world.control) & ~world.shipped
+    assert int(grown.sum()) > 0, "the fixture: taking the dot would not grow the mask"
+
+    _assert_held_back(world, "a dot on a shipped component already on flat paper")
+
+
+def test_a_ruby_is_taken_whole_beside_a_second_masked_column_whose_ink_is_in_its_ring() -> None:
+    """**R-4, C-2 step 3**: AC-1's page plus a second 26 x 26 glyph block under
+    its own mask, whose ink at x 210 lies in the 4 px ring of AC-1's tentative
+    component. The ring excludes every pixel of the mask, not only the
+    component's own, so that ink is not read as ring and the ruby is taken whole."""
+    world = own.ac1_second_column()
+    tentative = own.dilate(own.rects(own.AC1_MASK, *own.COLUMN, *own.RUBY))
+    in_ring = own.dilate(tentative, 4) & ~tentative & world.control
+    assert int(in_ring.sum()) > 0, "the fixture: no ink of the second block is in the ring"
+    assert not bool((tentative & own.dilate(own.rects(own.SECOND_MASK))).any()), (
+        "the fixture: the second mask joins AC-1's component"
+    )
+
+    _assert_taken_whole(world, "the ruby beside a second masked column")
