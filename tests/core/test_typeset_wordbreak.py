@@ -723,6 +723,20 @@ def test_an_overflowing_word_breaks_even_where_the_broken_block_fits_only_below_
     assert (line_texts(block), block.size_px) == (["Under-", "stand?"], 15.0)
 
 
+def test_an_overflowing_word_breaks_at_exactly_the_14_px_minimum(faces: Faces) -> None:
+    # R-6 (W-1): the escape reaches the minimum itself, not one size above it. This
+    # one fits broken at 14 px and at no larger size.
+    polygon = ellipse(70, 90)
+    before = unbroken("Understand?", polygon, faces)
+    assert (before.overflowed, before.size_px) == (True, 14.0)  # control
+    assert fit.MIN_SIZE_PX == 14.0  # fixture check: the block below is at the floor
+
+    block = typeset("Understand?", polygon, faces)
+
+    assert block.overflowed is False, "overflowed: the escape stopped above MIN_SIZE_PX"
+    assert (line_texts(block), block.size_px) == (["Under-", "stand?"], 14.0)
+
+
 @pytest.mark.parametrize(
     ("text", "size"), [("Mumble", (46, 104)), ("Strength!", (60, 200))], ids=["Mumble", "Strength"]
 )
