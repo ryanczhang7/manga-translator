@@ -46,6 +46,7 @@ from io import BytesIO
 from pathlib import Path
 
 import _bake_world as world
+import _own_glyph_world as own
 import cv2
 import numpy as np
 import pytest
@@ -1896,4 +1897,111 @@ def test_with_one_of_the_two_regions_excluded_the_bake_erases_what_the_kept_regi
     wrong = _mismatches(baked.out, baked.source, restore)
     assert wrong == 0, (
         f"{wrong} of {int(restore.sum())} grown pixels outside the kept mask are not the source's"
+    )
+
+
+# -- MT-188 AC-7: the ruby the rule took is put back whole when its region is excluded --
+#
+# C-5's AC-1 page (`_own_glyph_world.ac1`: a 400 x 400 balloon on paper, a
+# column, and three ruby blocks the region's mask cuts 4 columns into), cleaned
+# through the REAL `clean_page_image` with `_InvertingSession`, at the SHIPPED
+# `GLYPH_*` constants and the rule's shipped values (nothing in `mangatl.clean.mask`
+# is set). `FLAT_MAX_SPREAD = -1` (MT-153 C-5) switches the flat fill off, so the
+# taken component goes to the inverting session and the stored cleaned page
+# differs from the source on every pixel the clean erased and nowhere else (C-4
+# says which: this is the session whose output differs from paper). The mask the
+# rule makes, `(mask | ruby)` dilated, is built by hand in `_own_glyph_world`,
+# never from `erase_mask`.
+#
+# Each test asserts the Given first (C-4): the clean erased every pixel of that
+# mask, the ruby's uncut part included. Without it "equals the source" holds on
+# the ruby whether or not the cleaner ever erased it.
+
+
+@dataclasses.dataclass(frozen=True)
+class _RubyBake:
+    source: NDArray[np.uint8]
+    cleaned: NDArray[np.uint8]
+    out: NDArray[np.uint8]
+
+
+def _bake_ruby(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, excluded: bool) -> _RubyBake:
+    """Clean AC-1's page with its region included, store the region - excluded
+    after the clean, or still included - with no proposal, and bake."""
+    monkeypatch.setattr(inpaint_module, "FLAT_MAX_SPREAD", -1)  # MT-153 C-5
+    page = own.ac1()
+    source = page.rgb
+    source_bytes = world.encode(source, "PNG")
+    region = dataclasses.replace(own.region(page), kind="box")
+    cleaned_bytes = clean_page_image(_InvertingSession(), source_bytes, [region])
+    stored = dataclasses.replace(region, excluded="user") if excluded else region
+    source_dir = tmp_path / "scans"
+    _write_source(source_dir, [("p1.png", source_bytes)])
+    with _new_project(source_dir) as project:
+        world.seed_page(project, 0, [stored], [Spec()], cleaned_bytes, erased=range(1))
+    output_dir = world.output_dir_for(source_dir)
+    with _open(source_dir) as project:
+        bake_chapter(project, output_dir)
+    return _RubyBake(
+        source=source,
+        cleaned=world.decode_rgb(cleaned_bytes),
+        out=world.decode_rgb((output_dir / "p1.png").read_bytes()),
+    )
+
+
+def _assert_the_rule_erased_the_whole_ruby(baked: _RubyBake) -> NDArray[np.bool_]:
+    """C-4's Given: the stored cleaned page differs from the source on every
+    pixel of the rule's mask, the ruby's uncut part included. Returns the mask."""
+    ruled = own.ac1().ruled
+    differs = np.any(baked.cleaned != baked.source, axis=-1)
+    missing, extra = int((ruled & ~differs).sum()), int((differs & ~ruled).sum())
+    assert (missing, extra) == (0, 0), (
+        f"the Given: {missing} of {int(ruled.sum())} px of the rule's mask - the whole ruby"
+        f" and the region's mask, dilated - were not erased by clean_page_image, and {extra}"
+        " outside it were"
+    )
+    return ruled
+
+
+def test_the_ruby_page_is_cleaned_over_the_whole_ruby_and_nowhere_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**MT-188 AC-7**'s control (C-4): the stored cleaned page differs from
+    the source on every pixel the rule erased - the ruby whole - and on none
+    outside it."""
+    baked = _bake_ruby(tmp_path, monkeypatch, excluded=False)
+
+    _assert_the_rule_erased_the_whole_ruby(baked)
+
+
+def test_a_ruby_region_excluded_after_the_clean_has_the_whole_ruby_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**MT-188 AC-7**: cleaned with the region, then excluded, the baked page
+    equals the source on every pixel the rule erased, the whole ruby included -
+    and, since nothing else was touched, everywhere."""
+    baked = _bake_ruby(tmp_path, monkeypatch, excluded=True)
+    ruled = _assert_the_rule_erased_the_whole_ruby(baked)
+
+    wrong = _mismatches(baked.out, baked.source, ruled)
+    assert wrong == 0, (
+        f"{wrong} of {int(ruled.sum())} px the rule erased are not the source's after the"
+        " region was excluded; the restore must recompute the rule's mask from the scan"
+    )
+    everywhere = np.ones(ruled.shape, dtype=bool)
+    assert _mismatches(baked.out, baked.source, everywhere) == 0
+
+
+def test_a_ruby_region_still_included_keeps_the_cleaned_page_over_the_whole_ruby(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**MT-188 AC-7**: baked with the region included, the baked page equals
+    the cleaned page on every pixel the rule erased: no part of the ruby is put
+    back."""
+    baked = _bake_ruby(tmp_path, monkeypatch, excluded=False)
+    ruled = _assert_the_rule_erased_the_whole_ruby(baked)
+
+    wrong = _mismatches(baked.out, baked.cleaned, ruled)
+    assert wrong == 0, (
+        f"{wrong} of {int(ruled.sum())} px the rule erased are not the cleaned page's"
     )

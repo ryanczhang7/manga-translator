@@ -77,6 +77,7 @@ from io import BytesIO
 from itertools import pairwise
 from typing import Any, Literal
 
+import _own_glyph_world as own
 import cv2
 import numpy as np
 import pytest
@@ -84,8 +85,9 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from mangatl.clean import inpaint as inpaint_module
+from mangatl.clean import mask as mask_module
 from mangatl.clean.inpaint import MIN_CONTEXT_PX, clean_page
-from mangatl.clean.mask import erase_mask
+from mangatl.clean.mask import erase_mask, source_grey
 from mangatl.clean.session import MODEL_INPUT_SIDE, InpaintSession
 from mangatl.domain.region import RawRegion
 
@@ -1977,3 +1979,241 @@ def test_ink_in_reach_of_an_l_shaped_holes_bounding_box_but_not_of_the_l_leaves_
     )
     _assert_filled_with(result, mask, tuple(int(v) for v in median), "the L")
     _assert_outside_untouched(result, page, mask)
+
+
+# == MT-188: a balloon whose ring only its own cut glyphs break is filled flat ======
+#
+# C-5's pages, from `_own_glyph_world` (shared with `test_clean_mask.py`, which
+# pins the masks themselves): a balloon on paper, a column, and per criterion the
+# ruby, the two halves, an outline through the mask, art, a large shape, tone, a
+# ruby only the dilation cuts. "Cleaned" is the criteria's: `erase_mask(regions,
+# size, source_grey(page))`, then `clean_page` with this file's recording
+# session in **constant** mode, whose patch `(17, 34, 51)` is never paper and is
+# itself ink (luma 30), so any component the model fills still holds ink.
+#
+# Everything runs at the shipped `GLYPH_*`, `MASK_DILATION_PX` and `FLAT_*`
+# values: the flat fill is ON, because the criteria are that the shipped flat
+# fill takes the component once the rule has made its ring paper (C-2's
+# preamble: `inpaint.py` is not written). "As shipped" is the same two calls with
+# `OWN_GLYPH_MAX_SPREAD = -1` (C-4): `_cleaned(..., rule=False)` sets it with
+# `raising=False`, so before GREEN it is the shipped code itself, and each test
+# reaches its own assertion; AC-6's test sets it strictly, on a name that must
+# exist.
+
+
+def _cleaned(
+    world: own.World, *, rule: bool = True
+) -> tuple[NDArray[np.bool_], NDArray[np.uint8], FakeInpaintSession]:
+    """The criteria's "cleaned": the erase mask from the grey source, then
+    `clean_page` with a recording constant-patch session. `rule=False` is the
+    same with `OWN_GLYPH_MAX_SPREAD = -1`."""
+    page = world.rgb
+    fake = FakeInpaintSession("constant")
+    with pytest.MonkeyPatch.context() as patch:
+        if not rule:
+            patch.setattr(mask_module, "OWN_GLYPH_MAX_SPREAD", -1, raising=False)
+        mask = erase_mask([own.region(world)], own.SIZE, source_grey(page))
+        result = clean_page(page, mask, fake)
+    assert fake.violations == []
+    return mask, result, fake
+
+
+def _assert_shipped_leaves_the_mark(world: own.World, what: str) -> None:
+    """The control every taken-whole test asserts first, on its own page: as
+    shipped the component goes to the model, once, and the part of `what`
+    outside the shipped mask is left as ink inside the balloon."""
+    mask, result, fake = _cleaned(world, rule=False)
+    calls = len(fake.calls)
+
+    assert calls == 1, (
+        f"the control: as shipped the session was called {calls} times, not once;"
+        " a page the shipped code already fills flat cannot show this criterion"
+    )
+    left = own.ink_left(result, world.interior & ~mask & ~world.control)
+    expected = int((world.cut & ~mask).sum())
+    assert left == expected > 0, (
+        f"the control: as shipped {left} ink px are left inside the balloon outside the mask,"
+        f" where {what} left uncut is {expected} px"
+    )
+
+
+def _assert_filled_flat_whole(world: own.World, what: str) -> None:
+    """AC-1's then-clause: no session call, every erase-mask pixel the paper's
+    value, no ink anywhere inside the balloon, the outline byte for byte the
+    source's, and nothing outside the mask changed."""
+    page = world.rgb
+    mask, result, fake = _cleaned(world)
+    calls = len(fake.calls)
+
+    assert calls == 0, (
+        f"the session was called {calls} times for the balloon (holes of"
+        f" {fake.hole_counts()} px); {what}, cut by the shipped mask, should have left"
+        " nothing but paper around the component, and the flat fill should take it"
+    )
+    not_paper = int(np.any(result[mask] != own.PAPER, axis=-1).sum())
+    assert not_paper == 0, (
+        f"{not_paper} of the erase mask's {int(mask.sum())} px do not hold the paper's 255"
+    )
+    left = own.ink_left(result, world.interior & ~world.control)
+    assert left == 0, f"{left} ink px of {what} are left inside the balloon"
+    outline = int(np.any(result[world.outline] != page[world.outline], axis=-1).sum())
+    assert outline == 0, f"{outline} px of the balloon outline differ from the source"
+    _assert_outside_untouched(result, page, mask)
+
+
+def _assert_cleaned_as_shipped(world: own.World, why: str) -> None:
+    """The rule on cleans the page exactly as shipped: the same mask, the same
+    holes handed to the session in the same order, the same page, and the
+    control's own pixels outside the shipped mask are the source's."""
+    page = world.rgb
+    shipped_mask, shipped, shipped_fake = _cleaned(world, rule=False)
+    mask, result, fake = _cleaned(world)
+
+    assert np.array_equal(mask, shipped_mask), (
+        f"{why}: the erase mask is not the shipped one: {own.differs(mask, shipped_mask)}"
+    )
+    assert len(fake.calls) == len(shipped_fake.calls) >= 1, (
+        f"{why}: {len(fake.calls)} session calls with the rule, {len(shipped_fake.calls)} as"
+        " shipped; the model must be called as shipped"
+    )
+    for index, ((_, hole), (_, shipped_hole)) in enumerate(
+        zip(fake.calls, shipped_fake.calls, strict=True)
+    ):
+        assert np.array_equal(hole, shipped_hole), f"{why}: call {index}'s hole differs"
+    changed = int(np.any(result != shipped, axis=-1).sum())
+    assert changed == 0, f"{why}: {changed} px of the cleaned page differ from the shipped clean"
+    kept = world.control & ~shipped_mask
+    moved = int(np.any(result[kept] != page[kept], axis=-1).sum())
+    assert moved == 0, f"{why}: {moved} px of it outside the shipped mask changed"
+
+
+# -- C-3: the rule's ring and spread are the flat fill's own -----------------------
+
+
+def test_the_rules_ring_and_spread_are_the_flat_fills_own_values() -> None:
+    """**C-3**: `OWN_GLYPH_RING_PX == FLAT_RING_PX` and `OWN_GLYPH_MAX_SPREAD ==
+    FLAT_MAX_SPREAD`, on the shipped values: a growth is kept only if the
+    inpainter's own ring, read the same way, is then flat."""
+    ring_px = getattr(mask_module, "OWN_GLYPH_RING_PX", None)
+    spread = getattr(mask_module, "OWN_GLYPH_MAX_SPREAD", None)
+
+    assert (ring_px, spread) == (_shipped("FLAT_RING_PX"), _shipped("FLAT_MAX_SPREAD")), (
+        f"mangatl.clean.mask OWN_GLYPH_RING_PX={ring_px!r}, OWN_GLYPH_MAX_SPREAD={spread!r};"
+        f" the flat fill's are {_shipped('FLAT_RING_PX')}, {_shipped('FLAT_MAX_SPREAD')}"
+    )
+
+
+# -- AC-1, AC-2, AC-10: filled flat, whole, with no model call ----------------------
+
+
+def test_a_ruby_the_mask_cuts_in_a_balloon_is_filled_flat_whole_without_the_model() -> None:
+    """**AC-1**: as shipped the model is called and the ruby's uncut part is
+    left; with the rule the session is never called, the component is paper,
+    and no ink is left inside the balloon."""
+    world = own.ac1()
+    _assert_shipped_leaves_the_mark(world, "the ruby")
+
+    _assert_filled_flat_whole(world, "the ruby")
+
+
+def test_a_last_glyph_in_two_halves_is_filled_flat_whole_without_the_model() -> None:
+    """**AC-2**: as shipped the halves' lower rows are left; with the rule no
+    call, paper, no ink inside the balloon."""
+    world = own.ac2()
+    _assert_shipped_leaves_the_mark(world, "the last glyph")
+
+    _assert_filled_flat_whole(world, "the last glyph")
+
+
+def test_a_ruby_only_the_dilation_cuts_is_filled_flat_whole_without_the_model() -> None:
+    """**AC-10**: no raw mask pixel touches the ruby; as shipped the dilation
+    cuts it and the model is called; with the rule no call, paper, no ink."""
+    world = own.ac10()
+    _assert_shipped_leaves_the_mark(world, "the ruby the dilation cuts")
+
+    _assert_filled_flat_whole(world, "the ruby the dilation cuts")
+
+
+def test_with_the_outline_moved_clear_of_the_ring_the_ruby_is_filled_flat() -> None:
+    """**AC-3's control**: AC-3's line moved down, clear of the rings. The
+    column's component is filled flat with no call, so on AC-3's page it is the
+    line that holds the rule back. The line itself is not in any mask."""
+    world = own.ac3_clear()
+    _assert_shipped_leaves_the_mark(world, "the ruby")
+
+    _assert_filled_flat_whole(world, "the ruby")
+    _mask, result, _fake = _cleaned(world)
+    assert own.ink_left(result, world.control) == int(world.control.sum())
+
+
+# -- AC-3, AC-4, AC-5, AC-10: cleaned exactly as shipped ---------------------------
+
+
+def test_an_outline_through_the_mask_leaves_the_clean_as_shipped() -> None:
+    """**AC-3**: the session is called with the same hole, and no outline pixel
+    outside the shipped mask changes - the line's or the balloon's."""
+    world = own.ac3()
+    _assert_cleaned_as_shipped(world, "an outline through the mask")
+    _mask, result, _fake = _cleaned(world)
+    shipped_mask, _shipped_page, _ = _cleaned(world, rule=False)
+    outline = world.outline & ~shipped_mask
+    assert np.array_equal(result[outline], world.rgb[outline])
+
+
+def test_a_blob_of_art_in_the_ring_keeps_every_pixel_of_the_source() -> None:
+    """**AC-4 (a)**: every pixel of the blob is the source's; and (C-9) the
+    page is cleaned exactly as shipped."""
+    world = own.ac4a()
+    _mask, result, _fake = _cleaned(world)
+
+    changed = int(np.any(result[world.control] != world.rgb[world.control], axis=-1).sum())
+    assert changed == 0, f"{changed} of the art blob's {int(world.control.sum())} px changed"
+    _assert_cleaned_as_shipped(world, "an untouched blob of art in the ring")
+
+
+def test_a_shape_larger_than_a_glyph_the_mask_touches_leaves_the_clean_as_shipped() -> None:
+    """**AC-4 (b)**: the mask and the cleaned page are exactly as shipped."""
+    _assert_cleaned_as_shipped(own.ac4b(), "a large shape the mask touches")
+
+
+def test_a_column_and_ruby_on_screentone_leave_the_clean_as_shipped() -> None:
+    """**AC-5**: the model is called, and no tone pixel outside the shipped
+    mask changes."""
+    _assert_cleaned_as_shipped(own.ac5(), "screentone")
+
+
+def test_a_ruby_the_shipped_mask_does_not_reach_keeps_every_pixel_of_the_source() -> None:
+    """**AC-10's second control**: the mask and the cleaned page are exactly as
+    shipped, and every pixel of the unreached ruby is the source's."""
+    world = own.ac10_unreached()
+    mask, result, _fake = _cleaned(world)
+
+    assert int((mask & world.control).sum()) == 0, "a ruby pixel the mask never reached is erased"
+    changed = int(np.any(result[world.control] != world.rgb[world.control], axis=-1).sum())
+    assert changed == 0, f"{changed} of the unreached ruby's {int(world.control.sum())} px changed"
+    _assert_cleaned_as_shipped(world, "a ruby the shipped mask does not reach")
+
+
+# -- AC-6: with the rule off, the clean is the shipped clean -------------------------
+
+
+@pytest.mark.parametrize("name", sorted(own.WORLDS))
+def test_with_the_rule_off_the_page_is_cleaned_over_the_hand_built_shipped_mask(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-6**: with `OWN_GLYPH_MAX_SPREAD = -1` (a constant that must exist),
+    cleaning is `clean_page` over the shipped mask built by hand, byte for byte
+    and call for call, on every page of these criteria."""
+    world = own.WORLDS[name]()
+    assert hasattr(mask_module, "OWN_GLYPH_MAX_SPREAD"), (
+        "mangatl.clean.mask.OWN_GLYPH_MAX_SPREAD does not exist: MT-188 C-1's off switch"
+    )
+    monkeypatch.setattr(mask_module, "OWN_GLYPH_MAX_SPREAD", -1)
+    expected_fake = FakeInpaintSession("constant")
+    expected = clean_page(world.rgb, world.shipped, expected_fake)
+
+    mask, result, fake = _cleaned(world)
+
+    assert np.array_equal(mask, world.shipped), own.differs(mask, world.shipped)
+    assert fake.hole_counts() == expected_fake.hole_counts()
+    assert np.array_equal(result, expected)
