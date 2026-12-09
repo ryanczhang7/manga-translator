@@ -706,6 +706,23 @@ def test_a_word_wider_than_the_balloon_breaks_instead_of_overflowing(faces: Face
     assert block.size_px == 21.0
 
 
+def test_an_overflowing_word_breaks_even_where_the_broken_block_fits_only_below_16_px(
+    faces: Faces,
+) -> None:
+    # R-4 (W-1): an overflowing unbroken block (U = 14) may be replaced at any size
+    # down to the minimum, not only from min_broken_size(14) = 16 up. This one fits
+    # broken at 15 px and at no larger size.
+    polygon = ellipse(70, 291)
+    before = unbroken("Understand?", polygon, faces)
+    assert (before.overflowed, before.size_px) == (True, 14.0)  # control
+    assert fit.min_broken_size(before.size_px) == 16.0  # fixture check: 15 is below it
+
+    block = typeset("Understand?", polygon, faces)
+
+    assert block.overflowed is False, "overflowed: the escape stopped at min_broken_size"
+    assert (line_texts(block), block.size_px) == (["Under-", "stand?"], 15.0)
+
+
 @pytest.mark.parametrize(
     ("text", "size"), [("Mumble", (46, 104)), ("Strength!", (60, 200))], ids=["Mumble", "Strength"]
 )
@@ -732,6 +749,28 @@ def test_empty_text_with_word_breaks_sets_no_lines_at_the_maximum_size(
 ) -> None:
     block = typeset(text, ellipse(150, 300), faces, word_breaks=True)
     assert block == TypesetBlock(lines=(), size_px=fit.MAX_SIZE_PX, overflowed=False, text="")
+
+
+def test_a_no_break_space_ends_a_word_so_each_word_breaks_at_its_own_point(
+    faces: Faces,
+) -> None:
+    # R-5 (C-5): U+00A0 is never a line break, but it does end a word, so the two
+    # words either side of it each take their own break point.
+    nbsp = chr(0x00A0)
+    text = f"Unexpected{nbsp}unexpected"
+    polygon = ellipse(150, 300)
+    before = unbroken(text, polygon, faces)
+    assert (before.overflowed, line_texts(before)) == (True, [text])  # control
+
+    block = typeset(text, polygon, faces)
+
+    assert block.overflowed is False, "overflowed: the no-break space did not end a word"
+    assert (line_texts(block), block.size_px) == (
+        ["Unex-", f"pected{nbsp}un-", "expected"],
+        21.0,
+    )
+    assert break_offsets(block) == [4, 13]
+    assert block.text == text
 
 
 def test_a_balloon_with_an_empty_fitting_area_overflows_unbroken(faces: Faces) -> None:
