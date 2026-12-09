@@ -22,9 +22,25 @@ and the raw union holds one of its ink pixels in its first line and one in its
 last (rows when the box is at least as tall as it is wide, columns otherwise; no
 tolerance). `DASH_MAX_WIDTH_PX = 0` switches this off.
 
+**And over the glyphs the shipped mask cuts, where only paper is left around
+them** (MT-188 C-2). Candidates are read from the *shipped* mask - the dilation
+of the union and the growth above - not from the raw union: a glyph-sized ink
+component with a pixel in it, under the raw union or only under its dilation,
+that the growth above did not take whole. The union, the growth and every
+candidate are dilated into a tentative mask, and each component of it that
+holds a pixel outside the shipped mask is added whole when its ring
+(`OWN_GLYPH_RING_PX`, minus the tentative mask) is paper-flat - every pixel at
+least `OWN_GLYPH_PAPER_GREY`, spread at most `OWN_GLYPH_MAX_SPREAD` - and at
+least one shipped component inside it is not paper-flat against the shipped
+mask. Otherwise its part of the mask is the shipped one, bit for bit. Growth
+happens once. `OWN_GLYPH_MAX_SPREAD = -1` switches this off.
+
 Whether a component is a glyph depends on the page alone, so the glyph growth
 distributes over union, as the dilation does. Whether a dash is added depends on
-the union (MT-168 C-3), so `erase_mask(A + B, size, page)` contains
+the union (MT-168 C-3), and so does whether MT-188's clause takes a component:
+another region's mask can put ink into a ring that was paper for one region
+alone. So `erase_mask(A + B, size, page)` need **not** contain
+`erase_mask(A, size, page)` in general; with MT-188's clause off it contains
 `erase_mask(A, size, page) | erase_mask(B, size, page)`, with equality whenever
 no long thin component has its two ends covered by different operands.
 """
@@ -49,6 +65,9 @@ __all__ = [
     "GLYPH_PAPER_RING_FRACTION",
     "GLYPH_RING_PX",
     "MASK_DILATION_PX",
+    "OWN_GLYPH_MAX_SPREAD",
+    "OWN_GLYPH_PAPER_GREY",
+    "OWN_GLYPH_RING_PX",
     "erase_mask",
     "source_grey",
 ]
@@ -106,6 +125,18 @@ GLYPH_PAPER_RING_FRACTION: float = 0.84
 #: the clause off.
 DASH_MAX_WIDTH_PX: int = 8
 
+#: MT-188 C-3: radius of the ring read around a tentative mask component. It is
+#: `inpaint.FLAT_RING_PX` on purpose: a growth is worth keeping only if the
+#: inpainter's own ring at that radius is then flat (pinned by a test there;
+#: this module does not import `inpaint`).
+OWN_GLYPH_RING_PX: int = 4
+#: MT-188 C-3: the largest max-minus-min of that ring, in grey levels, still
+#: paper; `inpaint.FLAT_MAX_SPREAD` on purpose. -1 switches the clause off.
+OWN_GLYPH_MAX_SPREAD: int = 8
+#: MT-188 C-3: the darkest grey a pixel of that ring may have (`GLYPH_PAPER_GREY`'s
+#: value, its own constant so the clause can be loosened without moving MT-152).
+OWN_GLYPH_PAPER_GREY: int = 225
+
 
 def source_grey(rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
     """The decoded `(H, W, 3)` RGB source as the `(H, W)` grey `erase_mask` reads.
@@ -125,7 +156,8 @@ def erase_mask(
 
     With `page` (`source_grey` of the source scan) the union of masks is first
     grown over every glyph it touches (MT-152 C-3) and every dash it covers at
-    both ends (MT-168 C-2); without it, it is not.
+    both ends (MT-168 C-2), and then over the glyphs the shipped mask cuts where
+    only flat paper stands around them (MT-188 C-2); without it, it is not.
 
     Raises `ValueError` naming the region's index if a decoded mask is not
     page-sized, and, before any mask is decoded, if `page` is not a
@@ -151,9 +183,12 @@ def erase_mask(
                 f" the page is {width}x{height}"
             )
         union |= decoded
-    grown = union if page is None else union | _glyphs_touched(union, page)
-    # Read at call time, never bound at import: tests pin the disk per radius.
-    return _dilated(grown, MASK_DILATION_PX)
+    if page is None:
+        # Read at call time, never bound at import: tests pin the disk per radius.
+        return _dilated(union, MASK_DILATION_PX)
+    glyphs = _glyphs_touched(union, page)
+    shipped = _dilated(union | glyphs, MASK_DILATION_PX)
+    return _own_glyphs_taken(union, glyphs, shipped, page)
 
 
 def _dilated(mask: NDArray[np.bool_], radius: int) -> NDArray[np.bool_]:
@@ -201,6 +236,83 @@ def _glyphs_touched(union: NDArray[np.bool_], page: NDArray[np.uint8]) -> NDArra
         if paper_count / ring_count >= fraction:
             grown[y0:y1, x0:x1] |= component
     return grown
+
+
+def _own_glyphs_taken(
+    union: NDArray[np.bool_],
+    glyphs: NDArray[np.bool_],
+    shipped: NDArray[np.bool_],
+    page: NDArray[np.uint8],
+) -> NDArray[np.bool_]:
+    """`shipped` - `union | glyphs` (the raw union and MT-152's and MT-168's
+    growth), dilated - united with every component of the tentative mask that
+    MT-188 C-2 takes: grown over the glyph-sized ink the shipped mask cuts, kept
+    only where nothing but flat paper then stands around it and a shipped
+    component inside it was not already flat."""
+    # Every limit read at call time, never bound at import (C-1).
+    max_side = GLYPH_MAX_SIDE_PX
+    ink = (page <= GLYPH_INK_GREY).astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    # Step 1: glyph-sized ink with a pixel in the shipped mask, not in the
+    # shipped growth (which takes a component whole or not at all).
+    reached = np.unique(labels[shipped & (ink != 0)])
+    grown_whole = np.unique(labels[glyphs])
+    candidates = [
+        int(label)
+        for label in np.setdiff1d(reached, grown_whole)
+        if stats[label, 2] <= max_side and stats[label, 3] <= max_side
+    ]
+    if not candidates:
+        return shipped
+    # Step 2: the tentative mask.
+    tentative = _dilated(union | glyphs | np.isin(labels, candidates), MASK_DILATION_PX)
+    # Step 4: each component of it that holds a pixel outside the shipped mask.
+    labels_t, stats_t = _components(tentative)
+    labels_s, stats_s = _components(shipped)
+    result = shipped.copy()
+    for label in np.unique(labels_t[tentative & ~shipped]):
+        if not _paper_flat(labels_t, int(label), stats_t, tentative, page):
+            continue
+        # Every component of the shipped mask lies inside exactly one of these.
+        left, top, box_w, box_h = (int(v) for v in stats_t[label, :4])
+        box = slice(top, top + box_h), slice(left, left + box_w)
+        component = labels_t[box] == label
+        inside = np.unique(labels_s[box][component & shipped[box]])
+        if any(not _paper_flat(labels_s, int(inner), stats_s, shipped, page) for inner in inside):
+            result[box] |= component
+    return result
+
+
+def _components(mask: NDArray[np.bool_]) -> tuple[NDArray[np.int32], NDArray[np.int32]]:
+    """The 8-connected components of `mask`: labels, and per label its stats."""
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    return np.asarray(labels, dtype=np.int32), np.asarray(stats, dtype=np.int32)
+
+
+def _paper_flat(
+    labels: NDArray[np.int32],
+    label: int,
+    stats: NDArray[np.int32],
+    mask: NDArray[np.bool_],
+    page: NDArray[np.uint8],
+) -> bool:
+    """Whether component `label` of `labels` is paper-flat against `mask`
+    (MT-188 C-2 step 3): its ring - the component dilated by `OWN_GLYPH_RING_PX`,
+    minus every pixel of `mask`, clipped to the page - is not empty, every pixel
+    of it is at least `OWN_GLYPH_PAPER_GREY`, and its spread is at most
+    `OWN_GLYPH_MAX_SPREAD`. Equal to either limit passes."""
+    ring_px = OWN_GLYPH_RING_PX
+    left, top, box_w, box_h = (int(v) for v in stats[label, :4])
+    height, width = page.shape
+    y0, y1 = max(top - ring_px, 0), min(top + box_h + ring_px, height)
+    x0, x1 = max(left - ring_px, 0), min(left + box_w + ring_px, width)
+    component = labels[y0:y1, x0:x1] == label
+    ring = _dilated(component, ring_px) & ~mask[y0:y1, x0:x1]
+    values = page[y0:y1, x0:x1][ring]
+    if values.size == 0:
+        return False
+    low, high = int(values.min()), int(values.max())
+    return low >= OWN_GLYPH_PAPER_GREY and high - low <= OWN_GLYPH_MAX_SPREAD
 
 
 def _covered_at_both_ends(covered: NDArray[np.bool_]) -> bool:
