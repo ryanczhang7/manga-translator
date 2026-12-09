@@ -3,11 +3,16 @@
 MT-020 C-5 and C-6. Every number is a design token (PO-3); `tests/core/
 test_typeset_fit.py` pins each against `mangatl.ui.tokens_gen.TOKENS`, which
 this package may not import.
+
+MT-187 C-4 (`typeset-font.md` §7.1): a word may break, with a drawn hyphen, at
+the points `wordbreak.break_points` lists, and only where that sets the block at
+least `HYPHENATE_MIN_GAIN` times larger or ends an overflow. `word_breaks=False`
+is the block as it was before (the *unbroken* block).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,12 +23,20 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from mangatl.typeset.font import Faces
 from mangatl.typeset.markup import Run, parse_emphasis
 from mangatl.typeset.measure import measure_run
+from mangatl.typeset.wordbreak import HYPHENATE, break_points
 
 MIN_SIZE_PX: float = 14.0  # == TOKENS["typeset.size-min"]
 MAX_SIZE_PX: float = 42.0  # == TOKENS["typeset.size-max"]
 SIZE_STEP_PX: float = 1.0  # == TOKENS["typeset.size-step"]
 LINE_HEIGHT_RATIO: float = 1.08  # == TOKENS["typeset.line-height"]
 FIT_INSET_RATIO: float = 0.12  # == TOKENS["typeset.padding-ratio"]
+HYPHENATE_MIN_GAIN: float = 1.10  # == float(TOKENS["typeset.hyphenate-min-gain"]) ("1.1")
+HYPHENATE_MAX_CONSECUTIVE: int = 2  # == TOKENS["typeset.hyphenate-max-consecutive"]
+
+#: W-4: a line that starts and ends at an inserted break holds at least this many
+#: characters (all letters, since both breaks are between letters).
+_MIN_FRAGMENT = 2
+_HYPHEN = "-"  # U+002D, the drawn hyphen (W-6)
 
 #: `line_widths` bisects the half-width `h` until the bracket is this narrow and
 #: keeps the low end, so a width is never generous and is at most 0.01 px short
@@ -44,6 +57,8 @@ class PlacedGlyph:
     baseline_y: float
     advance: float
     ink: tuple[float, float, float, float] | None
+    #: A hyphen the typesetter drew at a word break (MT-187 C-4); never in the text.
+    inserted: bool = False
 
 
 @dataclass(frozen=True)
@@ -146,6 +161,33 @@ def _opportunities(text: str) -> list[tuple[int, int]]:
     return out
 
 
+def _inserted(text: str) -> list[int]:
+    """MT-187: offsets in normalised text where a word may break with a drawn hyphen.
+
+    Words are split at U+0020 and U+00A0; each word's `break_points` are offsets
+    into it. A break at ``p`` ends a line after ``text[p - 1]`` and starts the
+    next at ``text[p]``, consuming nothing.
+    """
+    out: list[int] = []
+    start = 0
+    for i in range(len(text) + 1):
+        if i == len(text) or text[i] in (" ", NO_BREAK_SPACE):
+            out.extend(start + p for p in break_points(text[start:i]))
+            start = i + 1
+    return out
+
+
+def _hyphen_advances(
+    chars: Sequence[tuple[str, Style]], faces: Faces, size_px: float
+) -> dict[int, float]:
+    """Each inserted break -> the advance of U+002D in the face of the letter before it."""
+    text = "".join(c for c, _ in chars)
+    return {
+        p: measure_run(_HYPHEN, faces[Run(_HYPHEN, *chars[p - 1][1]).face_key], size_px).advance
+        for p in _inserted(text)
+    }
+
+
 def _to_runs(chars: Sequence[tuple[str, Style]]) -> list[Run]:
     runs: list[Run] = []
     for c, (italic, bold) in chars:
@@ -158,8 +200,14 @@ def _to_runs(chars: Sequence[tuple[str, Style]]) -> list[Run]:
 
 @dataclass(frozen=True)
 class _Split:
+    hyphens: int  # lines ending at an inserted break
     cost: float
     segments: tuple[tuple[int, int], ...]  # (start, end) per line
+    marks: tuple[bool, ...]  # per line: ends at an inserted break (draw a hyphen)
+
+
+#: hyphens, cost, break positions (the ordering, W-7), then segments and marks.
+_Prefix = tuple[int, float, tuple[int, ...], tuple[tuple[int, int], ...], tuple[bool, ...]]
 
 
 def _best_split(
@@ -168,6 +216,7 @@ def _best_split(
     widths: Sequence[float],
     *,
     allow_wide_words: bool = False,
+    inserted: Mapping[int, float] | None = None,
 ) -> _Split | None:
     """C-5's least-cost feasible split into exactly ``len(widths)`` lines.
 
@@ -176,11 +225,23 @@ def _best_split(
     which a prefix DP preserves: two prefixes ending at the same breakpoint
     share every possible suffix. ``allow_wide_words`` admits a line holding a
     single unbreakable piece whatever its advance (C-6, the overflow layout).
+
+    MT-187 C-4: ``inserted`` maps each inserted break (a character offset) to
+    the advance of the hyphen drawn there, which counts in its line. Splits are
+    ordered by (inserted hyphens, cost, break positions). A line between two
+    inserted breaks holds at least `_MIN_FRAGMENT` characters, and at most
+    `HYPHENATE_MAX_CONSECUTIVE` lines in a row end at one, so the DP's state is
+    (breakpoint, hyphen-ended lines in a row): only prefixes in the same state
+    share every possible suffix.
     """
+    hyphen = inserted or {}
     text = "".join(c for c, _ in chars)
-    ops = _opportunities(text)
-    starts = [0, *(nxt for _, nxt in ops)]
-    ends = [0, *(end for end, _ in ops), len(text)]
+    ops = sorted(
+        [(end, nxt, False) for end, nxt in _opportunities(text)] + [(p, p, True) for p in hyphen]
+    )
+    starts = [0, *(nxt for _, nxt, _ in ops)]
+    ends = [0, *(end for end, _, _ in ops), len(text)]
+    marked = [False, *(mark for _, _, mark in ops), False]
     last = len(ops) + 1
     # cum[j][m] = advance of the m characters from starts[j], summed left to right.
     cum: list[list[float]] = []
@@ -190,33 +251,44 @@ def _best_split(
             acc.append(acc[-1] + a)
         cum.append(acc)
 
-    best: dict[int, tuple[float, tuple[int, ...], tuple[tuple[int, int], ...]]] = {0: (0.0, (), ())}
+    best: dict[tuple[int, int], _Prefix] = {(0, 0): (0, 0.0, (), (), ())}
     for line, width in enumerate(widths):
         final = line == len(widths) - 1
         targets = [last] if final else range(1, last)
-        nxt: dict[int, tuple[float, tuple[int, ...], tuple[tuple[int, int], ...]]] = {}
+        nxt: dict[tuple[int, int], _Prefix] = {}
         for k in targets:
-            for j, (cost, positions, segments) in best.items():
+            for (j, run), (hyphens, cost, positions, segments, marks) in best.items():
                 if j >= k:
                     continue
                 start, end = starts[j], ends[k]
                 advance = cum[j][end - start]
+                run_k = 0
+                if marked[k]:
+                    advance += hyphen[end]
+                    run_k = run + 1
+                    if run_k > HYPHENATE_MAX_CONSECUTIVE or (
+                        marked[j] and end - start < _MIN_FRAGMENT
+                    ):
+                        continue
                 # end == start only for empty text, which has no split: a line is
                 # never empty (C-5, amended in RED).
                 if end <= start or (advance > width and not (allow_wide_words and k == j + 1)):
                     continue
                 candidate = (
+                    hyphens + marked[k],
                     cost + (width - advance) ** 2,
                     positions if final else (*positions, end),
                     (*segments, (start, end)),
+                    (*marks, marked[k]),
                 )
-                if k not in nxt or candidate[:2] < nxt[k][:2]:
-                    nxt[k] = candidate
+                state = (k, run_k)
+                if state not in nxt or candidate[:3] < nxt[state][:3]:
+                    nxt[state] = candidate
         best = nxt
-    if last not in best:
+    if (last, 0) not in best:
         return None
-    cost, _, segments = best[last]
-    return _Split(cost, segments)
+    hyphens, cost, _, segments, marks = best[(last, 0)]
+    return _Split(hyphens, cost, segments, marks)
 
 
 def _advances(chars: Sequence[tuple[str, Style]], faces: Faces, size_px: float) -> list[float]:
@@ -224,14 +296,27 @@ def _advances(chars: Sequence[tuple[str, Style]], faces: Faces, size_px: float) 
 
 
 def break_lines(
-    runs: Sequence[Run], widths: Sequence[float], faces: Faces, size_px: float
+    runs: Sequence[Run],
+    widths: Sequence[float],
+    faces: Faces,
+    size_px: float,
+    *,
+    word_breaks: bool = False,
 ) -> list[list[Run]] | None:
-    """The least-cost feasible split of normalised ``runs`` into ``len(widths)`` lines."""
+    """The least-cost feasible split of normalised ``runs`` into ``len(widths)`` lines.
+
+    With ``word_breaks`` a word may also break at its `break_points`, and the
+    drawn hyphen is appended to its line's last run, in that run's style.
+    """
     chars = [(c, (run.italic, run.bold)) for run in runs for c in run.text]
-    split = _best_split(chars, _advances(chars, faces, size_px), widths)
+    hyphens = _hyphen_advances(chars, faces, size_px) if word_breaks else None
+    split = _best_split(chars, _advances(chars, faces, size_px), widths, inserted=hyphens)
     if split is None:
         return None
-    return [_to_runs(chars[s:e]) for s, e in split.segments]
+    return [
+        _to_runs([*chars[s:e], *([(_HYPHEN, chars[e - 1][1])] if mark else [])])
+        for (s, e), mark in zip(split.segments, split.marks, strict=True)
+    ]
 
 
 # --- layout ------------------------------------------------------------------------------
@@ -239,34 +324,39 @@ def break_lines(
 
 def _place(
     chars: Sequence[tuple[str, Style]],
-    segments: Sequence[tuple[int, int]],
+    split: _Split,
     centre: tuple[float, float],
     faces: Faces,
     size_px: float,
 ) -> tuple[Line, ...]:
     cx, cy = centre
     a = size_px * LINE_HEIGHT_RATIO
-    top = _top(cy, size_px, len(segments))
+    top = _top(cy, size_px, len(split.segments))
     regular = faces["regular"]
     lift = (regular.ascender + regular.descender) / 2 * (size_px / regular.units_per_em)
     lines: list[Line] = []
-    for i, (start, end) in enumerate(segments):
+    for i, ((start, end), mark) in enumerate(zip(split.segments, split.marks, strict=True)):
         line_top = top + i * a
         baseline = line_top + a / 2 + lift
+        # A line ending at an inserted break gains a drawn hyphen, in the face of
+        # the letter before it (W-6).
+        shown = [(c, style, False) for c, style in chars[start:end]]
+        if mark:
+            shown.append((_HYPHEN, chars[end - 1][1], True))
         measured = []
-        for c, style in chars[start:end]:
+        for c, style, drawn in shown:
             face = faces[Run(c, *style).face_key]
-            measured.append((c, face.path, measure_run(c, face, size_px)))
-        advance = sum(m.advance for _, _, m in measured)
+            measured.append((c, face.path, measure_run(c, face, size_px), drawn))
+        advance = sum(m.advance for _, _, m, _ in measured)
         left = cx - advance / 2
         pen = left
         glyphs: list[PlacedGlyph] = []
-        for c, path, m in measured:
+        for c, path, m, drawn in measured:
             ink = None
             if m.ink is not None:
                 x0, y0, x1, y1 = m.ink
                 ink = (x0 + pen, y0 + baseline, x1 + pen, y1 + baseline)
-            glyphs.append(PlacedGlyph(c, path, size_px, pen, baseline, m.advance, ink))
+            glyphs.append(PlacedGlyph(c, path, size_px, pen, baseline, m.advance, ink, drawn))
             pen += m.advance
         lines.append(Line(tuple(glyphs), advance, left, line_top, a))
     return tuple(lines)
@@ -284,25 +374,33 @@ def _prepare(
     return chars, _advances(chars, faces, size_px)
 
 
-def layout_at(text: str, polygon: Polygon, faces: Faces, size_px: float) -> TypesetBlock | None:
-    """The block at ``size_px`` with every glyph's ink inside the fitting area, or None."""
+def layout_at(
+    text: str, polygon: Polygon, faces: Faces, size_px: float, *, word_breaks: bool = False
+) -> TypesetBlock | None:
+    """The block at ``size_px`` with every glyph's ink inside the fitting area, or None.
+
+    With ``word_breaks`` a word may break at its `break_points` (MT-187 C-4); the
+    candidates, one per line count, are tried in order of (inserted hyphens,
+    cost, line count).
+    """
     chars, advances = _prepare(text, faces, size_px)
     normalised = "".join(c for c, _ in chars)
     area = fitting_area(polygon)
     if area.is_empty:
         return None
+    hyphens = _hyphen_advances(chars, faces, size_px) if word_breaks else {}
     centre = _centre(area.bounds)
     height = area.bounds[3] - area.bounds[1]
-    pieces = len(_opportunities(normalised)) + 1
-    candidates: list[tuple[float, int, _Split]] = []
+    pieces = len(_opportunities(normalised)) + len(hyphens) + 1
+    candidates: list[tuple[int, float, int, _Split]] = []
     n = 1
     while n <= pieces and n * size_px * LINE_HEIGHT_RATIO <= height:
-        split = _best_split(chars, advances, line_widths(area, size_px, n))
+        split = _best_split(chars, advances, line_widths(area, size_px, n), inserted=hyphens)
         if split is not None:
-            candidates.append((split.cost, n, split))
+            candidates.append((split.hyphens, split.cost, n, split))
         n += 1
-    for _, _, split in sorted(candidates, key=lambda c: (c[0], c[1])):
-        lines = _place(chars, split.segments, centre, faces, size_px)
+    for _, _, _, split in sorted(candidates, key=lambda c: (c[0], c[1], c[2])):
+        lines = _place(chars, split, centre, faces, size_px)
         if _inside(area, lines):
             return TypesetBlock(lines, size_px, False, normalised)
     return None
@@ -313,8 +411,17 @@ def _sizes() -> list[float]:
     return [MAX_SIZE_PX - i * SIZE_STEP_PX for i in range(steps + 1)]
 
 
-def typeset(text: str, polygon: Polygon, faces: Faces) -> TypesetBlock:
-    """The largest size on the grid at which ``text`` fits; else overflow at the minimum."""
+def min_broken_size(unbroken_px: float) -> float | None:
+    """W-1: the smallest grid size above ``unbroken_px`` and at least
+    `HYPHENATE_MIN_GAIN` times it, or None when the grid has none."""
+    for size in reversed(_sizes()):
+        if size > unbroken_px and size >= unbroken_px * HYPHENATE_MIN_GAIN:
+            return size
+    return None
+
+
+def _typeset_unbroken(text: str, polygon: Polygon, faces: Faces) -> TypesetBlock:
+    """The block with no word broken: the largest size that fits, else overflow."""
     chars, advances = _prepare(text, faces, MIN_SIZE_PX)
     if not chars:
         return TypesetBlock((), MAX_SIZE_PX, False, "")
@@ -328,7 +435,35 @@ def typeset(text: str, polygon: Polygon, faces: Faces) -> TypesetBlock:
     n = 1
     split = None
     while split is None:
+        # Never given word breaks: the overflow block breaks no word (W-8).
         split = _best_split(chars, advances, [width] * n, allow_wide_words=True)
         n += 1
-    lines = _place(chars, split.segments, _centre(bounds), faces, MIN_SIZE_PX)
+    lines = _place(chars, split, _centre(bounds), faces, MIN_SIZE_PX)
     return TypesetBlock(lines, MIN_SIZE_PX, True, "".join(c for c, _ in chars))
+
+
+def typeset(
+    text: str, polygon: Polygon, faces: Faces, *, word_breaks: bool = HYPHENATE
+) -> TypesetBlock:
+    """The largest size on the grid at which ``text`` fits; else overflow at the minimum.
+
+    ``word_breaks=False`` is the unbroken block. With ``word_breaks`` (the
+    default, `wordbreak.HYPHENATE`), W-1: a block with a broken word replaces
+    the unbroken one only when the unbroken one overflows, or when it fits at
+    `min_broken_size` of the unbroken size or larger; it is then the one at the
+    largest size at which any fits.
+    """
+    unbroken = _typeset_unbroken(text, polygon, faces)
+    if not word_breaks or not unbroken.lines:
+        return unbroken
+    floor = MIN_SIZE_PX if unbroken.overflowed else min_broken_size(unbroken.size_px)
+    # No word with a break point: no broken block exists at any size.
+    if floor is None or not _inserted(unbroken.text):
+        return unbroken
+    for size in _sizes():
+        if size < floor:
+            break
+        block = layout_at(text, polygon, faces, size, word_breaks=True)
+        if block is not None:
+            return block
+    return unbroken

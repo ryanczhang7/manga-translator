@@ -224,8 +224,15 @@ def bubbles(set_lines: tuple[_Set, ...]) -> tuple[_Set, ...]:
 
 
 def _layout(
-    lines: Sequence[_Set], faces: Faces, where: Callable[[_Set], Sequence[tuple[int, int]]]
+    lines: Sequence[_Set],
+    faces: Faces,
+    where: Callable[[_Set], Sequence[tuple[int, int]]],
+    *,
+    unbroken: bool = False,
 ) -> tuple[TypesetBlock, ...]:
+    """`unbroken=True` sets every line with no word broken (MT-187 C-8, PO-4)."""
+    if unbroken:
+        return tuple(typeset(line.text, where(line), faces, word_breaks=False) for line in lines)
     return tuple(typeset(line.text, where(line), faces) for line in lines)
 
 
@@ -243,8 +250,12 @@ def fitted(bubbles: tuple[_Set, ...], faces: Faces) -> tuple[TypesetBlock, ...]:
 
 @pytest.fixture(scope="module")
 def today(bubbles: tuple[_Set, ...], faces: Faces) -> tuple[TypesetBlock, ...]:
-    """The control: the bubble lines set in the detector's column, as before MT-123."""
-    return _layout(bubbles, faces, lambda line: line.region.polygon)
+    """The control: the bubble lines set in the detector's column, as before MT-123.
+
+    Unbroken (MT-187 C-8): the control means "the old layout", and breaking words
+    fills the column more (016.jpg 0.137 against the 0.12 below, at planning).
+    """
+    return _layout(bubbles, faces, lambda line: line.region.polygon, unbroken=True)
 
 
 def _name(line: _Set) -> str:

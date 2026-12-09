@@ -60,7 +60,10 @@ DATA_NAMES = ("TOKENS", "HC_PALETTE_ROLE", "HC_OVERRIDE")
 # base-referenced unchanged because only the HC template references it.
 # MT-133 RED: the base template references `border-width.bar` (42 -> 43); orphans
 # unchanged - the HC template already referenced it.
-TOKEN_COUNT = 127
+# MT-187 RED: six `typeset.hyphenate-*` tokens join `[typeset]` (127 -> 133, C-5),
+# none referenced by a template, so orphans 84 -> 90. Measured in RED by running
+# `generate` over a scratch copy of tokens.toml carrying C-5's seven lines.
+TOKEN_COUNT = 133
 COLOUR_TOKEN_COUNT = 40
 # MT-061 RED: the Lead Designer's components.md section 2 and section 5 rules in
 # theme.qss.in reference 14 more tokens (25 -> 39), so 13 fewer are orphans
@@ -73,7 +76,7 @@ COLOUR_TOKEN_COUNT = 40
 # 42 and 87 -> 84. Re-measured in RED: `load_tokens` plus the placeholder regex
 # over theme.qss.in and theme_hc.qss.in gives 39/87 today and 42/84 with D-1's
 # four rules appended (accent.base, focus.width, focus.ring already counted).
-ORPHAN_COUNT = 84
+ORPHAN_COUNT = 90
 BASE_REFERENCED_COUNT = 43
 
 PLACEHOLDER = re.compile(r"@\{([^}]+)\}")
@@ -513,7 +516,7 @@ def test_the_named_examples_carry_native_types(committed_tokens_gen: ModuleType)
     assert committed_tokens_gen.OVERLAY_DIM_OPACITY == 0.55
     assert type(committed_tokens_gen.SPACE_S2) is int
     assert committed_tokens_gen.SPACE_S2 == 8
-    assert committed_tokens_gen.TYPESET_HYPHENATE is False
+    assert committed_tokens_gen.TYPESET_HYPHENATE is True
 
 
 def test_tokens_is_keyed_by_every_dotted_name_in_source_order_with_text_values(

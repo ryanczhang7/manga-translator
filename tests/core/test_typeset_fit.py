@@ -22,6 +22,7 @@ The shapes:
 from __future__ import annotations
 
 import dataclasses
+import importlib
 import math
 import shutil
 from collections.abc import Sequence
@@ -164,8 +165,37 @@ def test_each_fitting_number_is_its_pinned_value_and_equals_its_design_token(
     assert float(TOKENS[token]) == value
 
 
-def test_the_typesetter_does_not_hyphenate_per_the_design_token() -> None:
-    assert TOKENS["typeset.hyphenate"] == "false"
+#: MT-187 C-5: (module, constant, pinned value, token, the token's text). The
+#: typesetter now hyphenates (typeset-font.md §7.1); this replaces MT-020's pin of
+#: `hyphenate = false`. The modules are imported inside the test so that this file
+#: still loads while `mangatl.typeset.wordbreak` does not exist.
+HYPHENATION_TOKENS: list[tuple[str, str, object, str, str]] = [
+    ("wordbreak", "HYPHENATE", True, "typeset.hyphenate", "true"),
+    ("wordbreak", "HYPHENATE_LANGUAGE", "en-US", "typeset.hyphenate-language", "en-US"),
+    ("wordbreak", "HYPHENATE_MIN_BEFORE", 2, "typeset.hyphenate-min-before", "2"),
+    ("wordbreak", "HYPHENATE_MIN_AFTER", 3, "typeset.hyphenate-min-after", "3"),
+    ("fit", "HYPHENATE_MIN_GAIN", 1.10, "typeset.hyphenate-min-gain", "1.1"),
+    ("fit", "HYPHENATE_MAX_CONSECUTIVE", 2, "typeset.hyphenate-max-consecutive", "2"),
+    ("wordbreak", "HYPHENATE_STRETCH_RUN", 3, "typeset.hyphenate-stretch-run", "3"),
+]
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "pinned", "token", "text"),
+    HYPHENATION_TOKENS,
+    ids=[row[3].removeprefix("typeset.") for row in HYPHENATION_TOKENS],
+)
+def test_the_typesetter_hyphenates_and_each_hyphenation_number_equals_its_design_token(
+    module: str, name: str, pinned: object, token: str, text: str
+) -> None:
+    value = getattr(importlib.import_module(f"mangatl.typeset.{module}"), name)
+    assert value == pinned
+    assert type(value) is type(pinned)
+    assert TOKENS[token] == text
+    if isinstance(pinned, bool):
+        assert (TOKENS[token] == "true") is value
+    elif isinstance(pinned, (int, float)):
+        assert type(pinned)(TOKENS[token]) == value
 
 
 # --- C-5: the fitting area ------------------------------------------------------------

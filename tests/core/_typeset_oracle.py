@@ -221,6 +221,130 @@ def min_lines_allowing_wide_words(text: str, width: float, adv: Adv) -> int:
     return count
 
 
+#: MT-187 C-4 / typeset-font.md §7.1 W-5, written out: at most this many lines in
+#: a row end in an inserted hyphen. Not read from `fit.HYPHENATE_MAX_CONSECUTIVE`.
+PINNED_MAX_CONSECUTIVE = 2
+
+#: MT-187 C-4 / W-4: a line that starts AND ends at an inserted opportunity holds
+#: at least this many characters ("at least two letters in every fragment").
+PINNED_MIN_FRAGMENT = 2
+
+#: (line_end, next_start, inserted). An inserted opportunity consumes nothing:
+#: both offsets are the break's character offset.
+Break = tuple[int, int, bool]
+
+
+def broken_splits(
+    text: str,
+    n: int,
+    inserted: Sequence[int],
+    *,
+    max_consecutive: int = PINNED_MAX_CONSECUTIVE,
+    min_fragment: int = PINNED_MIN_FRAGMENT,
+) -> list[tuple[tuple[int, ...], list[tuple[int, int]], list[bool]]]:
+    """MT-187 C-4: every split of `text` into exactly `n` non-empty lines.
+
+    The opportunities are C-5's (`opportunities`) plus an *inserted* one at each
+    character offset in `inserted`, which the TEST supplies - this oracle does
+    not read hyphenation patterns (C-6). Each item is (break positions,
+    [(start, end), ...], [ends at an inserted opportunity?, ...]). A split is
+    dropped when a line that starts and ends at an inserted opportunity holds
+    fewer than `min_fragment` characters, or when more than `max_consecutive`
+    lines in a row end at one.
+    """
+    breaks: list[Break] = sorted(
+        [(e, nx, False) for e, nx in opportunities(text)] + [(p, p, True) for p in inserted]
+    )
+    out = []
+    for chosen in itertools.combinations(breaks, n - 1):
+        segments: list[tuple[int, int]] = []
+        marks: list[bool] = []
+        start = 0
+        for end, nxt, mark in chosen:
+            segments.append((start, end))
+            marks.append(mark)
+            start = nxt
+        segments.append((start, len(text)))
+        marks.append(False)
+        if not all(e > s for s, e in segments):
+            continue
+        short = any(
+            marks[i] and marks[i - 1] and e - s < min_fragment
+            for i, (s, e) in enumerate(segments)
+            if i > 0
+        )
+        if short:
+            continue
+        run = longest = 0
+        for mark in marks:
+            run = run + 1 if mark else 0
+            longest = max(longest, run)
+        if longest > max_consecutive:
+            continue
+        out.append((tuple(end for end, _, _ in chosen), segments, marks))
+    return out
+
+
+def broken_optimum(
+    text: str,
+    widths: Sequence[float],
+    adv: Adv,
+    hyphen_adv: Callable[[int], float],
+    inserted: Sequence[int],
+    *,
+    hyphens_first: bool = True,
+    max_consecutive: int = PINNED_MAX_CONSECUTIVE,
+    min_fragment: int = PINNED_MIN_FRAGMENT,
+) -> list[str] | None:
+    """MT-187 C-4's chosen split into exactly `len(widths)` lines, by brute force.
+
+    A line ending at an inserted opportunity measures `adv(start, end)` plus
+    `hyphen_adv(end)` - the advance of U+002D in the face of the character
+    before `end` - and is returned with a `"-"` appended. Splits are ordered by
+    (inserted hyphens, C-5's cost, break positions). `hyphens_first=False` drops
+    the first term - the ordering W-7 rejects - so a fixture can show the term
+    changes the answer.
+    """
+    best: tuple[tuple[int, float, tuple[int, ...]], list[tuple[int, int]], list[bool]] | None = None
+    for positions, segments, marks in broken_splits(
+        text, len(widths), inserted, max_consecutive=max_consecutive, min_fragment=min_fragment
+    ):
+        advances = [
+            adv(s, e) + (hyphen_adv(e) if mark else 0.0)
+            for (s, e), mark in zip(segments, marks, strict=True)
+        ]
+        if any(a > w for a, w in zip(advances, widths, strict=True)):
+            continue
+        cost = sum((w - a) ** 2 for a, w in zip(advances, widths, strict=True))
+        key = (sum(marks) if hyphens_first else 0, cost, positions)
+        if best is None or key < best[0]:
+            best = (key, segments, marks)
+    if best is None:
+        return None
+    return [
+        text[s:e] + ("-" if mark else "") for (s, e), mark in zip(best[1], best[2], strict=True)
+    ]
+
+
+def join_glyph_lines(lines: Sequence[Sequence[tuple[str, bool]]]) -> str:
+    """MT-187 AC-6's join of a placed block, given (char, inserted) per glyph.
+
+    Inserted glyphs are dropped first. A line is joined to the next with `""`
+    when it ended at an inserted hyphen or after the text's own hyphen, and with
+    `" "` otherwise (it ended at a consumed space).
+    """
+    out = ""
+    for i, line in enumerate(lines):
+        kept = "".join(c for c, inserted in line if not inserted)
+        if i:
+            before = lines[i - 1]
+            ended_inserted = bool(before) and before[-1][1]
+            ended_hyphen = bool(before) and not before[-1][1] and before[-1][0] == "-"
+            out += "" if ended_inserted or ended_hyphen else " "
+        out += kept
+    return out
+
+
 def join_lines(lines: Sequence[str]) -> str:
     """C-6's join: `""` after a hyphen break, `" "` at a whitespace break.
 

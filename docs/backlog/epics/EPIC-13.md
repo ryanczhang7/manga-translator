@@ -246,6 +246,13 @@ On the development set, before and after the epic:
   question comes back to the user: p020 taken out of this line and named
   as a known miss, as p075's three balloons were on 2026-12-07.
 
+- *Added 2026-12-08 (the user, answering MT-187's Q-7: "Add it").* On the
+  development set, re-measured on the built code (MT-187 DV-4), fewer than
+  91 typeset blocks use half or less of their fitting height (91 is the
+  unbroken figure measured at MT-187's filing and planning), and the user
+  has looked at MT-187's ten-balloon sheet with the 1.00-versus-1.10 counts
+  beside it (MT-187 DV-5).
+
 **How the first two lines are read (the Lead PO's reading, 2026-11-25;
 confirmed by the user on 2026-11-25, after seeing MT-159's figures:
 "Confirm").** MT-159's audit applies this reading and states it beside its
@@ -347,8 +354,12 @@ it") that the review of the benchmark found not yet true:
   development set did not reproduce it.
 - **MT-187** - English fills a tall narrow balloon instead of shrinking to
   its longest word: a word may break, with a drawn hyphen, where that lets
-  the block be set larger. It reverses the design's "never break a word"
-  and waits on the user's answer (MT-187 Q-1, Q-2).
+  the block be set larger. It reverses the design's "never break a word",
+  which the user allowed on 2026-12-08 (MT-187 Q-1 "Yes, when it helps",
+  Q-2 "Proper hyphenation"); the rule is `typeset-font.md` §7.1. Planned
+  2026-12-08. No "Done when" line above reads a size: the user looks at a
+  sheet of the ten most changed development balloons before the PR (MT-187
+  DV-5), and whether this epic gains a line for it is MT-187's Q-7.
 
 After MT-186's audit (filed 2026-12-08,
 `docs/wiki/audits/MT-186-japanese-left-in-balloons.md`, follow-up FU-1; the

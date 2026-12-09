@@ -126,7 +126,13 @@ TYPESET_SIZE_MIN = 14
 TYPESET_SIZE_MAX = 42
 TYPESET_SIZE_STEP = 1
 TYPESET_PADDING_RATIO = 0.12
-TYPESET_HYPHENATE = False
+TYPESET_HYPHENATE = True
+TYPESET_HYPHENATE_LANGUAGE = "en-US"
+TYPESET_HYPHENATE_MIN_BEFORE = 2
+TYPESET_HYPHENATE_MIN_AFTER = 3
+TYPESET_HYPHENATE_MIN_GAIN = 1.1
+TYPESET_HYPHENATE_MAX_CONSECUTIVE = 2
+TYPESET_HYPHENATE_STRETCH_RUN = 3
 TYPESET_MAX_LINES = 0
 
 TOKENS: dict[str, str] = {
@@ -255,7 +261,13 @@ TOKENS: dict[str, str] = {
     "typeset.size-max": "42",
     "typeset.size-step": "1",
     "typeset.padding-ratio": "0.12",
-    "typeset.hyphenate": "false",
+    "typeset.hyphenate": "true",
+    "typeset.hyphenate-language": "en-US",
+    "typeset.hyphenate-min-before": "2",
+    "typeset.hyphenate-min-after": "3",
+    "typeset.hyphenate-min-gain": "1.1",
+    "typeset.hyphenate-max-consecutive": "2",
+    "typeset.hyphenate-stretch-run": "3",
     "typeset.max-lines": "0",
 }
 
