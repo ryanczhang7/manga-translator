@@ -2158,3 +2158,36 @@ def test_ink_five_pixels_from_the_enlarged_component_is_outside_its_4px_ring() -
     )
 
     _assert_taken_whole(world, "the ruby with ink five pixels from its component")
+
+
+# -- Diff review round 3 (R-7): each component's verdict is its own -----------------
+
+
+def test_a_component_off_flat_paper_keeps_the_shipped_mask_when_another_on_the_page_is_taken() -> (
+    None
+):
+    """**R-7, C-2 steps 4 and 5**: AC-1's page plus, outside the balloon, a
+    second mask whose dilation cuts a 6 x 6 dot, with an untouched blob of art
+    in that component's 4 px ring. AC-1's component is taken (the ruby); the
+    second is not on flat paper, so its part of the mask stays exactly as
+    shipped and the dot stays cut: the mask is exactly `dilate(union | ruby)`."""
+    world = own.ac1_apart_component_on_art()
+    dot, blob = own.rects(own.APART_DOT), own.rects(own.APART_BLOB)
+    assert int((dot & world.shipped).sum()) == 6, (
+        f"the fixture: the shipped mask holds {int((dot & world.shipped).sum())} of the dot's"
+        " 36 px, not its first column"
+    )
+    assert not bool((blob & own.dilate(world.shipped, 4)).any()), (
+        "the fixture: the shipped mask's own ring reaches the blob, not only the dot's growth"
+    )
+    assert not bool((blob & world.shipped).any()), "the fixture: the shipped mask touches the blob"
+    second = own.dilate(own.rects(own.APART_MASK) | dot)
+    assert bool((blob & own.dilate(second, 4) & ~second).any()), (
+        "the fixture: the blob is not in the second component's 4 px ring"
+    )
+    assert not bool((second & own.dilate(own.rects(own.AC1_MASK, *own.COLUMN, *own.RUBY))).any()), (
+        "the fixture: the second component joins AC-1's"
+    )
+    assert bool((dot & ~world.ruled).any()), "the fixture: `ruled` takes the dot whole"
+
+    _assert_taken_whole(world, "the ruby, beside a second component standing on art")

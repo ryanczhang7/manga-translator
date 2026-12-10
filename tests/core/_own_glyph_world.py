@@ -481,3 +481,34 @@ def ac1_block_past_the_ring() -> World:
     block = rects(RING_EDGE_BLOCK)
     grey[block] = BLACK
     return dataclasses.replace(world, name="ac1-block-past-the-ring", grey=grey, control=block)
+
+
+# -- Diff review round 3 (R-7) -------------------------------------------------------
+
+#: R-7's second mask: x 20..49, y 20..49, outside the balloon (whose outline
+#: starts at x 80). Its shipped component reaches x 51 on the dot's rows.
+APART_MASK: Rect = (20, 20, 50, 50)
+#: R-7's dot: 6 x 6 ink at x 51..56, y 30..35. The second mask's dilation cuts
+#: its first column (6 of 36 px); taken, its dilation reaches x 58.
+APART_DOT: Rect = (51, 30, 57, 36)
+#: R-7's art: an 8 x 12 blob at x 62..69, y 28..39 that no mask touches, four
+#: pixels from the dot's dilation, so in the 4 px ring of the second component.
+APART_BLOB: Rect = (62, 28, 70, 40)
+
+
+def ac1_apart_component_on_art() -> World:
+    """R-7: AC-1's page plus, outside the balloon, a second mask whose dilation
+    cuts a dot, with a blob of art in that component's ring. AC-1's component is
+    taken (the ruby); the second is not on flat paper and must stay as shipped,
+    the dot left cut."""
+    world = ac1()
+    grey = world.grey.copy()
+    art = rects(APART_DOT, APART_BLOB)
+    grey[art] = BLACK
+    return dataclasses.replace(
+        world,
+        name="ac1-apart-component-on-art",
+        grey=grey,
+        union=world.union | rects(APART_MASK),
+        control=art,
+    )
