@@ -49,6 +49,7 @@ from fractions import Fraction
 from io import BytesIO
 from typing import cast
 
+import _own_glyph_world as own
 import cv2
 import numpy as np
 import pytest
@@ -581,13 +582,20 @@ def test_a_glyph_whose_top_60_percent_is_masked_is_erased_whole_and_nothing_else
     )
 
 
-def test_a_glyph_is_touched_only_by_the_raw_mask_never_by_its_dilation(
+def test_with_the_rule_off_a_glyph_is_touched_only_by_the_raw_mask_never_by_its_dilation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """C-3 step 3: a glyph one paper row below the mask is inside the
     *dilated* mask's reach (r = 2) but overlaps no raw mask pixel, so it is not
-    grown into: only the dilation's own reach of it is in the result."""
+    grown into: only the dilation's own reach of it is in the result.
+
+    **MT-188 C-11** replaced MT-152's
+    `test_a_glyph_is_touched_only_by_the_raw_mask_never_by_its_dilation` with
+    this test and the next. This one keeps its assertions word for word under
+    MT-188's off switch (`OWN_GLYPH_MAX_SPREAD = -1`): MT-152's own growth
+    still reads the raw mask, never its dilation. Earned by MT-188's DV-5."""
     _glyph_constants(monkeypatch, dilation=2)
+    _own_glyph_rule_off(monkeypatch)
     page = _paper()
     near: Rect = (100, 69, 120, 90)  # row 68 is paper; the mask ends at row 67
     _ink(page, near)
@@ -599,6 +607,32 @@ def test_a_glyph_is_touched_only_by_the_raw_mask_never_by_its_dilation(
     assert bool((expected & _box(_PAGE, near)).any()), "the fixture: the dilation reaches it"
     assert np.array_equal(result, expected), _differs(result, expected)
     assert np.array_equal(result, erase_mask([_region(mask)], _PAGE))
+
+
+def test_with_the_rule_on_a_glyph_the_masks_dilation_cuts_on_paper_is_erased_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**MT-188 C-11, AC-6** - the reversal the user decided (Q-6, 2026-12-09,
+    "Yes, widen it"). The same page as the test above: the dilation cuts the
+    block and no raw mask pixel touches it, so MT-152's growth leaves it; but
+    with MT-188's rule on at its shipped values, nothing but paper stands
+    around the block once it is taken, so it is taken whole. The erase mask is
+    exactly `_dilate(mask | block, 2)`: the block whole, and nothing else."""
+    _glyph_constants(monkeypatch, dilation=2)
+    page = _paper()
+    near: Rect = (100, 69, 120, 90)  # row 68 is paper; the mask ends at row 67
+    _ink(page, near)
+    mask = _box(_PAGE, (97, 47, 123, 68))
+
+    result = _grown([_region(mask)], _PAGE, page)
+
+    block = _box(_PAGE, near)
+    assert bool((_dilate(mask, 2) & block).any()), "the fixture: the dilation reaches it"
+    assert not bool((mask & block).any()), "the fixture: no raw mask pixel touches it"
+    expected = _dilate(mask | block, 2)
+    assert np.array_equal(result, expected), (
+        f"the block one paper row under the mask is not taken whole: {_differs(result, expected)}"
+    )
 
 
 def test_a_glyph_is_not_grown_into_because_a_grown_glyph_reaches_it(
@@ -1788,3 +1822,372 @@ def test_a_thin_stroke_one_pixel_over_the_glyph_limit_is_added_only_when_both_en
     assert np.array_equal(both, expected), (
         f"both ends, {length} px long: {_differs(both, expected)}"
     )
+
+
+# == MT-188: a glyph the shipped mask cuts, on a balloon's flat paper, is taken whole
+#
+# The pages are C-5's, built in `_own_glyph_world` (shared with
+# `test_clean_inpaint.py` and `test_bake.py`): a 400 x 400 balloon on paper
+# with a column of glyph blocks, and per criterion the ruby, the two halves, an
+# outline through the mask, a blob of art, a large shape, tone, and a ruby the
+# mask's dilation alone cuts. "As shipped" is the same call with
+# `OWN_GLYPH_MAX_SPREAD = -1` (C-1, C-4), and that is an oracle only because
+# `test_with_the_rule_off_the_mask_is_the_hand_built_shipped_mask_on_every_page`
+# pins -1 against a mask built here by hand, never by production.
+#
+# **The constants.** Every test here runs at the SHIPPED `GLYPH_*` values and
+# `MASK_DILATION_PX` - C-5's fixtures were measured against them (the ruby's ring
+# fractions 0.810, 0.836, 0.836 under 0.84) - and never calls
+# `_glyph_constants`. The rule's three constants are read at their shipped values
+# (C-3: 4, 8, 225) unless a test sets the off switch.
+#
+# **Two switches, on purpose.** `_own_glyph_rule_off` is strict: it asserts the
+# constant exists before setting it, so AC-6's "off is as shipped" tests and C-11's
+# rule-off test cannot pass by setting a name production never reads. The shipped
+# control inside each AC test uses `_as_shipped`, which sets it with
+# `raising=False`: before GREEN that is the shipped code itself, so each AC test
+# reaches its own assertion in RED instead of stopping at the missing name.
+
+
+def _own_glyph_rule_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MT-188 C-1's off switch, `OWN_GLYPH_MAX_SPREAD = -1`, on a constant that
+    must exist: a switch set on a name production never reads switches nothing."""
+    assert hasattr(mask_module, "OWN_GLYPH_MAX_SPREAD"), (
+        "mangatl.clean.mask.OWN_GLYPH_MAX_SPREAD does not exist: MT-188 C-1's off switch"
+        " (-1 switches the rule off) is missing"
+    )
+    monkeypatch.setattr(mask_module, "OWN_GLYPH_MAX_SPREAD", -1)
+
+
+def _as_shipped(world: own.World) -> NDArray[np.bool_]:
+    """The erase mask with the rule switched off: `OWN_GLYPH_MAX_SPREAD = -1`,
+    set for this one call (`raising=False`, so before GREEN it is the shipped
+    code itself)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(mask_module, "OWN_GLYPH_MAX_SPREAD", -1, raising=False)
+        return _grown([own.region(world)], own.SIZE, world.grey)
+
+
+def _with_rule(world: own.World) -> NDArray[np.bool_]:
+    """The erase mask at the shipped constants: the rule on."""
+    return _grown([own.region(world)], own.SIZE, world.grey)
+
+
+def _assert_taken_whole(world: own.World, what: str) -> None:
+    """The shipped control first, on the same page - the mask cuts `world.cut`
+    and is the hand-built shipped mask - then the rule: exactly `ruled`."""
+    shipped = _as_shipped(world)
+    assert np.array_equal(shipped, world.shipped), (
+        f"the control, as shipped: {own.differs(shipped, world.shipped)}"
+    )
+    inside = int((world.cut & shipped).sum())
+    assert 0 < inside < int(world.cut.sum()), (
+        f"the control: the shipped mask holds {inside} of the {int(world.cut.sum())} px of"
+        f" {what}, so it does not cut it"
+    )
+
+    result = _with_rule(world)
+
+    assert np.array_equal(result, world.ruled), (
+        f"{what}, cut by the shipped mask on flat paper, is not taken whole and alone"
+        f" ({int((world.cut & ~result).sum())} of its {int(world.cut.sum())} px are"
+        f" outside the erase mask): {own.differs(result, world.ruled)}"
+    )
+
+
+def _assert_held_back(world: own.World, why: str) -> None:
+    """The rule on leaves the mask exactly as shipped: the hand-built mask and
+    the off switch's alike."""
+    result = _with_rule(world)
+
+    assert np.array_equal(result, world.shipped), f"{why}: {own.differs(result, world.shipped)}"
+    shipped = _as_shipped(world)
+    assert np.array_equal(result, shipped), f"{why}, against -1: {own.differs(result, shipped)}"
+
+
+# -- C-1, C-3, AC-6: the names ----------------------------------------------------
+
+
+def test_the_three_own_glyph_constants_are_exported_ints_at_their_planned_values() -> None:
+    """**C-1, C-3**: `OWN_GLYPH_RING_PX = 4`, `OWN_GLYPH_MAX_SPREAD = 8` and
+    `OWN_GLYPH_PAPER_GREY = 225` are defined, ints, and in `__all__`."""
+    planned = {"OWN_GLYPH_RING_PX": 4, "OWN_GLYPH_MAX_SPREAD": 8, "OWN_GLYPH_PAPER_GREY": 225}
+    exported = set(mask_module.__all__)
+    found = {name: getattr(mask_module, name, None) for name in planned}
+
+    missing = [name for name in planned if name not in exported or found[name] is None]
+    assert missing == [], f"mangatl.clean.mask does not define and export {missing}"
+    for name, value in found.items():
+        assert isinstance(value, int) and not isinstance(value, bool), f"{name} = {value!r}"
+    assert found == planned
+
+
+# -- AC-1, AC-2, AC-10: a glyph the shipped mask cuts on paper is taken whole --------
+
+
+def test_a_ruby_the_mask_cuts_beside_a_column_on_paper_is_taken_whole() -> None:
+    """**AC-1**: each ruby block fails MT-152's ring as shipped and is cut 4
+    columns in; with the rule the mask is `(mask | ruby)` dilated, exactly."""
+    _assert_taken_whole(own.ac1(), "the ruby")
+
+
+def test_a_last_glyph_in_two_halves_the_mask_cuts_is_taken_whole() -> None:
+    """**AC-2**: each half keeps the other out of MT-152's growth; with the rule
+    the mask is `(mask | both halves)` dilated, exactly."""
+    _assert_taken_whole(own.ac2(), "the last glyph's two halves")
+
+
+def test_a_ruby_only_the_masks_dilation_cuts_is_taken_whole() -> None:
+    """**AC-10**: no raw mask pixel touches the ruby (column 196 is paper) and
+    the dilation cuts each block; with the rule the mask is `(mask | ruby)`
+    dilated. A rule that reads candidates from the raw union passes AC-1 and
+    fails here (C-5)."""
+    world = own.ac10()
+    assert not bool((world.union & world.cut).any()), "the fixture: the raw mask touches the ruby"
+    assert int((world.shipped & world.cut).sum()) == 48, "the fixture: the dilation cuts 48 px"
+
+    _assert_taken_whole(world, "the ruby the dilation cuts")
+
+
+def test_the_same_ruby_with_an_outline_moved_clear_of_the_ring_is_taken_whole() -> None:
+    """**AC-3's control**: the line of AC-3 moved down, clear of every ring the
+    rule reads. The ruby is taken, so on AC-3's page it is the line that holds
+    the rule back."""
+    _assert_taken_whole(own.ac3_clear(), "the ruby")
+
+
+# -- AC-3, AC-4, AC-5, AC-10: what the rule must leave as shipped ------------------
+
+
+def test_an_outline_through_the_mask_holds_the_rule_back() -> None:
+    """**AC-3**: a 3 px line drawn through the region's mask lies in the mask
+    component and in its ring. The mask is exactly as shipped."""
+    _assert_held_back(own.ac3(), "an outline through the mask")
+
+
+def test_a_blob_of_art_in_the_ring_that_no_mask_touches_is_never_erased() -> None:
+    """**AC-4 (a)**: a 10 x 12 blob 3 px beyond the shipped mask, inside the
+    rule's 4 px ring, touched by no mask, raw or dilated. Not one of its pixels
+    is in the erase mask, and (C-9) the mask is exactly as shipped."""
+    world = own.ac4a()
+    result = _with_rule(world)
+
+    erased = int((result & world.control).sum())
+    assert erased == 0, f"{erased} of the art blob's {int(world.control.sum())} px are erased"
+    _assert_held_back(world, "an untouched blob of art in the ring")
+
+
+def test_a_shape_larger_than_a_glyph_that_the_mask_touches_holds_the_rule_back() -> None:
+    """**AC-4 (b)**: a 4 px line over 71 px on both sides, touched by the mask,
+    is never a candidate and stays in the ring. The mask is exactly as shipped."""
+    world = own.ac4b()
+    _ys, xs = np.nonzero(world.control)
+    assert int(xs.max() - xs.min()) + 1 > 71, "the fixture: the shape is glyph-sized"
+
+    _assert_held_back(world, "a large shape the mask touches")
+
+
+def test_a_column_and_ruby_on_screentone_hold_the_rule_back() -> None:
+    """**AC-5**: the same blocks on a screentone patch. The 33 single dots the
+    shipped mask holds and MT-152 did not grow are candidates, and every ring
+    is tone: the mask is exactly as shipped."""
+    _assert_held_back(own.ac5(), "screentone")
+
+
+def test_a_ruby_the_shipped_mask_does_not_reach_is_never_taken() -> None:
+    """**AC-10's second control**: the ruby at x 200..207, one paper column
+    beyond the dilation (x 198), inside the component's 4 px ring. No ruby
+    pixel is in the erase mask, which is exactly as shipped: the rule takes a
+    glyph the shipped mask cuts, never one it does not reach."""
+    world = own.ac10_unreached()
+    assert int((world.shipped & world.control).sum()) == 0, "the fixture: the dilation reaches it"
+
+    result = _with_rule(world)
+
+    erased = int((result & world.control).sum())
+    assert erased == 0, f"{erased} of the unreached ruby's {int(world.control.sum())} px are erased"
+    _assert_held_back(world, "a ruby the shipped mask does not reach")
+
+
+# -- AC-6: off is as shipped, and no page is today's mask --------------------------
+
+
+@pytest.mark.parametrize("name", sorted(own.WORLDS))
+def test_with_the_rule_off_the_mask_is_the_hand_built_shipped_mask_on_every_page(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**AC-6**: with `OWN_GLYPH_MAX_SPREAD = -1` the erase mask is the
+    shipped mask, built here by hand (`dilate(union | MT-152's growth)`), on
+    every page of these criteria."""
+    world = own.WORLDS[name]()
+    _own_glyph_rule_off(monkeypatch)
+
+    result = _grown([own.region(world)], own.SIZE, world.grey)
+
+    assert np.array_equal(result, world.shipped), own.differs(result, world.shipped)
+
+
+@pytest.mark.parametrize("name", sorted(own.WORLDS))
+def test_with_no_page_the_mask_is_the_raw_mask_dilated_whatever_the_rule(name: str) -> None:
+    """**AC-6**: `erase_mask(regions, size)` with no page is today's - the
+    raw mask dilated - with the rule at its shipped values."""
+    world = own.WORLDS[name]()
+
+    result = erase_mask([own.region(world)], own.SIZE)
+
+    expected = own.dilate(world.union)
+    assert np.array_equal(result, expected), own.differs(result, expected)
+
+
+# -- Diff review round 1 (R-2..R-4): the paper-flat limits, a shipped component
+# already on flat paper, and a ring beside a second mask component -----------
+
+
+@pytest.mark.parametrize("over", [0, 1], ids=["spread-at-limit", "spread-one-over"])
+def test_paper_whose_spread_is_at_the_limit_takes_the_ruby_and_one_level_more_does_not(
+    over: int,
+) -> None:
+    """**R-2, C-2 step 3**: AC-1's page with the paper redrawn as a checkerboard
+    of 255 and `255 - spread`. At `OWN_GLYPH_MAX_SPREAD` (8) exactly the ruby
+    is taken whole; at one level more the mask is exactly as shipped."""
+    spread = mask_module.OWN_GLYPH_MAX_SPREAD + over
+    world = own.repapered(own.ac1(), own.PAPER - spread, own.PAPER)
+    if over == 0:
+        _assert_taken_whole(world, f"the ruby on paper of spread {spread}")
+    else:
+        _assert_held_back(world, f"paper of spread {spread}, over the limit")
+
+
+@pytest.mark.parametrize("under", [0, 1], ids=["grey-at-limit", "grey-one-under"])
+def test_flat_paper_at_the_paper_grey_takes_the_ruby_and_one_level_darker_does_not(
+    under: int,
+) -> None:
+    """**R-2, C-2 step 3**: AC-1's page with the paper redrawn flat. At
+    `OWN_GLYPH_PAPER_GREY` (225) exactly the ruby is taken whole; one level
+    darker the mask is exactly as shipped."""
+    grey = mask_module.OWN_GLYPH_PAPER_GREY - under
+    world = own.repapered(own.ac1(), grey, grey)
+    if under == 0:
+        _assert_taken_whole(world, f"the ruby on flat paper at {grey}")
+    else:
+        _assert_held_back(world, f"flat paper at {grey}, under the paper grey")
+
+
+def test_a_dot_inside_the_dilation_band_of_a_mask_already_on_flat_paper_adds_nothing() -> None:
+    """**R-3, C-2 step 4**: on plain paper, a 2 x 2 dot at x 201..202 that only
+    the mask's dilation holds. Its tentative component stands on flat paper,
+    but so does the shipped component inside it, so the rule takes nothing: the
+    mask is exactly as shipped."""
+    world = own.dot_in_band()
+    assert not bool((world.union & world.control).any()), "the fixture: the raw mask holds the dot"
+    assert bool((world.control <= world.shipped).all()), "the fixture: the dilation misses the dot"
+    grown = own.dilate(world.union | world.control) & ~world.shipped
+    assert int(grown.sum()) > 0, "the fixture: taking the dot would not grow the mask"
+
+    _assert_held_back(world, "a dot on a shipped component already on flat paper")
+
+
+def test_a_ruby_is_taken_whole_beside_a_second_masked_column_whose_ink_is_in_its_ring() -> None:
+    """**R-4, C-2 step 3**: AC-1's page plus a second 26 x 26 glyph block under
+    its own mask, whose ink at x 210 lies in the 4 px ring of AC-1's tentative
+    component. The ring excludes every pixel of the mask, not only the
+    component's own, so that ink is not read as ring and the ruby is taken whole."""
+    world = own.ac1_second_column()
+    tentative = own.dilate(own.rects(own.AC1_MASK, *own.COLUMN, *own.RUBY))
+    in_ring = own.dilate(tentative, 4) & ~tentative & world.control
+    assert int(in_ring.sum()) > 0, "the fixture: no ink of the second block is in the ring"
+    assert not bool((tentative & own.dilate(own.rects(own.SECOND_MASK))).any()), (
+        "the fixture: the second mask joins AC-1's component"
+    )
+
+    _assert_taken_whole(world, "the ruby beside a second masked column")
+
+
+# -- Diff review round 2 (R-5, R-6): a flat shipped component beside a non-flat
+# one, and the ring's radius -------------------------------------------------------
+
+
+def _shipped_ring_min(world: own.World, component: NDArray[np.bool_]) -> int:
+    """The darkest pixel of a shipped component's 4 px ring, outside the shipped mask."""
+    ring = own.dilate(component, 4) & ~world.shipped
+    return int(world.grey[ring].min())
+
+
+def test_a_ruby_is_taken_whole_when_its_component_joins_a_second_mask_already_on_flat_paper() -> (
+    None
+):
+    """**R-5, C-2 step 4**: AC-1's page plus a dot at x 168..169 in the mask's
+    dilation band and a second mask at x 150..163 on plain paper. Taking the dot
+    joins the two shipped components into one enlarged component; the second is
+    already flat but AC-1's is not, and *some* shipped component not flat is
+    enough: the mask is exactly `dilate(union | dot | ruby)`."""
+    world = own.ac1_joined_flat_mask()
+    count, shipped_labels = cv2.connectedComponents(world.shipped.astype(np.uint8), connectivity=8)
+    assert count - 1 == 2, f"the fixture: the shipped mask has {count - 1} components, not 2"
+    ac1_part = shipped_labels == shipped_labels[80, 170]
+    flat_part = shipped_labels == shipped_labels[136, 150]
+    assert not bool((ac1_part & flat_part).any()), "the fixture: one shipped component, not two"
+    _, tentative_labels = cv2.connectedComponents(world.ruled.astype(np.uint8), connectivity=8)
+    joined = tentative_labels == tentative_labels[80, 170]
+    assert bool((ac1_part <= joined).all() and (flat_part <= joined).all()), (
+        "the fixture: the dot's growth does not join the two shipped components"
+    )
+    assert _shipped_ring_min(world, flat_part) == own.PAPER, (
+        "the fixture: the second shipped component is not on flat paper"
+    )
+    assert _shipped_ring_min(world, ac1_part) <= own.INK_GREY, (
+        "the fixture: AC-1's shipped component is already flat"
+    )
+
+    _assert_taken_whole(world, "the ruby and dot joined to a second mask on flat paper")
+
+
+def test_ink_five_pixels_from_the_enlarged_component_is_outside_its_4px_ring() -> None:
+    """**R-6, C-2 step 3, C-3**: AC-1's page plus a 4 x 4 ink block five pixels
+    from the enlarged component - outside its `OWN_GLYPH_RING_PX` (4) ring,
+    inside a 5 px one. The ring reads 4 px and no more, so the ruby is taken
+    whole."""
+    world = own.ac1_block_past_the_ring()
+    assert mask_module.OWN_GLYPH_RING_PX == 4
+    tentative = own.dilate(own.rects(own.AC1_MASK, *own.COLUMN, *own.RUBY))
+    assert not bool((own.dilate(tentative, 4) & world.control).any()), (
+        "the fixture: the block is inside the 4 px ring"
+    )
+    assert bool((own.dilate(tentative, 5) & world.control).any()), (
+        "the fixture: the block is outside a 5 px ring"
+    )
+
+    _assert_taken_whole(world, "the ruby with ink five pixels from its component")
+
+
+# -- Diff review round 3 (R-7): each component's verdict is its own -----------------
+
+
+def test_a_component_off_flat_paper_keeps_the_shipped_mask_when_another_on_the_page_is_taken() -> (
+    None
+):
+    """**R-7, C-2 steps 4 and 5**: AC-1's page plus, outside the balloon, a
+    second mask whose dilation cuts a 6 x 6 dot, with an untouched blob of art
+    in that component's 4 px ring. AC-1's component is taken (the ruby); the
+    second is not on flat paper, so its part of the mask stays exactly as
+    shipped and the dot stays cut: the mask is exactly `dilate(union | ruby)`."""
+    world = own.ac1_apart_component_on_art()
+    dot, blob = own.rects(own.APART_DOT), own.rects(own.APART_BLOB)
+    assert int((dot & world.shipped).sum()) == 6, (
+        f"the fixture: the shipped mask holds {int((dot & world.shipped).sum())} of the dot's"
+        " 36 px, not its first column"
+    )
+    assert not bool((blob & own.dilate(world.shipped, 4)).any()), (
+        "the fixture: the shipped mask's own ring reaches the blob, not only the dot's growth"
+    )
+    assert not bool((blob & world.shipped).any()), "the fixture: the shipped mask touches the blob"
+    second = own.dilate(own.rects(own.APART_MASK) | dot)
+    assert bool((blob & own.dilate(second, 4) & ~second).any()), (
+        "the fixture: the blob is not in the second component's 4 px ring"
+    )
+    assert not bool((second & own.dilate(own.rects(own.AC1_MASK, *own.COLUMN, *own.RUBY))).any()), (
+        "the fixture: the second component joins AC-1's"
+    )
+    assert bool((dot & ~world.ruled).any()), "the fixture: `ruled` takes the dot whole"
+
+    _assert_taken_whole(world, "the ruby, beside a second component standing on art")

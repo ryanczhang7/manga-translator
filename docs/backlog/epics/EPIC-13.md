@@ -3,7 +3,7 @@ id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
 status: todo
 release: v1
-stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189]
+stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189, MT-190]
 ---
 
 *Planned 2026-11-07 by `lead-po` (Claude Opus 5.5, `claude-opus-5-5`) from
@@ -385,6 +385,29 @@ candidate 5, the inpainter's strokes inside an erased balloon:
   the outline. Its output is an audit; it changes no code. Derived on the
   development set, which has no case of this kind (its Q-1 asks the user
   for pages). The truth region on p020 is the user's own edit.
+
+After MT-188's planning (2026-12-09; the user's answers to its Q-4 to Q-7:
+"Build, lower the bar", "Lettering, not art", "Yes, widen it", "File it,
+after MT-188"):
+
+- **MT-188, as planned.** The derivation found one rule that passes every
+  non-text control on the development set. It moves the text regions with
+  a remnant from 10 to 9, not by the two or more the story first asked
+  for, and the user chose to build it on what it does inside the nine
+  mask components it changes (86 px of ink left as shipped, 0 with the
+  rule). The rule also takes a glyph the mask's dilation cuts and no raw
+  mask touches, which reverses one sentence of MT-152 for this rule only.
+  With that, the story's written prediction is that p012, p016 and p018
+  are cleared, each less than surely; it is a prediction until the
+  re-bake.
+- **MT-190** (spike; filed 2026-12-09 on the user's "File it, after
+  MT-188") - why scan dirt in the ring keeps a balloon's erase off the
+  flat fill, and what rule would not. On the development set 159 of 342
+  mask components go to the inpainter, and 89 of those have no ink in the
+  ring at all: grey specks hold them there. It classifies what the rings
+  hold, counts the marks each class leaves, and prices at most two
+  candidate rules by the outline, frame and tone they would paint over.
+  Its output is an audit; it changes no code. It runs after MT-188.
 
 ## Deliberately not in this epic
 
