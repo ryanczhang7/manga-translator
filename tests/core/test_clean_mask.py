@@ -2101,3 +2101,60 @@ def test_a_ruby_is_taken_whole_beside_a_second_masked_column_whose_ink_is_in_its
     )
 
     _assert_taken_whole(world, "the ruby beside a second masked column")
+
+
+# -- Diff review round 2 (R-5, R-6): a flat shipped component beside a non-flat
+# one, and the ring's radius -------------------------------------------------------
+
+
+def _shipped_ring_min(world: own.World, component: NDArray[np.bool_]) -> int:
+    """The darkest pixel of a shipped component's 4 px ring, outside the shipped mask."""
+    ring = own.dilate(component, 4) & ~world.shipped
+    return int(world.grey[ring].min())
+
+
+def test_a_ruby_is_taken_whole_when_its_component_joins_a_second_mask_already_on_flat_paper() -> (
+    None
+):
+    """**R-5, C-2 step 4**: AC-1's page plus a dot at x 168..169 in the mask's
+    dilation band and a second mask at x 150..163 on plain paper. Taking the dot
+    joins the two shipped components into one enlarged component; the second is
+    already flat but AC-1's is not, and *some* shipped component not flat is
+    enough: the mask is exactly `dilate(union | dot | ruby)`."""
+    world = own.ac1_joined_flat_mask()
+    count, shipped_labels = cv2.connectedComponents(world.shipped.astype(np.uint8), connectivity=8)
+    assert count - 1 == 2, f"the fixture: the shipped mask has {count - 1} components, not 2"
+    ac1_part = shipped_labels == shipped_labels[80, 170]
+    flat_part = shipped_labels == shipped_labels[136, 150]
+    assert not bool((ac1_part & flat_part).any()), "the fixture: one shipped component, not two"
+    _, tentative_labels = cv2.connectedComponents(world.ruled.astype(np.uint8), connectivity=8)
+    joined = tentative_labels == tentative_labels[80, 170]
+    assert bool((ac1_part <= joined).all() and (flat_part <= joined).all()), (
+        "the fixture: the dot's growth does not join the two shipped components"
+    )
+    assert _shipped_ring_min(world, flat_part) == own.PAPER, (
+        "the fixture: the second shipped component is not on flat paper"
+    )
+    assert _shipped_ring_min(world, ac1_part) <= own.INK_GREY, (
+        "the fixture: AC-1's shipped component is already flat"
+    )
+
+    _assert_taken_whole(world, "the ruby and dot joined to a second mask on flat paper")
+
+
+def test_ink_five_pixels_from_the_enlarged_component_is_outside_its_4px_ring() -> None:
+    """**R-6, C-2 step 3, C-3**: AC-1's page plus a 4 x 4 ink block five pixels
+    from the enlarged component - outside its `OWN_GLYPH_RING_PX` (4) ring,
+    inside a 5 px one. The ring reads 4 px and no more, so the ruby is taken
+    whole."""
+    world = own.ac1_block_past_the_ring()
+    assert mask_module.OWN_GLYPH_RING_PX == 4
+    tentative = own.dilate(own.rects(own.AC1_MASK, *own.COLUMN, *own.RUBY))
+    assert not bool((own.dilate(tentative, 4) & world.control).any()), (
+        "the fixture: the block is inside the 4 px ring"
+    )
+    assert bool((own.dilate(tentative, 5) & world.control).any()), (
+        "the fixture: the block is outside a 5 px ring"
+    )
+
+    _assert_taken_whole(world, "the ruby with ink five pixels from its component")

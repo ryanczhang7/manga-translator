@@ -434,3 +434,50 @@ def ac1_second_column() -> World:
         union=world.union | rects(SECOND_MASK),
         control=block,
     )
+
+
+# -- Diff review round 2 (R-5, R-6) -------------------------------------------------
+
+#: R-5's dot: 2 x 2 at x 168..169, y 140..141 - left of AC-1's mask (x 170), in
+#: its dilation (to x 168). Taken, its dilation reaches x 166 and joins AC-1's
+#: tentative component to the second mask's shipped component (to x 165).
+JOIN_DOT: Rect = (168, 140, 170, 142)
+#: R-5's second mask: x 150..163, y 136..145, on plain paper. Its shipped
+#: component (x 148..165) is two paper columns from AC-1's (x 168..202).
+JOIN_MASK: Rect = (150, 136, 164, 146)
+
+
+def ac1_joined_flat_mask() -> World:
+    """R-5: AC-1's page plus a dot in the mask's dilation band and a second mask
+    on plain paper. The dot's growth joins the two shipped components - AC-1's,
+    whose ring holds the ruby, and the second, on flat paper - into one enlarged
+    component, which the rule takes because *some* shipped component inside it
+    is not flat."""
+    world = ac1()
+    grey = world.grey.copy()
+    dot = rects(JOIN_DOT)
+    grey[dot] = BLACK
+    return dataclasses.replace(
+        world,
+        name="ac1-joined-flat-mask",
+        grey=grey,
+        union=world.union | rects(JOIN_MASK),
+        cut=world.cut | dot,
+        control=dot,
+    )
+
+
+#: R-6's block: 4 x 4 ink at x 211..214, y 100..103, beside the middle ruby
+#: block (y 98..105). AC-1's tentative component ends at x 206 on those rows, so
+#: the block is five pixels out: outside a 4 px ring, inside a 5 px one.
+RING_EDGE_BLOCK: Rect = (211, 100, 215, 104)
+
+
+def ac1_block_past_the_ring() -> World:
+    """R-6: AC-1's page plus a small ink block just beyond the 4 px ring of the
+    enlarged component. A ring read one pixel wider holds it and is not flat."""
+    world = ac1()
+    grey = world.grey.copy()
+    block = rects(RING_EDGE_BLOCK)
+    grey[block] = BLACK
+    return dataclasses.replace(world, name="ac1-block-past-the-ring", grey=grey, control=block)
