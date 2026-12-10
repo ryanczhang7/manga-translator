@@ -26,7 +26,8 @@ MT-184 to be re-planned.
 - **The tree.** Commit `23dcec265bdfb033ce0fd39cca74dde5ca8c3985`, the head
   of `story/MT-183-tests-ui-passes-alone-and-two-coverage-s`: `main`'s code
   at `a268fda` plus this story's file. `coverage` 7.16.0, `pytest-cov`
-  7.1.0, Python 3.13.18, Windows, one machine. (Evidence: DV-1.)
+  7.1.0, Python 3.13.18, Windows, one machine. (Evidence: DV-1; the Python
+  version from `$D/log/today.log`.)
 - **`tests/ui` passes alone.** Five counted runs, two plain and three under
   `--cov=src/mangatl`, each in a fresh process: all exit 0, all 2257 passed.
   (Evidence: AC-1.)
@@ -422,7 +423,7 @@ not added: `report-core-included exit=0 wall=1s`, and `real 0m0.693s`.
 Arithmetic on the above, offered as context and decided nowhere: A plus B
 is 532 + 502 = 1034 s; today's two commands are 1318 + 526 = 1844 s. The
 other AC-1 timings put the cost of instrumenting `tests/ui` at roughly
-40 to 65 s: plain 446 and 436 s, instrumented 502, 483 and 480 s.
+35 to 65 s: plain 446 and 436 s, instrumented 502, 483 and 480 s.
 
 How it could be unrepresentative: one machine, one run of each long
 command, A's caveat from item 3 above. The two exactly repeated
@@ -532,10 +533,15 @@ and DV-2 c shows an arc difference is reported.
   another `coverage` version. Measured on 7.16.0 with `pytest-cov` 7.1.0.
 - The combined file not being A plus `ui1b`. It rests on `B-final.txt`,
   the file times and the measurer's report; see the first item below.
+  Since settled by the diff review (round 1): read with `sqlite3`, the raw
+  arc tables of `combined` equal `core` ∪ `ui1b`, and all six instrumented
+  ui data files are equal to each other (`chk*.py` beside `compare.py`).
 - The JSON export losing something the `.coverage` file holds. The
   comparison is of exports, not of the data files, and the terminal
   reports' `Missing` columns are the only cross-check made (they agree for
-  the rows read: `stylesheet.py`, `workspace.py`, the totals).
+  the rows read: `stylesheet.py`, `workspace.py`, the totals). Since
+  settled by the diff review (round 1): the raw arc tables of `today` and
+  `combined` are equal in all 126 files.
 - Path separators. Every key is a Windows path; the globs and the union
   were exercised on Windows only.
 
