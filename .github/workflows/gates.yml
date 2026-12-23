@@ -49,19 +49,25 @@ env:
   # on the runner.
   UV_FROZEN: "1"
 
-# WHY FOUR JOBS. One job running `gates.sh` took ~60 min (run 43091043396,
+# WHY THREE JOBS. One job running `gates.sh` took ~60 min (run 43091043396,
 # 2026-11-11), and 51 of those were the same pytest suite run three times in a
 # row: unit 19 min, coverage 19 min, coverage-core 12.6 min. Everything else
-# together is ~8 min. So each of those three gates gets a job of its own, and
-# the first job runs everything else, using the split the harness provides
-# (`--skip` here, `--gate` there; quality-gates skill, "Splitting one slow gate
-# into its own CI job"). Between them the four jobs run exactly the gates one
-# full run did. A gate added to project.conf lands in the first job by default,
-# because `--skip` names what it leaves out, never what it keeps.
+# together is ~8 min. So the test gates get jobs of their own, and the first job
+# runs everything else, using the split the harness provides (`--skip` here,
+# `--gate` there; quality-gates skill, "Splitting one slow gate into its own CI
+# job"). Between them the three jobs run exactly the gates one full run does. A
+# gate added to project.conf lands in the first job by default, because `--skip`
+# names what it leaves out, never what it keeps.
+#
+# The three coverage gates share ONE job, as three steps in this order (MT-184;
+# coverage-core had a job of its own before). coverage-core runs tests/core and
+# coverage-ui runs tests/ui, once each, and `coverage` runs no test: it combines
+# the data the two steps before it left in this checkout, and refuses if either
+# is missing. In another job, or earlier in this one, it can only fail.
 #
 # The `run:` lines are written out per job rather than through a matrix:
 # ci-local.sh replays them in file order and skips any step holding a `${{ }}`
-# expression it cannot resolve, so a matrix would quietly drop all four gate
+# expression it cannot resolve, so a matrix would quietly drop these gate
 # runs from the local replay.
 #
 # windows-latest, not ubuntu-latest, in every job. Decided by the user on
@@ -82,7 +88,7 @@ env:
 # PyInstaller's sake, where the self-test is ~21-27 min of process spawn
 # against ~31 s on Linux. Do not move them back.
 
-# A PUSH THAT A PULL REQUEST RUN ALREADY PROVED SKIPS THE FOUR WINDOWS JOBS
+# A PUSH THAT A PULL REQUEST RUN ALREADY PROVED SKIPS THE THREE WINDOWS JOBS
 # (HARNESS-127; the full contract is in agentic-dev-harness's gates.yml header
 # and scripts/proven-tree.sh). On a pull request `record` writes a marker named
 # for the merged tree, uploaded as an artifact. On a push to main `check`
@@ -95,7 +101,7 @@ env:
 #
 # What a skip gives up: the push run no longer re-samples main for flakiness or
 # runner drift. Decided 2026-12-07 with NO weekly full run of these jobs to buy
-# that back (it would be four Windows jobs every week); boundaries.yml's weekly
+# that back (it would be three Windows jobs every week); boundaries.yml's weekly
 # full self-test covers the harness side. The `proven` job is one Linux minute.
 #
 # `if: !cancelled() && ...` on each job: a job whose `needs` failed is skipped
@@ -143,8 +149,8 @@ jobs:
       - name: Audit the gate manifest
         run: bash scripts/gates.sh --audit
 
-      - name: Run every gate but the three test-suite gates
-        run: bash scripts/gates.sh --skip unit --skip coverage --skip coverage-core
+      - name: Run every gate but the four test-suite gates
+        run: bash scripts/gates.sh --skip unit --skip coverage --skip coverage-core --skip coverage-ui
 
       - name: Upload gate logs
         if: failure()
@@ -185,7 +191,14 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Run the coverage gate
+      # In this order: the last step reads what the first two wrote.
+      - name: Run the coverage-core gate (tests/core)
+        run: bash scripts/gates.sh --gate coverage-core
+
+      - name: Run the coverage-ui gate (tests/ui)
+        run: bash scripts/gates.sh --gate coverage-ui
+
+      - name: Run the coverage gate (both combined, no tests)
         run: bash scripts/gates.sh --gate coverage
 
       - name: Upload gate logs
@@ -193,26 +206,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: gate-logs-coverage
-          path: .claude/state/gate-logs/
-          if-no-files-found: ignore
-
-  coverage-core:
-    needs: proven
-    if: ${{ !cancelled() && needs.proven.outputs.proven != 'true' }}
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Run the coverage-core gate
-        run: bash scripts/gates.sh --gate coverage-core
-
-      - name: Upload gate logs
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: gate-logs-coverage-core
           path: .claude/state/gate-logs/
           if-no-files-found: ignore
