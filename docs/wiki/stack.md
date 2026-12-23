@@ -455,8 +455,9 @@ gate | format        | optional | . | uv run ruff format --check .
 gate | lint          | required | . | uv run ruff check . && uv run ruff check --no-cache --show-files . | grep -qE "src.mangatl.*[.]py" && uv run lint-imports
 gate | typecheck     | required | . | uv run mypy src
 gate | unit          | required | . | uv run pytest -q tests/core tests/ui
-gate | coverage      | required | . | uv run pytest -q tests/core tests/ui --cov=src/mangatl --cov-report=term-missing --cov-fail-under=90
-gate | coverage-core | required | . | uv run pytest -q tests/core --cov=src/mangatl/domain --cov=src/mangatl/typeset --cov=src/mangatl/bench --cov-report=term-missing --cov-fail-under=100
+gate | coverage-core | required | . | uv run python tools/coverage_shards.py shard core && uv run python tools/coverage_shards.py verdict core --include "src/mangatl/domain/*,src/mangatl/typeset/*,src/mangatl/bench/*" --cov-fail-under=100
+gate | coverage-ui   | required | . | uv run python tools/coverage_shards.py shard ui
+gate | coverage      | required | . | uv run python tools/coverage_shards.py verdict combined --cov-fail-under=90
 gate | integration   | optional | . | uv run pytest -q tests/integration -m "gpu or network"
 gate | build         | required | . | uv run pyinstaller --noconfirm packaging/mangatl.spec
 gate | mutation      | optional | . | uv run mutmut run
@@ -468,6 +469,9 @@ line — 100%. The rest of the tree contains Qt event plumbing and ONNX session
 setup where a 100% bar buys `# pragma: no cover` comments rather than tests —
 90%. The alternative (one gate at 100% with liberal pragmas) was rejected
 because a pragma is invisible in the gate output and a second gate is not.
+Since MT-184 each test directory is run once under coverage, by
+`coverage-core` and `coverage-ui`, and `coverage` runs no test: it combines
+the two results and refuses any that was not made on the tree it is judging.
 
 ### Evidence lines
 
