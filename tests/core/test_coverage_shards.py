@@ -519,6 +519,39 @@ def test_a_data_file_left_by_a_killed_run_adds_nothing_to_the_next_one(tmp_path:
     assert not leftover.exists()
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("core.coverage.host.4242.abcdef", id="a fragment"),
+        pytest.param("core.coverage", id="the data file itself"),
+    ],
+)
+def test_a_leftover_adds_nothing_even_where_pytest_is_told_to_append(
+    tmp_path: Path, name: str
+) -> None:
+    """Without `--cov-append`, pytest-cov erases a leftover itself, and the test
+    above passes whether or not the helper does. With it, only the helper does."""
+    _helper_path()
+    appending = _FILES["pyproject.toml"].replace('addopts = "', 'addopts = "--cov-append ')
+    project = _Project.create(tmp_path / "project", {"pyproject.toml": appending})
+    by_hand = project.root / ".oracle"
+    for directory in (by_hand, project.data("core").parent):
+        _write_data(directory / name, project.root / _PKG / "outside.py", _NOBODY_LINE)
+    # Control: here, pytest without the helper does carry the leftover's line over.
+    argv = [sys.executable, "-m", "pytest", "-q", "tests/core", f"--cov={_PKG}", "--cov-report="]
+    data = by_hand / "core.coverage"
+    control = _run(argv, project.root, {"COVERAGE_FILE": str(data)})
+    assert control.code == 0, control.log
+    assert _NOBODY_LINE in _file(project.export(data), "outside.py")["executed_lines"]
+
+    run = project.shard("core")
+
+    assert run.code == 0, run.log
+    assert project.stamp("core").is_file()
+    outside = _file(project.export(project.data("core")), "outside.py")
+    assert outside["missing_lines"] == [_UI_ONLY_LINE, _NOBODY_LINE]
+
+
 def test_a_shard_ignores_a_coverage_file_set_by_its_caller(tmp_path: Path) -> None:
     _helper_path()
     project = _Project.create(tmp_path / "project")
@@ -961,6 +994,48 @@ def test_a_stamp_without_a_passed_count_is_refused_not_summed(
     project.restamp(shard, passed=passed)
 
     _assert_refused(project, "combined", shard, "no-stamp")
+
+
+# -- AC-10: the line its bound on stamp work is read from ----------
+
+
+def _stamp_work(run: _Run) -> str:
+    """The figure on the one `stamp work:` line of a run's log."""
+    lines = [line for line in run.log.splitlines() if "stamp work" in line]
+    assert len(lines) == 1, run.log
+    figure = re.fullmatch(r"stamp work: (\d+\.\d\d)s", lines[0])
+    assert figure is not None, lines[0]
+    return figure.group(1)
+
+
+@pytest.mark.parametrize(
+    ("run_of", "refused"),
+    [
+        pytest.param(lambda stamped, _: stamped.core_run, False, id="shard"),
+        pytest.param(lambda stamped, _: stamped.verdict_before_ui, False, id="verdict core"),
+        pytest.param(
+            lambda stamped, _: stamped.project.verdict("combined", _under(1)),
+            False,
+            id="verdict combined",
+        ),
+        # An empty directory has no stamp, so it is refused before any other work.
+        pytest.param(
+            lambda _, empty: _Project(empty).verdict("combined", _under(1)), True, id="a refusal"
+        ),
+    ],
+)
+def test_every_command_prints_its_stamp_work_once(
+    stamped: _Stamped, tmp_path: Path, run_of: Callable[[_Stamped, Path], _Run], refused: bool
+) -> None:
+    run = run_of(stamped, tmp_path)
+
+    assert (run.code != 0, "refused, no-stamp" in run.log) == (refused, refused), run.log
+    _stamp_work(run)
+
+
+def test_the_stamp_work_of_a_shard_is_measured(stamped: _Stamped) -> None:
+    """Not a bound: a shard starts git eight times, which never rounds to 0.00 s."""
+    assert float(_stamp_work(stamped.core_run)) > 0
 
 
 # -- AC-8: the manifest ----------
