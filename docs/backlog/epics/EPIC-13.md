@@ -3,7 +3,7 @@ id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
 status: todo
 release: v1
-stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189, MT-190]
+stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189, MT-190, MT-191]
 ---
 
 *Planned 2026-11-07 by `lead-po` (Claude Opus 5.5, `claude-opus-5-5`) from
@@ -413,6 +413,21 @@ after MT-188"):
   counted 150 of 342 on the model path and 85 of those with no ink in
   the ring; the spike measures them again on its own run. It meets no
   line of "Done when" (MT-190 `## Notes`, PO-1): it builds nothing.
+
+After MT-190's audit (2026-12-23; the user's "Yes" to its Q-2, option (a)):
+
+- **MT-191** (spike; filed 2026-12-23) - why lettering larger than 71 px
+  is left partly outside the erase mask, and what would take it whole.
+  MT-190's audit traced one remnant to it: on p084 one glyph of 81 x 74 px
+  has 6 of its 1,374 ink pixels outside the mask and a mark of 75 px; the
+  one other such glyph found on the 46 pages is not cut and has no mark.
+  That the size limit of MT-152 is the cause is inferred, so the spike
+  settles the cause first, counts how often oversized lettering occurs,
+  and prices at most two rules by the marks removed against the art
+  erased, with MT-152's five named negatives as the control. Its verdict
+  may be "not worth building". Its output is an audit; it changes no
+  code. It runs after MT-190. MT-190's scan-dirt rule is closed as its
+  audit recommended, with nothing built.
 
 ## Deliberately not in this epic
 
