@@ -428,6 +428,12 @@ After MT-190's audit (2026-12-23; the user's "Yes" to its Q-2, option (a)):
   may be "not worth building". Its output is an audit; it changes no
   code. It runs after MT-190. MT-190's scan-dirt rule is closed as its
   audit recommended, with nothing built.
+  *Planned 2026-12-23.* The sizes above are MT-190's marks. Counted as
+  ink components at planning, without the model, the mask touches 67
+  components over 71 px on the 46 pages, 31 of them wholly inside it, and
+  one is cut by a few pixels (p084 `1146,420 81x73`, 6 of 1,374); the
+  spike measures them again on its own run. It meets no line of "Done
+  when" (MT-191 `## Notes`, PO-1): it builds nothing.
 
 ## Deliberately not in this epic
 
