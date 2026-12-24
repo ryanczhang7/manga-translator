@@ -122,9 +122,17 @@ learned":
   gains 0, and paints over 0 pixels of any line.
 - So the stricter of C-8's readings, that neither candidate has a count of
   0, is also met: 4 for K-1 by the frozen classes, 1 for K-2 by the eye.
-  The writer chose the string above because its condition is the mechanical
-  one (a count from a log) and the other rests, for K-2, on one judgement
-  of one crop. Under either reading no candidate passes.
+  The writer chose the string above because its condition comes first: with
+  no mark in the `dirt` class there is nothing to set against what a
+  candidate paints over, whatever its count. **The string depends on the
+  calibration change.** Under the planned rule the `dirt` class has a mark
+  (1 of 61), this condition is not met, and the string would be `no
+  candidate passes the non-text control`: K-1's count is 4 by the frozen
+  classes, and K-2 on the planned rule's `dirt` class would fill p084
+  `1041,243`, `1039,500` and `1039,582`, which the frozen rule classes
+  `tone` (`diag.log`, 1; derived, no clean was run). K-2's count of 1 under
+  the frozen rule is one judgement of one crop. Under either string no
+  candidate passes.
 - **Under the planned rule** the `dirt` class has 1 mark in 61, in p084
   `1039,582 91x255`. That balloon's ring holds the outer grains of a
   sprayed tone (the eye agrees with the frozen rule here), so a rule that
@@ -152,13 +160,21 @@ What K-2 would buy, every benefit measured:
   the others read 4, and no run timed the clean alone. Those three figures
   cannot say whether fewer calls is faster.
 - **Pale leftovers removed** (C-6a, the writer's addition, E-4): on the
-  shipped page 27 of the 73 have at least one pixel more than 8 grey
-  levels below paper (153 px in all), 8 have a blob of 6 px or more of
-  them, and 1 has a blob more than 32 levels below (p063 `825,1452
-  104x153`, 8 px, darkest 165). The darkest single pixel is 124, in p083
-  `269,428 143x243`. A flat fill writes none of these. They are faint: the
-  ten largest are on the user's sheet, and the writer could find most of
-  them only in the 6x enlargement.
+  shipped page 27 of the 73 have at least one pixel more than 8 grey levels
+  below paper (153 px in all), 8 have a blob of 6 px or more of them, and 1
+  has a blob more than 32 levels below (p063 `825,1452 104x153`, 8 px,
+  darkest 165). The darkest single pixel is 124, in p083 `269,428 143x243`.
+  A flat fill writes none of these. They are faint: the ten largest are on
+  the user's sheet, and the writer could find most of them only in the 6x
+  enlargement. C-6a reads grey and understates colour. By the largest
+  difference over the three channels (`diag.log`, 4) 28 of the 73 have a
+  pixel more than 8 levels from the fill, 199 px, and the largest single
+  change K-2 would make is 195 levels, in p099 `1081,110 70x246`: the
+  shipped page has a green pixel (111, 175, 60) and a few yellow ones
+  there, on white paper (`cand-K2.json`, `max_change`;
+  `D:/bench/review/mt190/review/p099.log`, the diff review's). That
+  component is third by the channel measure and is not on the user's sheet,
+  which ranks by grey.
 - **The same output every run in those 73.** *Inferred:* a flat fill is a
   median and does not vary; the model's output varied by 3 px against the
   stored pages on this run (`count-real.log`).
@@ -210,16 +226,22 @@ balloons, clears them is not something this spike measured.
 
 None is filed by this story. Each is the user's to accept.
 
-- **FU-1 - A balloon's own lettering larger than 71 px is cut by the mask
-  and leaves a mark.**
+- **FU-1 - A balloon's own lettering larger than 71 px can be left partly
+  outside the mask and leave a mark.**
   *Files it would write:* `src/mangatl/clean/mask.py`,
   `tests/core/test_clean_mask.py`.
-  *Evidence:* p084 `1138,243 88x345` holds 75 of the 132 px of p084 `t0`'s
-  remnant (`regions.log`, `marks.log`). The frozen rule's only `line` there
-  is one glyph of the balloon's own text, 81 x 74 px, touching the mask
+  *Evidence:* p084 `1138,243 88x345` holds 75 of the 132 px of p084 `t0`'s remnant
+  (`regions.log`, `marks.log`). The frozen rule's only `line` there is one
+  glyph of the balloon's own text, 81 x 74 px, touching the mask
   (`diag.log`, 2); the eye sees no outline in the ring
   (`crops/K1loose-p084-1138-243.png`; the user's sheet 1, second row). p095
-  `1120,1101 83x256` has the same shape, a 79 x 53 px glyph, and no mark.
+  `1120,1101 83x256` has a glyph of the same kind, 79 x 53 px, and no mark.
+  *Measured by the diff review (`D:/bench/review/mt190/review/p099.log`):*
+  in p084 6 of that glyph's 1,374 ink pixels lie outside the mask, at the
+  tip of one stroke, and 67 of the component's 85 ink pixels on the cleaned
+  page are on that glyph; in p095 none of the glyph's 2,107 ink pixels lies
+  outside the mask. One of the two oversized glyphs is cut, by 6 px, and it
+  is the one with the mark.
   *Inferred, not measured:* that the mask stops at the glyph because
   `GLYPH_MAX_SIDE_PX` (71) refuses it. The limit keeps art out (MT-152), so
   the story would have to measure what raising or conditioning it does to
@@ -265,7 +287,9 @@ None is filed by this story. Each is the user's to accept.
   rule was adjusted by someone who had seen which regions have remnants.
   Is reporting both enough?**
   (a) **Recommended:** yes. Neither version changes verdict (3) or the
-  prediction.
+  prediction. Verdict (2)'s string does change: `not derivable on this set`
+  under the frozen rule, `no candidate passes the non-text control` under
+  the planned one. Under both, no candidate passes.
   (b) Re-run the classification with a rule frozen by someone who has not
   seen the list. It costs one more sitting and cannot now be done blind on
   these six pages.
@@ -474,6 +498,17 @@ page is classed `dirt`; the freeze honoured.
   contrast-stretched enlargements, in which a 1 px mark at grey 246 is
   visible, and a red box drawn over each mark hides the mark's own pixels
   on the enlargement (their greys are printed beside it).
+  `eye.tsv` holds a note of its own for 17 of the 73 K-2 rows; the other 56
+  carry one default sentence that `eye_tsv.py` writes for every component
+  it does not list, so the table cannot show that each of those was looked
+  at. The diff review looked at eleven of the 73 on crops of its own and
+  agreed on ten, rating p084 `1069,982` doubtful and not tone. After it,
+  the orchestrating session looked at all 73 on the measurer's
+  `sheet-K2-01..11.png`, whose third panel is contrast-stretched, and saw
+  no outline, frame, tone or lettering in any other ring. It is a coarser
+  look than the writer's enlargements. The one line it stopped at, the
+  retouching line in p077 `1017,152`, is grey 250 to 254, inside the 8
+  levels the shipped fill allows (`D:/bench/review/mt190/review/p077.log`).
 - "Dirt" is a reading of what an isolated grey speck is. Some are 3 px from
   the balloon's own glyph and are more likely the glyph's halo in the JPEG
   than dust. Nothing here depends on which.
@@ -599,11 +634,11 @@ the ring pixels in no mark. Its numbers are `rule.py`'s at the freeze: ring
 4, off distance 8, ink 128, largest glyph side 71 (those four are
 production's) and window 76; then its own, `SPECK_MAX_PX` 4,
 `SPECK_MIN_INK_DIST` 3.0, `TONE_DOT_MAX_SIDE` 12, `TONE_MIN_DOTS` 12,
-`TONE_MAX_PITCH` 16.0, `GRAIN_RADIUS` 24 and `GRAIN_MIN_NEIGHBOURS` 6,
-each read where E-3 and the story's C-5 say. In production it would read
-the source 76 px beyond the component, where the function reads 4 today.
-*Loose setting:* every mark with no pixel in the mask is a `speck`, and the
-tone test is off.
+`TONE_MAX_PITCH` 16.0, `GRAIN_RADIUS` 24 and `GRAIN_MIN_NEIGHBOURS` 6, each
+read where E-3 and the story's C-5 say. In production it would read the
+source 76 px beyond the component, where the function reads 4 today.
+*Loose setting:* every mark with no pixel in the mask is a `speck`, and the pitch
+test for tone is off (a mark that touches the mask can still be a `grain`).
 
 **Results, 46 pages, the real inpainter, one clean each** (`cand-K1.log`,
 `cand-K2.log`; recounted from `cand-K1.json` and `cand-K2.json` in
@@ -685,9 +720,14 @@ its box.
 **Control (DV-5).**
 - K-1 loose fills all 150 and lists 70 components of a hazard class, 42 of
   them with line pixels inside the mask, 107,958 px in all; the first is
-  p088 `841,66 386x157`, 43,398 px (`cand-K1loose.log`). On three of its
-  crops the eye sees the outline broken where the fill went
-  (`crops/K1loose-p061-1109-1251.png`, `K1loose-p075-536-68.png`,
+  p088 `841,66 386x157`, 43,398 px (`cand-K1loose.log`). Those are pixels
+  of marks of kind `line` inside the mask, and where a balloon's own glyphs
+  are one mark with the line they are counted too: 2,489 of them are p095
+  `1120,1101` and 1,673 are p084 `1138,243`, the two components E-3 reads
+  as own glyphs. The figure shows that the listing can print a count; the
+  three crops below show an outline painted over (1,413, 111 and 37 px
+  listed). On three of its crops the eye sees the outline broken where the
+  fill went (`crops/K1loose-p061-1109-1251.png`, `K1loose-p075-536-68.png`,
   `K1loose-p081-504-113.png`). The listing can show an outline painted
   over.
 - K-2 loose fills 97: the 73 and 20 `outline or frame`, 3 `tone`, 1 `text
