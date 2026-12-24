@@ -220,12 +220,15 @@ What K-2 costs, and what it does not reach:
 - **It rests on one case, and passes it narrowly.** K-2 still asks for the
   paper ring, and the glyph passes that at 0.849 against 0.84. Of the 32
   listed components with a share of 0.9 or more (`audit-verify.log`), 21
-  enter the growth under K-2 (`cand-K2.log`: "newly in the growth 21")
-  and 11 do not. *Inferred from the function's two tests, not printed by
-  any log:* the ring is what refuses those 11; for p095's it was
-  measured, ring share 0.8125 to 0.8135 (`ac1-masks.log`). Those 11 are
-  whole today, so nothing is lost on this set; but a cut glyph with a
-  slightly dirtier ring than 本 would not be helped by K-2 at all.
+  enter the growth under K-2 (`cand-K2.log`: "newly in the growth 21") and
+  11 do not. *Inferred by the writer from the function's two tests, then
+  counted by the diff review with production's ring arithmetic re-typed
+  (`D:\bench\review\mt191\review\recount.log`, unreviewed like the rest):*
+  the 11 have ring shares of 0.475 to 0.823, under the limit 0.84, and the
+  21 have 0.844 to 0.879; for p095's it was measured through production's
+  own call, 0.8125 to 0.8135 (`ac1-masks.log`). Those 11 are whole today,
+  so nothing is lost on this set; but a cut glyph with a slightly dirtier
+  ring than 本 would not be helped by K-2 at all.
 - **Its number sits in a gap with one component in it.** By share, the 67
   components fall into 34 at 0.150 or under, 32 at 0.987 or over, and one
   at 0.652 (`over.log`; `audit-verify.log`). Every F above 0.652 and up to
@@ -249,10 +252,12 @@ Set against each other:
   the erased 本 on p084: 91 px by the zone rule, 85 by the plain rule
   (`ac1-cleans.log`). It is a real, visible defect, and a reader of the
   finished page would see it next to the translated text.
-- **How often the problem occurs: once.** The 46 pages hold 32 oversized
-  pieces of lettering by the classing eye; 31 are already wholly inside
-  the mask and 1 is cut (E-3). There is no second cut glyph of this kind
-  on the set, so nothing shows the rule working twice.
+- **How often the problem occurs: once, by the frozen classes.** The 46
+  pages hold 32 oversized pieces of lettering by the classing eye; 31 are
+  already wholly inside the mask and 1 is cut (E-3). By the writer's own
+  reading there is a second cut letter with a mark, p061's プ, classed `not
+  sure` (E-5); neither rule takes it, so it is a second case of the symptom
+  and not of the cure. Nothing shows the rule working twice.
 - **No tracked number moves.** The truth regions with a remnant stay at
   20, because p084 `t0` keeps 57 px in another balloon (MT-190's FU-3,
   out of scope). This story meets no line of EPIC-13's "Done when" (the
@@ -336,6 +341,14 @@ None is filed by this story. Each is the user's to accept.
   whether the cut is the detector's or the mask's. No cure is proposed:
   a rule that takes a whole component cannot separate a stroke from an
   outline it is joined to.
+- **FU-3 - A spike: is there a second cut oversized letter on pages nobody
+  tuned on?** *Proposed only as Q-1's option (c).*
+  *Files it would write:* one audit under `docs/wiki/audits/`; no source.
+  *Evidence:* one cut `lettering` component with a mark on 46 pages (E-3),
+  and K-2's number fitted on those same pages (Decided (2)). The mechanical
+  list took 17.9 s without the model (`times.log`); the classes need an
+  eye. Which chapter is the user's to name, and not the benchmark chapter's
+  held-out pages.
 
 ### Questions for the user
 
@@ -347,8 +360,8 @@ None is filed by this story. Each is the user's to accept.
   (b) Build it as a small feature (FU-1), knowing it rests on one case and
   a fitted number. The measured cost on these pages is nil.
   (c) Look first: run the mechanical list on another chapter's pages, with
-  an eye on what it finds, and decide on whether a second case exists.
-  Not on the benchmark chapter's held-out pages.
+  an eye on what it finds, and decide on whether a second case exists. Not
+  on the benchmark chapter's held-out pages. That is FU-3.
 - **Q-2 - Hand-drawn sound effects inside balloons (p061's ringing phone,
   p066's ちゅううう, p097's チャ) are half erased today: most of each is
   removed and one long stroke is left. File FU-2 to look into it?**
@@ -394,8 +407,9 @@ verifications`, from these logs:
 | DV-4 c | `eye.tsv` frozen at 00:13:46, the join at 00:14:47; 67 rows for 67 lines; no duplicate note | `freeze-eye.txt`, `join.log`, `audit-verify.log` |
 | DV-5 | the candidates frozen at 23:50:46, before the first candidate log (23:59:50); K-1 at 200 adds 868, 317 and 245 px of three named negatives, K-2 at 0.05 adds 245 px of one | `freeze-candidates.txt`, `times.log`, `cand-K1loose.log`, `cand-K2loose.log` |
 
-The measurer's shipped clean differs from the page `mangatl-run` stored
-in 2 px on 46 pages, each by one grey level (`stored.log`).
+The measurer's shipped clean differs from the pages `mangatl-run` stored in
+2 px in all, one on p061 and one on p089, each by one grey level; the other
+44 pages are identical (`stored.log`).
 
 **How it could be wrong.** DV-1's check for forbidden paths reads the
 scripts' text; it cannot show what a person or an agent opened. The
@@ -784,7 +798,7 @@ lettering without the drawing.
 | p061 `172,1633 1069x367`, holder `1135,1638 91x245` (mark 1,015 px) | the プ and first ル of a second プルルルル run into the outline, which runs into tone and the panel border | the bar of プ is left as a wedge under the balloon's top edge, and the cleaner has drawn a long doubled streak down the balloon that is not on the source |
 | the same component, holder `239,1698 81x206` (339 px) | the same, a third balloon | the bar of プ is left as a doubled line across the top of the balloon |
 | p063 `176,1081 1064x333`, holder `896,1138 188x245` (264 + 223 px) | the で of 病院で touches the caption's bottom border | the caption is emptied and its border intact; one dark dot is left on the border where で touched it |
-| p066 `183,0 481x763`, holder `548,114 72x219` (530 px) | the cross bar of ち pokes through the outline, so ちゅ, outline and hair are one shape | the cross bar is left as one long line across the balloon; pale smears on the tone outside the outline, lower right |
+| p066 `183,0 481x763`, holder `548,114 72x219` (530 px) | the cross bar of ち pokes through the outline, so ちゅ, outline and hair are one shape | the cross bar is left as one long line across the balloon; pale smears on the tone outside the outline, lower right (the diff review reads this as the outline itself smudged) |
 | p097 `177,967 1064x254`, holder `893,1159 59x52` (701 px) | a hand-written チャ in a small white balloon reaches the black background | both bars of チ are left; the lower left of the balloon is filled with a speckle that is not on the source |
 | p106 `174,0 1066x760`, holder `1157,338 24x28` (344 px) | a small dark upright blot in line tone; character or drawn mark, it could not tell | its top third is left as a black block and the rest is a patch of tone that does not meet the tone around it. The writer cannot say what the bar is either |
 
@@ -850,9 +864,13 @@ three pages" is what was seen, not a count of the set.
   classes were seen by the classing eye alone. The writer checked that
   the frozen file has 67 rows matching the list, no duplicate note, and
   the hash the freeze names, and no more than that.
-- The 24 marked holders of `not lettering` components were not looked at
-  on the cleaned page. Which of their marks are outline drawn back and
-  which are defects is MT-190's open question and is still open.
+- The 20 marked holders of `not lettering` components (between them they
+  hold the 24 cut rows of E-3's table whose holder has a mark; `join.log`,
+  and the diff review's `review/table.log` for the 20) were not looked at
+  on the cleaned page for what their marks are, except p066 `548,114
+  72x219`, which also holds a `not sure` component. Which of their marks
+  are outline drawn back and which are defects is MT-190's open question
+  and is still open.
 - `after-freeze/whole-01.png` to `whole-03.png` and `whole-05.png`, the
   measurer's `after-01.png` to `after-19.png` as sheets, `loose-01.png`
   and the loose settings' hazard crops were not opened by the writer. The
@@ -897,14 +915,16 @@ sort | uniq -d` over it prints nothing.
 
 **The user's sheets:** `D:\bench\review\mt191\sheet-for-user-1.png` to
 `sheet-for-user-3.png`. The sheets `join.py` made
-(`after-freeze/user-01.png` to `user-05.png`) label their panels with
-the story's own names and enlarge where ink leaves the mask, not where
-the leftover is, so the writer remade them with captions in plain words:
-the original page, the page as cleaned today, and with each rule. Sheet
-1 has 本 on p084 under both rules and the outline on p094 that K-1
-erases; sheet 2 has p061's プ and the two other balloons of that sound
-effect; sheet 3 has the other four `not sure` places. Every `not sure`
-is on sheets 2 and 3. For those, only the original and today's clean are
+(`after-freeze/user-01.png` to `user-05.png`) label their panels with the
+story's own names and enlarge where ink leaves the mask, not where the
+leftover is, so the writer remade them with captions in plain words: the
+original page, the page as cleaned today, and with each rule. Sheet 1 has 本
+on p084 under both rules and the outline on p094 that K-1 erases; the named
+negative beside it, p094 `304,250 102x191`, of which K-1 adds 1 px, is at
+the right edge of that picture and is not captioned, since none of its ink
+changes; sheet 2 has p061's プ and the two other balloons of that sound
+effect; sheet 3 has the other four `not sure` places. Every `not sure` is
+on sheets 2 and 3. For those, only the original and today's clean are
 shown, because neither rule changes a pixel in those windows
 (`audit-user-sheets.log`: 0 px differ in each).
 
