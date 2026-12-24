@@ -39,6 +39,10 @@ it in `D:\bench\review\mt192\prompts\`, before it was sent.
 Every log named below is in `D:\bench\review\mt192\out\`. Every figure
 was read by the writer from the log named beside it, not from a report.
 A figure the writer added up itself says so.
+The passages on b16, b15 and b34 were changed after diff review round 1;
+their figures are the diff review's, from
+`D:\bench\review\mt192\review\near3.log` and `b16.log`, and a second
+review recounted them (`review\r2-figs.log`).
 
 **Four things about how this was made that a reader should have before
 any number.**
@@ -450,8 +454,8 @@ What argues against it, and the writer does not think these are small:
 
 **What would change it.** `not worth building` would be the better
 string if a spike of candidates found no rule that takes at least the
-three p061 balloons without adding ink to any of the 52 places classed
-`not joined`; or if you would rather leave these strokes than pay for
+three p061 balloons without adding ink to any of the 51
+places classed `not joined` other than b16; or if you would rather leave these strokes than pay for
 a second spike. Whether an error of the eye's hand puts a figure in
 doubt does not arise: on H it was 0 and 0.
 
@@ -504,10 +508,12 @@ None is filed by this story. Each is yours to accept.
   other ink (E-5).
   *What its criteria would have to hold a candidate to:* each candidate
   stated in full before it is measured, by someone who says what they
-  had in view; the three things listed under (5); every one of the 52
-  places classed `not joined` gains no ink, with the named negatives of
-  MT-191 among them; b16 and b34 reported by name, b16 as a
-  case with the defect and no join; each clean judged against the original page as well
+  had in view; the three things listed under (5); every one of the 51
+  places classed `not joined` other than b16 gains no ink, with the
+  named negatives of MT-191 among them; b16 counted beside the six as a
+  balloon where lettering is left, with no join and no hand marking, so
+  that a candidate that takes its 30 px is not marked down for it; b34
+  reported by name; each clean judged against the original page as well
   as against today's clean; and the words "shaped on five balloons"
   wherever a number appears.
 - **FU-2 - The same list and the same blind marking on another
@@ -540,7 +546,10 @@ None is filed by this story. Each is yours to accept.
   the stroke marked by hand and added to the mask, 14 px is left, the
   streak in p061's balloons goes, and four of the six balloons look
   right to the writer (one of six by the story's strict rule). No rule
-  here finds the stroke without the hand marking.
+  here finds the stroke without the hand marking. One more balloon
+  (sheet 3, p075) comes out with two lines left although its lettering
+  does not touch the outline; its letters are a small piece that one of
+  the same two tests refuses. FU-1 would measure it beside the six.
   (a) **Recommended:** yes, file FU-1. It measures; it builds nothing.
   (b) No. The strokes stay; the finding stays written down here.
   (c) First look for more cases on another chapter (FU-2), so that a
@@ -841,7 +850,9 @@ and the detector stores a region over all of them.
   Nobody marked these and nothing was counted on them. The diff review
   measured b16's piece (`review\b16.log`): 365 of its 407 px are in the
   raw union, the growth does not take it because its paper ring is
-  0.8327 against 0.84, 30 px are outside the mask and 156 px are still
+  0.8327 against 0.84 (with the limit at 0.83 the piece is taken whole
+  and 0 px are outside; MT-188's clause refuses it too:
+  `review\r2-figs.log`), 30 px are outside the mask and 156 px are still
   ink today. It is one of the 125 cut components that are not oversized,
   above.
 - **Lettering on art.** By the product brief, lettering drawn in no
@@ -1130,7 +1141,7 @@ writer's look" above. Where they differ from a string:
 | b09, ceiling | outline whole | the lower right outline is broken, in both cleans |
 | b41, ceiling | not clean (10 px drawn) | the lettering is gone; cannot pick out the 10 px |
 | b41, ceiling | outline whole | the bottom line of the balloon is missing, in both cleans |
-| b16, class | `not joined` | at twice size the uprights of カ look to touch the arch; today's clean leaves two long lines there |
+| b16, class | `not joined` | at twice size the uprights of カ look to touch the arch (by pixels they do not: one pixel of grey 225 lies between, E-2); today's clean leaves two long lines there |
 | b15, b34, class | `not joined` | cannot tell from the sheet (b15); at twelve times the tail of ず looks to reach the border (b34) |
 
 **The writer's own recount** (`writer-recount.log`; its own code, none
@@ -1174,8 +1185,9 @@ four times enlarged, on a screen rendering of each image.
 - No benchmark page, crop, project or truth file, in any copy.
 - Whether a rule can find the stroke. No candidate was stated.
 - Why the detector's regions stop short of the stroke's far end.
-- Why the model draws two long lines in b16's balloon from 30 px left
-  outside the mask, and how many of the other 124 cut components that
+- Why two long lines are drawn in b16's balloon below the 30 px left
+  outside the mask, and whether they go when those 30 px are in the mask
+  (no clean was made for b16), and how many of the other 124 cut components that
   are not oversized show the same; what is left in the other 51 `not joined` places.
 - Why the balloon's own line is erased at the lower right of b09 and
   the bottom of b41 today.
