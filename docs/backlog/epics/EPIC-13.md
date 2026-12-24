@@ -3,7 +3,7 @@ id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
 status: todo
 release: v1
-stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189, MT-190, MT-191]
+stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189, MT-190, MT-191, MT-192]
 ---
 
 *Planned 2026-11-07 by `lead-po` (Claude Opus 5.5, `claude-opus-5-5`) from
@@ -434,6 +434,33 @@ After MT-190's audit (2026-12-23; the user's "Yes" to its Q-2, option (a)):
   one is cut by a few pixels (p084 `1146,420 81x73`, 6 of 1,374); the
   spike measures them again on its own run. It meets no line of "Done
   when" (MT-191 `## Notes`, PO-1): it builds nothing.
+
+After MT-191's audit (2026-12-24; the user, asked "Should hand-drawn sound
+effects inside balloons be cleaned and translated?": "Yes, file the
+study", its Q-2, option (a)):
+
+- **MT-192** (spike; filed 2026-12-24) - why a letter stroke joined to an
+  outline is left on the cleaned page, and how often. MT-191's audit saw
+  five balloons on three of the 46 pages (p061 three times, p066, p097)
+  where a stroke of a hand-drawn sound effect runs into the balloon's
+  outline or a black background and stays on the cleaned page; it looked
+  at seven holders only, its marks count outline that belongs, and in one
+  balloon the cleaner also drew a streak that is not on the source. The
+  spike has an eye that knows no result class every holder and mark each
+  stroke on the source, counts what is left as letter and as outline,
+  says for each balloon whether the join, another test of the mask or the
+  detector's region leaves it, and cleans each once with the marked
+  stroke in the mask, to learn whether the streak follows from the cut
+  and what the best possible mask would get. It states no candidate
+  rule: MT-191 found that taking a whole component cannot do this, and
+  whether a spike of candidates follows is the audit's verdict (`not
+  worth building` and `not derivable on this set` are allowed). Its
+  output is an audit; it changes no code. It runs after MT-191. Sound
+  effects drawn into the art outside balloons stay untouched, as the
+  Goal and the brief's section 5 say; the user's yes is for those inside
+  a balloon. MT-189 is its neighbour (lettering no region reaches); the
+  line between them is in MT-192's `## Out of scope`. It meets no line
+  of "Done when": it builds nothing.
 
 ## Deliberately not in this epic
 
