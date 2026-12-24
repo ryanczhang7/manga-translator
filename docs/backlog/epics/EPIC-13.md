@@ -27,6 +27,12 @@ signs are left exactly as drawn, and a line never lands in a neighbour's
 balloon. Where the pipeline cannot be sure of a line, the review screen says
 so instead of shipping it silently.
 
+*Clarified by the user on 2026-12-24 (MT-192's Q-3).* "Drawn sound effects
+and signs are left exactly as drawn" means those outside balloons. A
+hand-drawn sound effect inside a balloon is that balloon's text: it is
+cleaned and translated. How often the cleaner leaves part of one today, and
+why, is MT-192's to measure; this line adds nothing to "Done when".
+
 *Added 2026-11-25 (MT-159 PO-4; the user chose to record it).* The last
 sentence, "the review screen says so", has no line under "Done when". It is
 covered only by the unit tests of MT-149 (a mismatched entry is recorded
