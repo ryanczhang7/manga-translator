@@ -171,7 +171,8 @@ What K-2 would buy, every benefit measured:
   pixel more than 8 levels from the fill, 199 px, and the largest single
   change K-2 would make is 195 levels, in p099 `1081,110 70x246`: the
   shipped page has a green pixel (111, 175, 60) and a few yellow ones
-  there, on white paper (`cand-K2.json`, `max_change`;
+  there, on white paper, the
+  green one where a stroke of the erased lettering stood (`cand-K2.json`, `max_change`;
   `D:/bench/review/mt190/review/p099.log`, the diff review's). That
   component is third by the channel measure and is not on the user's sheet,
   which ranks by grey.
@@ -276,7 +277,7 @@ None is filed by this story. Each is the user's to accept.
   without those calls, and decide on its figure.
   (c) Build K-2 for the calls and the smudges, knowing the risks listed
   under (3).
-- **Q-2 - File FU-1 (large lettering cut by the mask)?**
+- **Q-2 - File FU-1 (large lettering left partly outside the mask)?**
   (a) **Recommended:** file it as a small spike, after whatever is already
   ahead of it in EPIC-13. It is the only remnant this audit traced to a
   cause that can be named and bounded.
@@ -505,8 +506,8 @@ page is classed `dirt`; the freeze honoured.
   agreed on ten, rating p084 `1069,982` doubtful and not tone. After it,
   the orchestrating session looked at all 73 on the measurer's
   `sheet-K2-01..11.png`, whose third panel is contrast-stretched, and saw
-  no outline, frame, tone or lettering in any other ring. It is a coarser
-  look than the writer's enlargements. The one line it stopped at, the
+  no outline, frame, tone or lettering in any other ring. It is a coarser look
+  than the writer's enlargements. It kept no note per crop. The one line it stopped at, the
   retouching line in p077 `1017,152`, is grey 250 to 254, inside the 8
   levels the shipped fill allows (`D:/bench/review/mt190/review/p077.log`).
 - "Dirt" is a reading of what an isolated grey speck is. Some are 3 px from
@@ -822,8 +823,9 @@ the page and index of each matches.
 - The 32 marked `outline or frame` components were not looked at one by
   one; the seven with no line leaving the window were.
 - The measurer's eleven `sheet-K2-NN.png` (candidate beside shipped, for
-  all 73) were not opened. The writer judged the 73 rings on its own
-  sheets and compared candidate with shipped only for the rows of the
+  all 73) were not opened by
+  the writer; the orchestrating session opened them after the diff review
+  (E-3). The writer judged the 73 rings on its own sheets and compared candidate with shipped only for the rows of the
   user's sheet and K-1's six.
 - The two components the measurer assigns to "a neighbour of a neighbour"
   in E-5.
