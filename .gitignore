@@ -76,6 +76,11 @@ coverage/
 htmlcov/
 .coverage
 
+# Coverage data and stamps, one pair per test directory, written by
+# tools/coverage_shards.py (MT-184). Ignored, so they cannot change the tree id
+# they are checked against.
+.coverage-shards/
+
 # Spike scratch — throwaway probe code and sample scans. Never committed.
 # MT-002 introduced this; see docs/backlog/stories/MT-002.md.
 spikes/
