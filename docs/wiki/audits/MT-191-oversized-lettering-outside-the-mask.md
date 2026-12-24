@@ -10,8 +10,8 @@ from the output of two earlier dispatches:
   `D:/bench/review/mt191/out/`. Every log named below is in that directory;
 - **the classes**, a separate `lead-po` (resolved Fable 5.2,
   `claude-fable-5-2`) that was given the class sheets and nothing else. It
-  read no story section beyond the three the measurer's
-  `EYE-START-HERE.md` allows, no audit, no log and no result, and it wrote
+  read the measurer's `EYE-START-HERE.md`, but, by its own report, no part
+  of the story, no audit, no log and no result, and it wrote
   and froze `eye.tsv` (sha256
   `00b4bda3e2f8c283ef1c11854ab088d595b727b507c384a7652a0153b9dec240`,
   `freeze-eye.txt`, 2026-12-24 00:13:46) before any mark was joined to it.
@@ -224,11 +224,11 @@ What K-2 costs, and what it does not reach:
   11 do not. *Inferred by the writer from the function's two tests, then
   counted by the diff review with production's ring arithmetic re-typed
   (`D:\bench\review\mt191\review\recount.log`, unreviewed like the rest):*
-  the 11 have ring shares of 0.475 to 0.823, under the limit 0.84, and the
-  21 have 0.844 to 0.879; for p095's it was measured through production's
-  own call, 0.8125 to 0.8135 (`ac1-masks.log`). Those 11 are whole today,
-  so nothing is lost on this set; but a cut glyph with a slightly dirtier
-  ring than 本 would not be helped by K-2 at all.
+  the 11 have ring shares of 0.4750 to 0.8234, under the limit 0.84, and
+  the 21 have 0.8439 to 0.8785; for p095's it was measured through
+  production's own call, 0.8125 to 0.8135 (`ac1-masks.log`). Those 11 are
+  whole today, so nothing is lost on this set; but a cut glyph with a
+  slightly dirtier ring than 本 would not be helped by K-2 at all.
 - **Its number sits in a gap with one component in it.** By share, the 67
   components fall into 34 at 0.150 or under, 32 at 0.987 or over, and one
   at 0.652 (`over.log`; `audit-verify.log`). Every F above 0.652 and up to
@@ -866,11 +866,14 @@ three pages" is what was seen, not a count of the set.
   the hash the freeze names, and no more than that.
 - The 20 marked holders of `not lettering` components (between them they
   hold the 24 cut rows of E-3's table whose holder has a mark; `join.log`,
-  and the diff review's `review/table.log` for the 20) were not looked at
-  on the cleaned page for what their marks are, except p066 `548,114
-  72x219`, which also holds a `not sure` component. Which of their marks
-  are outline drawn back and which are defects is MT-190's open question
-  and is still open.
+  and the diff review's `D:\bench\review\mt191\review\table.log` for the
+  20) were not looked at on the cleaned page for what their marks are,
+  except p066 `548,114 72x219`, which also holds a `not sure` component.
+  Four more, p075 `125,275 39x85`, `98,336 36x77`, `355,1004 90x201` and
+  `536,68 34x87`, are in the hazard crops opened for three named negatives;
+  those were read for whether a rule changes them, not for what their marks
+  are. Which of their marks are outline drawn back and which are defects is
+  MT-190's open question and is still open.
 - `after-freeze/whole-01.png` to `whole-03.png` and `whole-05.png`, the
   measurer's `after-01.png` to `after-19.png` as sheets, `loose-01.png`
   and the loose settings' hazard crops were not opened by the writer. The
@@ -993,5 +996,5 @@ FU-1 as criteria.
 
 ## Stories filed
 
-None. FU-1 and FU-2 under "Decided" are proposals; each is the user's to
-accept, and none is filed without the user.
+None. FU-1, FU-2 and FU-3 under "Decided" are proposals; each is the user's
+to accept, and none is filed without the user.
