@@ -509,8 +509,11 @@ None is filed by this story. Each is yours to accept.
   *What its criteria would have to hold a candidate to:* each candidate
   stated in full before it is measured, by someone who says what they
   had in view; the three things listed under (5); every one of the 51
-  places classed `not joined` other than b16 gains no ink, with the
-  named negatives of MT-191 among them; b16 counted beside the six as a
+  places classed `not joined` other than b16 gains no ink; the pixels a
+  candidate adds to each of MT-191's five named negatives reported by
+  name, as a count and not as a refusal, because one of the five, p075
+  `2,258 168x161`, is b16's own outline (the one setting that takes
+  b16's piece whole adds 1 px of it: `review\r3-neg.log`); b16 counted beside the six as a
   balloon where lettering is left, with no join and no hand marking, so
   that a candidate that takes its 30 px is not marked down for it; b34
   reported by name; each clean judged against the original page as well
