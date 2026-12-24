@@ -408,6 +408,11 @@ after MT-188"):
   hold, counts the marks each class leaves, and prices at most two
   candidate rules by the outline, frame and tone they would paint over.
   Its output is an audit; it changes no code. It runs after MT-188.
+  *Planned 2026-12-23.* The 159, 342 and 89 above were measured before
+  MT-188's rule. On the cleaner as merged, without the model, planning
+  counted 150 of 342 on the model path and 85 of those with no ink in
+  the ring; the spike measures them again on its own run. It meets no
+  line of "Done when" (MT-190 `## Notes`, PO-1): it builds nothing.
 
 ## Deliberately not in this epic
 
