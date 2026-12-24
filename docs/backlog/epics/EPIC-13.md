@@ -3,7 +3,7 @@ id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
 status: todo
 release: v1
-stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189, MT-190, MT-191, MT-192]
+stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189, MT-190, MT-191, MT-192, MT-193]
 ---
 
 *Planned 2026-11-07 by `lead-po` (Claude Opus 5.5, `claude-opus-5-5`) from
@@ -477,6 +477,38 @@ study", its Q-2, option (a)):
   the whole cause there. The Goal's sentence of 2026-12-24 still has no
   line under "Done when" (MT-192 `## Notes`, PO-1); whether it gets one
   is the user's, after the audit.
+
+After MT-192's audit (2026-12-24; the user, asked "File the second study,
+to look for a rule that finds these strokes?": "Yes a second study", its
+Q-1, option (a)):
+
+- **MT-193** (spike; filed 2026-12-24) - can a rule find the letter
+  strokes left in a balloon, and what would each candidate cost. MT-192's
+  audit found six balloons on four of the 46 pages where lettering is one
+  piece of ink with an outline and letter is left on the cleaned page,
+  five of them hand-drawn sound effects on three pages and three of those
+  one phone ringing; a seventh, p075's カチャ, shows the same lines left
+  with no join. The cause is the same in all six: the join, and behind it
+  the size test or the paper ring of `_glyphs_touched`. With the stroke
+  marked by hand and added to the mask the letter left goes from 2,587 px
+  to 14 px, but no rule finds that stroke. This spike states at most
+  three candidate rules in full before any is run, and reports for each
+  what it finds on the six and on p075's balloon, what ink it takes in
+  the 51 other places and elsewhere on the 46 pages, and what it costs
+  the outline on the cleaned page, read against the hand-marked clean.
+  The pass conditions are fixed in the story before anything is measured.
+  Its verdict is one of `a candidate, with its numbers and what it
+  costs`, `no rule is worth building` or `not derivable on this set`. Its
+  output is an audit; it changes no code. It runs after MT-192. **The
+  sample is small and the story says so wherever a number stands:** any
+  rule is shaped on these balloons and judged on the same ones, through
+  one reader's markings. It meets no line of "Done when": it builds
+  nothing, and the truth document has no region on the five sound-effect
+  balloons, so no bench figure would move. Three questions for the user
+  are in MT-193's `## Notes` (Q-1 to Q-3). Standing as defaults the user
+  was told of and did not object to, not as approvals: truth regions for
+  the five are added only when a fix is planned, and MT-189's planning
+  reads MT-192's audit first and still needs the user's scream pages.
 
 ## Deliberately not in this epic
 
