@@ -112,6 +112,11 @@ Anything not on this list is not in v1.
   untouched art) adds a label rather than erasing, so it does not reopen the
   cleaning problem above. Plan: `docs/backlog/epics/EPIC-12.md` (no stories
   cut); open decisions: O7. This bullet stands unchanged for v1.*
+
+  *Clarified by the user on 2026-12-24: a hand-drawn sound effect **inside**
+  a balloon is that balloon's text, so it is cleaned and translated like any
+  other line. This bullet is about text outside balloons, and for that it
+  stands unchanged.*
 - **No typeset editing.** No dragging or resizing text boxes, no per-bubble font
   or size control, no manual line-break control. If auto-placement is wrong, the
   human fixes it in their image editor.
