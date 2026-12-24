@@ -739,7 +739,8 @@ its box.
 - The same listing code printed the stated settings' counts.
 
 **How it could be wrong.**
-- K-2's 0 of outline and frame is the eye's, over 73 crops, by one reader.
+- K-2's 0 of outline and frame is the eye's, over 73 crops (E-3 says who
+  looked at how many).
 - K-2's hazard is not on this set in the shape that would matter: a
   hairline of 4 px or under, 3 px or more from ink, with fewer than six
   small neighbours. No control built one, and DV-3's outline is 280 px
