@@ -237,13 +237,16 @@ sound effects, on three pages.** By the frozen classes (`eye.tsv`,
 - **What the count leaves out, and it is not little** (E-2, "What the
   list cannot see"). The list holds only places where the mask touches
   a piece of ink over 71 px, and "joined" means joined at an ink
-  threshold of 128. The eye named three near misses, each "one light
-  pixel" from being joined. The writer looked at today's clean of all
-  three after the freeze: **in one of them, b16 on p075, a hand-drawn
-  カチャ, two long thin lines are left down the balloon, a defect of
-  the same kind as b06's streak, in a balloon classed `not joined`.**
-  That class stands, and by the frozen classes the answer is six.
-  By the writer's look it is at least seven balloons on five pages.
+  threshold of 128. The eye named three near misses. One of them,
+  b16 on p075, a hand-drawn カチャ, **comes out with two long thin lines
+  left down the balloon, a defect that looks like b06's streak, in a
+  balloon classed `not joined`.** That class stands and is right by
+  pixels: b16's lettering is not one piece with its outline at any ink
+  threshold under 225 (the diff review's `review\near3.log`). Its cause
+  is a different one, a piece under 71 px that the paper ring refuses
+  (E-2). By the frozen classes the answer is six; the same visible
+  defect is in at least one balloon more, for a reason this story did
+  not study.
 
 ### (2) The cause (AC-5 (2); rests on E-4)
 
@@ -429,6 +432,12 @@ What argues against it, and the writer does not think these are small:
   ringing. Any candidate would be shaped on these five and judged on
   the same five. That is how MT-191's rule came to rest on one case
   with a fitted number.
+- **The join is not the only way in.** b16 shows the same lines left
+  with no join at all: a piece under 71 px, refused by the paper ring
+  at 0.8327 against 0.84 (E-2). The ring is also the test named for
+  four of the six. A rule that finds joins and nothing else would leave
+  b16 as it is, and 124 other cut components that are not oversized
+  were not looked at.
 - **By the rule the ceiling itself is clean and whole in 1 of 6.** If
   that string is taken at its word, the best any rule can do is poor.
   The writer reads it as 4 of 6 for the reasons under (4), and that
@@ -497,8 +506,8 @@ None is filed by this story. Each is yours to accept.
   stated in full before it is measured, by someone who says what they
   had in view; the three things listed under (5); every one of the 52
   places classed `not joined` gains no ink, with the named negatives of
-  MT-191 among them; the eye's three near misses reported by name
-  (b15, b16, b34); each clean judged against the original page as well
+  MT-191 among them; b16 and b34 reported by name, b16 as a
+  case with the defect and no join; each clean judged against the original page as well
   as against today's clean; and the words "shaped on five balloons"
   wherever a number appears.
 - **FU-2 - The same list and the same blind marking on another
@@ -551,8 +560,8 @@ None is filed by this story. Each is yours to accept.
 - **Q-3 - MT-189 says the development set has no lettering joined to
   an outline, and plans to try the erase on a built page. This audit
   has six real cases. Should MT-189 be planned with them?**
-  The numbers: six holders on four pages, five hand-drawn; the ceiling
-  figures above. They are cases a region reaches in part; p020's
+  The numbers: six holders on four pages, five hand-drawn; the figures
+  under Q-1. They are cases a region reaches in part; p020's
   letter is one no region reaches at all.
   (a) **Recommended:** yes. When MT-189 is planned it reads this audit
   first; its Context sentence is corrected, and its AC-4 may use these
@@ -763,7 +772,7 @@ reading; neither is changed.
 
 | | MT-191's eye | MT-191's writer, on the cleaned page | This eye |
 |---|---|---|---|
-| b05, p061 `1109,1251` | `not sure` | "the long hollow top bar of プ ... A leftover of the letter" | `joined` |
+| b05, p061 `1109,1251` | `not sure` | "a leftover of the letter: the long hollow top bar of プ" | `joined` |
 | b06, p061 `1135,1638` | `not sure` | "the bar of プ is left as a wedge ... and the cleaner has drawn a long doubled streak" | `joined` |
 | b01, p061 `239,1698` | `not sure` | "the bar of プ is left as a doubled line across the top" | `joined` |
 | b09, p066 `548,114` | `not sure` | "the cross bar is left as one long line across the balloon" | `joined` |
@@ -814,20 +823,27 @@ and the detector stores a region over all of them.
 - **Lettering one grey pixel short of joined.** "Joined" is decided at
   the cleaner's ink threshold, 128. The eye named three near misses,
   "`not joined` only by one light pixel": b15 and b16 (two hand-drawn
-  カチャ balloons on p075) and b34 (printed speech on p091). The writer
-  measured them on the kit's crops after the freeze
-  (`writer-nearmiss.log`): the lettering becomes one piece with
-  something over 71 px if ink is read at a grey of 163 for b15, 166 for
-  b16 and 154 for b34. So each is separated from the outline by pixels
-  of mid grey, about 154 to 166, which is neither ink (128) nor paper
-  (225).
+  カチャ balloons on p075) and b34 (printed speech on p091). Measured
+  on the lettering's own piece of ink, on the page (the diff review's
+  `review\near3.log`; `writer-nearmiss.log` measured other pieces in the
+  frame for b15 and b16, and its 163 and 166 are not these): b34's tail
+  of ず becomes one piece with the border if ink is read at a grey of
+  154; b16's カチ (`135,269 26x59`, 407 px) joins its outline only at 225,
+  which is paper by the cleaner's own limit, through one pixel; b15's
+  (`100,345 26x48`) only at 254. So b34 is a near miss by one mid-grey
+  pixel, b16 by one pixel that is already paper, and b15 is not a near
+  miss.
   **What today's clean leaves there**, by the writer's look at its own
   crops from M2's saved clean (`writer-near-crops.log`,
   `eye-marks.tsv`): in b16, two long thin lines down the balloon,
   longer than the strokes they start from; in b34, a sliver a few
   pixels long on the bottom border; in b15, one short grey tick.
-  Nobody marked these, nothing was counted on them, and why the lines
-  are left in b16 was not measured.
+  Nobody marked these and nothing was counted on them. The diff review
+  measured b16's piece (`review\b16.log`): 365 of its 407 px are in the
+  raw union, the growth does not take it because its paper ring is
+  0.8327 against 0.84, 30 px are outside the mask and 156 px are still
+  ink today. It is one of the 125 cut components that are not oversized,
+  above.
 - **Lettering on art.** By the product brief, lettering drawn in no
   balloon or caption is left alone. The eye classed such places `not
   joined` with that reason (b14, b25, b27 to b30, and the narration of
@@ -836,8 +852,8 @@ and the detector stores a region over all of them.
 **How it could be wrong.** The classes and the markings are one
 reader's judgement with no truth behind them. That reader was an agent
 that used scripts of its own, so its `not joined` calls rest on an ink
-threshold as much as on an eye; the three near misses show how much
-that matters. The check on H is a straight line against printed type:
+threshold as much as on an eye; b34, one mid-grey pixel from joined,
+shows how much that matters. The check on H is a straight line against printed type:
 it bounds how well the eye read coordinates, not how well it tells a
 brushed stroke from a brushed outline, and the kit showed H's character
 without its line elsewhere. Control (b) is weak evidence: 14 of the 22
@@ -1018,7 +1034,9 @@ a different join and, for b05, a different verdict on the ring. The
 ring shares after the cut are biased upward by the cut, which is
 printed for the pieces that pass and not for those that fail. "Refused
 by" is a reading of which settings admit a piece, not a trace of the
-function. Six balloons.
+function. That no cut-free piece holds other ink follows from how the
+join is defined and could not have come out otherwise; the only part of
+this control that could fail is a join of 0 px. Six balloons.
 
 ### E-5 The ceiling, and the streak (AC-4)
 
@@ -1134,9 +1152,9 @@ four times enlarged, on a screen rendering of each image.
 - That the eye's six markings are the lettering and nothing else. One
   reader, checked on a straight line and by the writer's look at the
   marking drawn on M2's crops, not by a second marking.
-- That "joined" at an ink threshold of 128 is the right line. Three
-  places sit one mid-grey pixel on the other side of it, and one of
-  them shows the defect.
+- That "joined" at an ink threshold of 128 is the right line. One
+  place, b34, sits one mid-grey pixel on the other side of it. And the
+  defect does not need a join: b16 shows it with none.
 - That a list drawn from oversized components holds the cases. Four of
   the eight other holders with cut ink were not looked at, and 284 mask
   components are outside the list.
@@ -1156,8 +1174,9 @@ four times enlarged, on a screen rendering of each image.
 - No benchmark page, crop, project or truth file, in any copy.
 - Whether a rule can find the stroke. No candidate was stated.
 - Why the detector's regions stop short of the stroke's far end.
-- Why two long lines are left in b16's balloon, which the eye classed
-  `not joined`; what is left in the other 51 `not joined` places.
+- Why the model draws two long lines in b16's balloon from 30 px left
+  outside the mask, and how many of the other 124 cut components that
+  are not oversized show the same; what is left in the other 51 `not joined` places.
 - Why the balloon's own line is erased at the lower right of b09 and
   the bottom of b41 today.
 - The four holders with under 6 px of cut ink from components that are
