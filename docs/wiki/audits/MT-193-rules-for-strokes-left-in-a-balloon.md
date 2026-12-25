@@ -220,7 +220,7 @@ in this section.
 
 | | P-1, it finds | P-2, it takes nothing elsewhere | P-3, it costs no more than the ceiling | Result |
 |---|---|---|---|---|
-| **A** | `not met`, on the mask half alone (E-2; `masks.log`) | `not met` (E-3). It hangs on 3 px; see below | `not established` (E-4, E-5) | **`does not pass`** |
+| **A** | `not met`, on the mask half alone (E-2; `masks.log`) | `not met` (E-3). By the reader's classes it hangs on 3 px; see below | `not established` (E-4, E-5) | **`does not pass`** |
 | **B** | `not met`, on the mask half alone (E-2; `masks.log`) | `met` (E-3). It rests on one guess by the reader; see below | `not established` (E-4, E-5) | **`does not pass`** |
 | **C** | `not met`, on the mask half alone (E-2; `masks.log`) | `not met` (E-3): 53 px in two of the 51 | `not established` (E-4, E-5) | **`does not pass`** |
 
@@ -260,26 +260,37 @@ And whether P-3 is asked of B depends on whether B found b05, which is
 itself `not established`. This audit follows the ruling. Either reading
 gives `does not pass` for all three.
 
-**P-2 for A hangs on 3 px, and the writer would rest nothing on it.**
-A takes 0 px in the 51. Outside the frames it adds ink to three
-components. The reader's sheet split one of them into four items, and
-the reader classed three `lettering` (311 px) and one, r06, `not
-lettering` (3 px, a frame one pixel wide). The measurer's rule, written
-down before any run, makes a component `not lettering` if any item of it
-is. The reader itself doubted r06: "it could belong to the numeral". The
-Contract asked for one item per component, which was not made, so how
-the reader would have classed the whole is not known. `p2.log` says `not
-met` and that is what the table gives. It changes no result.
+**P-2 for A: the class that decides it is 3 px, and the masks say more
+than the class does.** A takes 0 px in the 51. Outside the frames it
+adds ink to three components. The reader's sheet split one of them into
+four items, and the reader classed three `lettering` (311 px) and one,
+r06, `not lettering` (3 px, a frame one pixel wide). The measurer's
+rule, written down before any run, makes a component `not lettering` if
+any item of it is. The Contract asked for one item per component, which
+was not made, so how the reader would have classed the whole is not
+known. `p2.log` says `not met` and that is what the table gives. Two
+things the diff review computed from the masks and MT-192's marking
+stand beside it (`review\rv2.log`). r06's 3 px are no part of what A
+takes: they are ink 2 px from the taken piece that production's own
+dilation brings in, and the eye marked none of them as letter. And in
+r22, which the reader classed `lettering` on all the ink in its frame,
+101 of the 187 px A gains are ink the eye did not mark: the balloon's
+own line at b05's upper left. So by the reader A fails P-2 on 3 px; by
+the eye's marking A puts 104 px of ink that is not letter into the mask
+outside the frames, 101 of them in b05. The marking is not P-2's oracle.
+It changes no class and no result.
 
-**P-2 for B rests on one guess.** The reader classed seven items on
-p061 `lettering` on one reading: that a shape drawn three times there is
-a hollow figure "70". It put that at about three in four. If the seven
+**P-2 for B rests on one guess.** The reader classed seven items on p061
+`lettering` on one reading: that a shape drawn three times there is a
+hollow figure "70". It put that at about three in four. If the seven
 were wrong, P-2 would be `not met` for B as well, and for A on 498 px
 and not on 3. The writer looked at the source: the shape is the first
 character of the phone's sound effect, プ, drawn hollow, whose two parts
 look like a 7 and a 0. So the ink is lettering, as the reader classed
 it, though not for the reason it gave. **The writer's look decides
-nothing and changes no class** (E-3).
+nothing and changes no class** (E-3). By the eye's marking, 289 of the
+331 px B gains outside the frames are letter, 8 unsure and 34 neither
+(the diff review's `review\rv2.log`); that decides nothing either.
 
 ### (2) The verdict over the story (AC-5 (2))
 
@@ -292,6 +303,9 @@ is established.
 
 - None of the three stated rules covers the letter in all three balloons
   of p061. Masks alone show it.
+- A and C put 102 px of ink the eye did not mark into the mask in b05,
+  against 25 for the hand marking and 21 for B. Masks alone show it
+  (E-4).
 - None finds the sound effect on either of the other two pages.
 - C's second way in does what it was added for on p075: b16's letters
   go, and the clean is the same as with the piece put in by hand. It
@@ -318,16 +332,21 @@ the cost count works.
 
 **Why `no rule is worth building` was not taken.** It was open, and it
 is the tidier answer. It says more than the evidence does. What is
-established against the rules is narrow: three stated rules each leave
-a small piece of letter out of the mask, A by one blob of 12 px in one
-balloon. On masks the two ways of finding a join fail on *different*
-balloons of p061: A covers b01 and b06, B covers b05. That does not
-show a rule would work. It does show that "no rule of this kind can
-cover these three" has not been measured. And "not worth building" is a
-judgement of gain against cost, with the cost unmeasured. A rule joined
-from A and B would be a fourth candidate, stated after the results, on
-the same six balloons. This story forbids that, rightly, and this set
-cannot judge it.
+established against the three rules is this, all of it by masks alone or
+on a page where the control held. A and C leave one blob of 12 px of the
+letter out in b05, and take 102 px of that balloon's other ink with what
+they do cover. B leaves 160 px out in b01 and 137 px in b06. All three
+leave a blob out in b09, none changes b41, and on the built case none
+does anything. None meets the mask half of P-1 at any of the 24
+neighbouring settings. That is a good deal against these three rules. It
+is not a measurement of rules of this kind: on masks the two ways of
+finding a join fail on *different* balloons of p061: A covers b01 and
+b06, B covers b05. That does not show a rule would work. It does show
+that "no rule of this kind can cover these three" has not been measured.
+And "not worth building" is a judgement of gain against cost, with the
+cost unmeasured. A rule joined from A and B would be a fourth candidate,
+stated after the results, on the same six balloons. This story forbids
+that, rightly, and this set cannot judge it.
 
 **What would make the other verdict right.** If you hold that five
 balloons on three pages, with no bench figure reading them, are not
@@ -360,12 +379,13 @@ Nothing in MT-189 is changed by this story. Three things should be read
 with this audit beside them when it is planned.
 
 - **A check that two cleans of one page agree can fail on p061.** It
-  failed here in the run of record and in all three repeats, where
-  MT-192's held (E-5, E-6). MT-189 plans to try an erase on a page. If
-  it uses a check of this kind, its plan should say, before anything is
-  measured, what a pair that differs voids: the whole page, or the
-  balloons near the pixels that differ. This story said "every condition
-  read there", and lost three of its five balloons to 2 px.
+  failed here in the run of record, and again in each of three repeats
+  ordered after the results were seen, where MT-192's held (E-5, E-6).
+  MT-189 plans to try an erase on a page. If it uses a check of this
+  kind, its plan should say, before anything is measured, what a pair
+  that differs voids: the whole page, or the balloons near the pixels
+  that differ. This story said "every condition read there", and lost
+  three of its five balloons to 2 px.
 - **These rules cannot act where no region reaches.** All three let a
   piece in by the share of it the detector covers. MT-189's class is
   lettering no region reaches at all. Nothing measured here speaks to
@@ -1007,9 +1027,11 @@ Nothing was left unclassed by the cap (`kit-count.log`).
   one item for this component would have been a frame `214,1643 1015x94`
   round both balloons, which the reader was never shown. r06 is 3 px in
   a frame `321,1725 1x3`. The reader's doubt on it: "it could belong to
-  the numeral". The writer looked at r06's sheet: at that place the ring
-  of the プ lies against the balloon's own line, and the writer cannot
-  say which of the two a column of 3 px belongs to.
+  the numeral". The writer looked at r06's sheet and could not say
+  whether a column of 3 px there belongs to the ring of the プ or to the
+  balloon's own line. The masks can (the diff review's
+  `review\rv2.log`): the 3 px are outside A's take, 2 px from it,
+  brought in by production's dilation, and the eye marked none of them.
 - **The seven that rest on one guess.** r01, r13, r14, r19, r20, r22 and
   r24, all on p061. The reader: "I read it as a large hollow hand-drawn
   "70" and classed the outline of the 7 as lettering. If it is an object
@@ -1023,13 +1045,18 @@ Nothing was left unclassed by the cap (`kit-count.log`).
   nothing. No result changes either way: all three fail P-1.
 - **What the writer sees at those seven.** On the source crops of b01,
   b05 and b06 the shape is a フ with a small ring beside it, drawn
-  hollow, with ル three times below: プルルル, the phone's ring that
-  MT-192's audit names. The フ looks like a 7 and the ring like a 0. So
-  the writer reads the ink as lettering, the first character of the
-  sound effect. That is one more reader's look, by one who knows what
-  MT-192 called these balloons. **It changes no class and decides
-  nothing.** Whether the particular pixels in each frame are ink MT-192's
-  eye marked as letter was not computed.
+  hollow, with ル three times below: プルルル, the phone's ring that MT-192's
+  audit names. The フ looks like a 7 and the ring like a 0. So the writer
+  reads the ink as lettering, the first character of the sound effect.
+  That is one more reader's look, by one who knows what MT-192 called
+  these balloons. **It changes no class and decides nothing.** The diff
+  review computed which of the gained pixels MT-192's eye marked
+  (`review\rv2.log`), as letter / unsure / neither. A and C: r13 5 / 0 /
+  0; r14 112 / 10 / 0; r19 170 / 14 / 0; r22 86 / 0 / 101; r06 0 / 0 /
+  3; r10 74 / 0 / 0; r05 3 / 0 / 0. B: r01 61 / 0 / 0; r13 5 / 0 / 0;
+  r24 41 / 6 / 4; r20 95 / 0 / 21; r03 84 / 2 / 9; r05 3 / 0 / 0. Six of
+  the seven are mostly or wholly ink the eye marked as letter. r22 is
+  not: more of what A gains there is the balloon's line than the letter.
 - **The reader's other doubts**, its words: r18 `not lettering` "by the
   majority-ink rule ... a different binarisation could tip it" (a
   control); r22 and r27 "mixed frames classed lettering on an estimate
@@ -1073,15 +1100,17 @@ Nothing was left unclassed by the cap (`kit-count.log`).
   same ids, and the kit was unchanged at the freeze (`p2.log`,
   `freeze-reader.txt`).
 
-*How it could be wrong.* The classes are one reader's, with viewing
-aids of its own and with a wrong reading of the central shape that
-happened to give the class the writer would give. Its blindness rests on
-its report. The split into items (reading 9) lets 3 px decide a
-component of 314. P-2's first half, the 51, needs no reader and is the
-firmer half: 0, 0 and 53 px. The 51 themselves are MT-192's eye's
-classes. Four of them (b03, b12, b28, b56) hold ink outside the mask
-today that may be lettering left (the story's Notes); no candidate at
-its stated setting adds a pixel there.
+*How it could be wrong.* The classes are one reader's, with viewing aids
+of its own and with a wrong reading of the central shape that happened
+to give the class the writer would give. Its blindness rests on its
+report. The split into items (reading 9) lets 3 px decide a component of
+314. The reader was asked about all the ink inside a frame and was not
+shown which of it a rule gained; in r22 the two differ, and the class
+`lettering` stands over 101 px of gained outline. P-2's first half, the
+51, needs no reader and is the firmer half: 0, 0 and 53 px. The 51
+themselves are MT-192's eye's classes. Four of them (b03, b12, b28, b56)
+hold ink outside the mask today that may be lettering left (the story's
+Notes); no candidate at its stated setting adds a pixel there.
 
 ### E-4 What each candidate costs on the cleaned page (AC-4)
 
@@ -1302,13 +1331,14 @@ both are given.
   the knot a little heavier; the writer would call it clean. B: both
   lines still there; not clean.
 - **b05, p061.** Today: two long thin lines. Ceiling: empty, outline
-  whole. **A and C: the lines are gone, and so is the balloon's own
-  line at the upper left, from the join up and round to the top, with a
-  dark blot where the bar met it.** B: empty, outline whole, one small
-  nub on the line; to the writer's eye as good as the ceiling. The
-  count says B is not found, by one blob of 7 px, `n.e.` Look and count
-  disagree; both stand. The loose mask: the whole upper left of the
-  outline gone, a longer stretch than under A.
+  whole. **A and C: the lines are gone, and so is the balloon's own line
+  at the upper left, from the join up and round to the top, with a dark
+  blot where the bar met it.** B: empty, outline whole, one small nub on
+  the line; to the writer's eye as good as the ceiling. The log reads
+  one blob of 7 px of letter still ink on this clean, `n.e.`; by the
+  ruling, whether B found b05 is `not established`. Look and log
+  disagree; both stand, and neither is a result. The loose mask: the
+  whole upper left of the outline gone, a longer stretch than under A.
 - **b06, p061.** Today: the bar, and a long streak drawn down the
   balloon. Ceiling: empty. A and C: empty, a short thickening on the
   line at the left; the writer would call it clean. B: one long line of
@@ -1355,9 +1385,10 @@ not a measure.
 - **For "A and B fail on different balloons" to mislead:** a rule joined
   from both might cover all three and still cost b05's outline, as A's
   picture of b05 suggests and no established figure shows.
-- **For P-2 to be wrong:** r06's 3 px could be letter (A `met`); the
-  seven p061 items could be an object (B `not met`). Neither changes a
-  result.
+- **For P-2 to be wrong:** the reader's class of r06 would have to be
+  wrong, and the eye's marking agrees with it (A stays `not met`); or
+  the seven p061 items would have to be an object (B `not met`), and the
+  eye marked most of that ink as letter. Neither changes a result.
 - **For the repeats to matter:** the story would have to allow a second
   look after the results. It does not.
 
@@ -1371,8 +1402,8 @@ not a measure.
   stated settings only.
 - The neighbouring settings on any page but p061, so whether b09 or b41
   is found at a neighbouring value; the loose settings on any clean.
-- Whether the ink a candidate gains outside the frames is ink the eye
-  marked as letter, pixel by pixel.
+- Whether the ink a candidate gains inside the frames of the 51 is
+  lettering by any marking: the eye marked only the six.
 - Whether the 82 px lost on p089 under C are lettering.
 - A second marking of the six (the story's PO-8), and a second reader.
 - The Contract's one item per component for the reader (E-3).
@@ -1415,6 +1446,11 @@ ran `p2.py` once, through `t.sh`, to `out\p2.log` (0.5 s, no model).
 - **The reader worked outside its folder** to the extent of writing
   viewing aids to its own scratch folder and using neighbouring windows.
   It read nothing outside the kit, by its report.
+- **The sheets for the user hold five of the seven balloons**, not a row
+  for each: b41 and b07, which no rule changes, are named on sheet 2 and
+  not shown, and the third rule has a picture of its own only where it
+  differs from the first's (b16). The crops left out are byte-equal to
+  ones shown or to today's clean.
 - **The measurer listed `D:\bench\review\`**, names only (Scope).
 - **The measuring report, "B misses b05 by one blob of 7 px"**, and its
   table marking b01 and b06 "found" under A and C, and DV-5 c "yes by
