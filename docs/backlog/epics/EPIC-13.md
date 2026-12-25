@@ -388,9 +388,15 @@ candidate 5, the inpainter's strokes inside an erased balloon:
   lettering drawn into a balloon's outline (p020's scream, which the user
   decided is speech), what would make one reach it, what that costs in
   drawn art newly taken, and whether such lettering can be erased without
-  the outline. Its output is an audit; it changes no code. Derived on the
-  development set, which has no case of this kind (its Q-1 asks the user
-  for pages). The truth region on p020 is the user's own edit.
+  the outline. Its output is an audit; it changes no code. *Planned
+  2026-12-24:* it is derived on five pages of the same series that hold
+  cries and yawns brushed into balloons (found by the orchestrator, and
+  approved by the user on 2026-12-24: "Yes, use all five and start
+  MT-189"), beside the development set, which has no lettering of this
+  kind that no region reaches. It measures one fixed grid of detector
+  settings and no other rule, and reads p020 once, with the detector
+  alone (the user, 2026-12-08: "Yes, diagnosis only"). The truth region
+  on p020 is the user's own edit.
 
 After MT-188's planning (2026-12-09; the user's answers to its Q-4 to Q-7:
 "Build, lower the bar", "Lettering, not art", "Yes, widen it", "File it,
