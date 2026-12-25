@@ -252,6 +252,17 @@ On the development set, before and after the epic:
   question comes back to the user: p020 taken out of this line and named
   as a known miss, as p075's three balloons were on 2026-12-07.
 
+  *Amended 2026-12-25 (the user, answering MT-189's Q-1: "Known miss").*
+  **p020 is taken out of the line above and is a known miss.** The line now
+  rests on p012, p016 and p018, and is met when all three are. MT-189 found
+  the detector puts no box over the う, and expects no setting of its two
+  thresholds to change that (expected from a like balloon; none was
+  computed on p020;
+  `docs/wiki/audits/MT-189-display-lettering-no-region.md`, Decided (4)).
+  The scream is still speech to translate (MT-186 Q-5); a way for the user
+  to add a missed region by hand is planned outside this epic (MT-189's
+  Q-2: "yes").
+
 - *Added 2026-12-08 (the user, answering MT-187's Q-7: "Add it").* On the
   development set, re-measured on the built code (MT-187 DV-4), fewer than
   91 typeset blocks use half or less of their fitting height (91 is the
