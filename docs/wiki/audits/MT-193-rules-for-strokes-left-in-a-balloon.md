@@ -192,8 +192,8 @@ restated before anything is counted.
   and after (`dv1-before.log`, `dv1-after.log`). No bench run, gate run
   or self-test was made. The writer loaded no model.
 - **What changed in the repository:** this file and the story (the
-  pasted result blocks of DV-1 to DV-5 and three lines under
-  `**Resolved:**`).
+  pasted result blocks of DV-1 to DV-5, lines under `**Resolved:**`, the
+  measurer's amendment written into C-7, and `## Diff review`).
 - **Cost:** 681.2 s of machine time for the run of record (`times.log`,
   the writer's addition of its first eleven lines), and 367.6 s for the
   three repeats (`p061-repeat-times.log`, the writer's addition): 1,048.8
@@ -266,11 +266,12 @@ adds ink to three components. The reader's sheet split one of them into
 four items, and the reader classed three `lettering` (311 px) and one,
 r06, `not lettering` (3 px, a frame one pixel wide). The measurer's
 rule, written down before any run, makes a component `not lettering` if
-any item of it is. The Contract asked for one item per component, which
-was not made, so how the reader would have classed the whole is not
-known. `p2.log` says `not met` and that is what the table gives. Two
-things the diff review computed from the masks and MT-192's marking
-stand beside it (`review\rv2.log`). r06's 3 px are no part of what A
+any item of it is. The Contract as planned asked for one item per
+component, which was not made, so how the reader would have classed the
+whole is not known. `p2.log` says `not met` and that is what the table
+gives. Two things the diff review computed from the masks and MT-192's
+marking stand beside it (`D:\bench\review\mt193\review\rv2.log`; the
+diff review's folder, not `out\`). r06's 3 px are no part of what A
 takes: they are ink 2 px from the taken piece that production's own
 dilation brings in, and the eye marked none of them as letter. And in
 r22, which the reader classed `lettering` on all the ink in its frame,
@@ -305,7 +306,9 @@ is established.
   of p061. Masks alone show it.
 - A and C put 102 px of ink the eye did not mark into the mask in b05,
   against 25 for the hand marking and 21 for B. Masks alone show it
-  (E-4).
+  (E-4). The 102 px are in b05's zone and outside its frame: the 101 px
+  of (1) and one speck beside them. 98 are in what A takes, and the
+  dilation brings in 4.
 - None finds the sound effect on either of the other two pages.
 - C's second way in does what it was added for on p075: b16's letters
   go, and the clean is the same as with the piece put in by hand. It
@@ -334,19 +337,19 @@ the cost count works.
 is the tidier answer. It says more than the evidence does. What is
 established against the three rules is this, all of it by masks alone or
 on a page where the control held. A and C leave one blob of 12 px of the
-letter out in b05, and take 102 px of that balloon's other ink with what
-they do cover. B leaves 160 px out in b01 and 137 px in b06. All three
-leave a blob out in b09, none changes b41, and on the built case none
-does anything. None meets the mask half of P-1 at any of the 24
-neighbouring settings. That is a good deal against these three rules. It
-is not a measurement of rules of this kind: on masks the two ways of
-finding a join fail on *different* balloons of p061: A covers b01 and
-b06, B covers b05. That does not show a rule would work. It does show
-that "no rule of this kind can cover these three" has not been measured.
-And "not worth building" is a judgement of gain against cost, with the
-cost unmeasured. A rule joined from A and B would be a fourth candidate,
-stated after the results, on the same six balloons. This story forbids
-that, rightly, and this set cannot judge it.
+letter out in b05, and put 102 px of that balloon's other ink into the
+mask with what they do cover. B leaves 160 px out in b01 and 137 px in
+b06. All three leave a blob out in b09, none changes b41, and on the
+built case none does anything. None meets the mask half of P-1 at any of
+the 24 neighbouring settings. That is a good deal against these three
+rules. It is not a measurement of rules of this kind: on masks the two
+ways of finding a join fail on *different* balloons of p061: A covers
+b01 and b06, B covers b05. That does not show a rule would work. It does
+show that "no rule of this kind can cover these three" has not been
+measured. And "not worth building" is a judgement of gain against cost,
+with the cost unmeasured. A rule joined from A and B would be a fourth
+candidate, stated after the results, on the same six balloons. This
+story forbids that, rightly, and this set cannot judge it.
 
 **What would make the other verdict right.** If you hold that five
 balloons on three pages, with no bench figure reading them, are not
@@ -1296,18 +1299,24 @@ Every count made for the three balloons under every mask, and every
 count at the 24 neighbouring settings, is the same in each repeat as in
 the run of record: "EVERY COUNT of repeat N that is not the run of
 record's: 0", three times, and "at the neighbouring settings: 0"
-(`p061-repeat-diff.log`).
+(`p061-repeat-diff.log`). That comparison covers the counts of the three
+balloons and of the neighbouring settings. It does not cover the page's
+count outside every zone (E-4), and that one moved: 1 and 1 px for A and
+B in the run of record, then 2 and 2, 0 and 1, 2 and 2 in the three
+repeats; C's 20,961 is the same in all four
+(`out\p061-repeat-N\clean-p061.json`, read by the diff review, round 2,
+`D:\bench\review\mt193\review\r2c.py`).
 
 **What the writer makes of this, and does not.** The repeats show the
 difference is not a one-off, and that in three later runs it was small
 and far from the balloons. They do not show where the run of record's 2
 px lay. **The ruling's must-not list now reads harder than the repeats
-would suggest**: on their showing the p061 counts look steady. This
-audit keeps to the ruling all the same. The control was fixed before
-the run, it failed, and a repeat made after the results were seen is
-the kind of second look the story was built to keep out. So `## Decided`
-rests on no p061 clean figure, and "A and C find b01 and b06" is not
-written as a result anywhere here.
+would suggest**: on their showing the counts for the three balloons look
+steady. This audit keeps to the ruling all the same. The control was
+fixed before the run, it failed, and a repeat made after the results
+were seen is the kind of second look the story was built to keep out. So
+`## Decided` rests on no p061 clean figure, and "A and C find b01 and
+b06" is not written as a result anywhere here.
 
 *How it could be wrong.* Three repeats of one page on one machine in
 six minutes. A grey that is unchanged at two pixels says nothing about
@@ -1436,9 +1445,10 @@ ran `p2.py` once, through `t.sh`, to `out\p2.log` (0.5 s, no model).
 - **`p2.py` reads the failure differently from the ruling**: P-1 `not
   established` (ruling: `not met`, on the mask half alone) and P-3 of B
   `not asked` (ruling: `not established`).
-- **The reader's kit is not the one C-7 describes** for a component
-  whose gained ink lies in several places (reading 9). One condition, A's
-  P-2, turns on it.
+- **The reader's kit is not the one C-7 described when it was planned**
+  for a component whose gained ink lies in several places (reading 9).
+  One condition, A's P-2, turns on it. The measurer's rule was written
+  into C-7 afterwards, labelled, on the diff review's finding.
 - **C-3 expected this story's zone counts to differ from MT-192's.** On
   the six, for the four figures compared, they are equal (E-4).
 - **Three of the reader's six controls test less than planned**: a
@@ -1478,6 +1488,10 @@ or your decline, closes the question.
 - **`xcheck.py`, `off.py`, `masks.py`, `built.py`, `pages.py`,
   `clean.py`, `clean.sh`, `kit.py`, `p2.py`, `llm.py`, `dv1.sh`,
   `t.sh`, `queue.sh`.** The measuring, in the Contract's order.
+- **The diff review's, in `review\`:** `rv.py`, `rv2.py`, `rv3.py`,
+  `strip.py` (round 1) and `r2a.py`, `r2b.py`, `r2c.py` (round 2), with
+  their logs and pictures. They load no model. Unreviewed, like the
+  rest.
 - **`repeat.sh`, `repeat_p061.py`, `repeat_diff.py`.** The diagnostic
   repeats.
 - **`reader\`, `reader-src\`.** The reader's kit and its sources.
