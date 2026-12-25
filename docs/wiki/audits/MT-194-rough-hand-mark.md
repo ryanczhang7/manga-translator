@@ -26,7 +26,7 @@ and `ocr.log` hold bytes `grep` takes for binary; read them with
 `grep -a`. A count the writer made itself is in `writer-recount.log`
 and says so.
 
-**Three things a reader should have before any number.**
+**Four things a reader should have before any number.**
 
 1. **The shapes are an agent's, and an agent's rough shape is not a
    user's hand.** It has no tremor and no hurry and does not slip to one
@@ -290,26 +290,39 @@ MT-189's marks, and with no clean run** (`review\round1.md`,
 | outline with letter ink within 4 px (strokes meet it) | 4.7 %, 226 px in 10 stretches | 9.0 %, 97 px in 5 | 12.3 %, 110 px in 8 |
 | letter ink outside the outline | 48 px | 37 px | 46 px |
 
-Under K a loop that keeps off the outline takes the strokes and nothing
-else, however loose it is inside, so the careful mark grown 12 px does
-not stand in for it. The review put shapes inside the outline through
-the shipped `erase_mask`, again with no cleaner:
+Under K a loop that keeps off the outline takes the strokes and the
+outline close to them, so the careful mark grown 12 px does not stand in
+for it. **No loop inside the outline was drawn, by an agent or a
+person.** The review made shapes from the outline line itself, moved
+inward by a fixed distance: hundreds of points that follow every jag,
+which no hand draws. It put them through the shipped `erase_mask`, again
+with no cleaner. The last two rows are the nearest thing to a loop: a 9-
+or 10-point polygon made mechanically.
 
 | K's erase mask holds this much outline ink | S2 | S5 | S6 |
 |---|---|---|---|
 | the careful mark (this audit's figure, reproduced by the review) | 1,319, 11.4 % | 1,285, 39.4 % | 927, 46.2 % |
 | the loop as drawn (this audit's figure, reproduced) | 8,544, 73.8 % | 2,275, 69.7 % | 1,792, 89.4 % |
-| a shape kept 4 px inside the outline; letter ink left outside the mask | 1,751, 15.1 %; 0 px | 1,024, 31.4 %; 0 px | 662, 33.0 %; 0 px |
-| a shape kept 8 px inside; letter ink left | 569, 4.9 %; 11 px | 488, 15.0 %; 28 px | 439, 21.9 %; 22 px |
-| a 9-point polygon on the 20 px grid, made mechanically from the interior; letter ink left | 10 points cannot follow S2's jagged outline: 59.1 % | 1,292, 39.6 %; 31 px | 907, 45.2 %; 18 px |
+| the outline line itself moved 4 px inward (not a drawn loop); letter ink left outside the mask | 1,751, 15.1 %; 0 px | 1,024, 31.4 %; 0 px | 662, 33.0 %; 0 px |
+| the outline line moved 8 px inward; letter ink left | 569, 4.9 %; 11 px | 488, 15.0 %; 28 px | 439, 21.9 %; 22 px |
+| a 9- or 10-point polygon on the 20 px grid, made mechanically; letter ink left | 10 points, 52 % of its edge outside the outline: 6,838, 59.1 %; 262 px | 1,292, 39.6 %; 31 px | 907, 45.2 %; 18 px |
+| the same polygon off the grid (on S5 and S6 wholly inside the outline); letter ink left | 8,516, 73.6 %; 108 px | 858, 26.3 %; 78 px | 994, 49.6 %; 0 px |
 
-So K's mask for a shape kept 4 to 8 px inside the outline holds 4.9 to
-15.1 % of S2's outline ink, 15.0 to 31.4 % of S5's and 21.9 to 33.0 %
-of S6's, against 11.4 %, 39.4 % and 46.2 % for the careful mark, and
-leaves 0 to 28 px of lettering. That is a mask, not a cleaned page:
-**what such a loop costs is not established.** "Why" 6 says a
-continuous stretch matters more than the amount, and nobody has looked
-at a clean of such a loop. The room it has to be drawn in is a median
+So K's mask for the outline moved 4 to 8 px inward holds 4.9 to 15.1 %
+of S2's outline ink, 15.0 to 31.4 % of S5's and 21.9 to 33.0 % of S6's,
+against 11.4 %, 39.4 % and 46.2 % for the careful mark, and leaves 0 to
+28 px of lettering. That is the best case, and it is narrow. Moved only
+2 px inward the mask holds 71 to 78 % of the outline ink on all three, as
+the drawn loops did; moved 12 px it leaves 138 to 335 px of lettering
+(diff review round 2, `review\r2\own.out`). A loop of a few points does
+worse than the best case: the 9-point polygons hold 26 to 50 % on S5 and
+S6, at or above the careful mark on S6 even when wholly inside the
+outline, and the 10-point one on S2 holds 59 to 74 %. A person's loop
+would differ from all of these. These are masks, not cleaned pages:
+**what such a loop costs is not established.** "Why" 6 says a continuous
+stretch matters more than the amount, the careful mark itself broke S6's
+outline with 46.2 % in its mask, and nobody has looked at a clean of such
+a loop. The room it has to be drawn in is a median
 of 56 px on S2, 16 on S5 and 14 on S6, and none where strokes meet the
 outline (5 to 12 % of its length). Whether a hand keeps to that at
 whole-page size, or only zoomed in, is not known. A box cannot be kept
@@ -373,11 +386,18 @@ against EPIC-14 and `product-brief.md` §5.
   MT-193 tested three ways, and none passed. **Not recommended.**
 - **O-4 One more free test, of a loop kept inside the outline, under
   K** (FU-1). This is the mark EPIC-14 describes and this test did not
-  draw. *Known:* by arithmetic its mask holds no more outline ink than
-  the careful mark's on S5 and S6 and about as much on S2, and leaves
-  under 30 px of lettering (the diff review's figures, above). *Not
+  draw. *Known:* by arithmetic, the outline itself moved 4 to 8 px inward
+  gives a mask with less outline ink than the careful mark's on S5 and S6
+  and about as much on S2, and leaves under 30 px of lettering. That is a
+  best case nobody drew. A mechanical loop of 9 or 10 points did worse:
+  about as much outline ink as the careful mark on S5 and S6, and the
+  careful mark broke S6; 59 % or more on S2 (the diff review's figures,
+  above). *Known against it:* the loop has to stay a few px off the
+  outline's ink all the way round, and the strokes meet the outline on 5
+  to 12 % of its length. *Not
   known:* what the cleaned page looks like, and whether a person keeps
-  a loop inside 14 to 56 px of room without zooming. Cost: the same
+  a loop inside 14 to 56 px of room without zooming, or how many points such a
+  loop needs: ten were not enough on S2 in the one try made. Cost: the same
   pages, scripts and readers; new loops by an agent with the tool
   refusing a loop that leaves the balloon, and yours beside them if you
   will draw some (about ten minutes); no paid call; about five minutes
