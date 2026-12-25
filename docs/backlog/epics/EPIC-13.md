@@ -467,6 +467,16 @@ study", its Q-2, option (a)):
   a balloon. MT-189 is its neighbour (lettering no region reaches); the
   line between them is in MT-192's `## Out of scope`. It meets no line
   of "Done when": it builds nothing.
+  *Planned 2026-12-24.* Counted without the model on MT-191's copy, as an
+  expectation the spike re-measures: the eye is shown 58 pieces of the
+  erase mask, the 54 that hold an oversized component and four more that
+  hold cut ink of smaller ones; no truth region lies on any of the five
+  balloons MT-191 saw, so the bench does not see them today; and with the
+  planner's own marking, the プ on p061 cut free of its outline is still
+  109 x 91 px, over the 71 px limit, so the join is not expected to be
+  the whole cause there. The Goal's sentence of 2026-12-24 still has no
+  line under "Done when" (MT-192 `## Notes`, PO-1); whether it gets one
+  is the user's, after the audit.
 
 ## Deliberately not in this epic
 
