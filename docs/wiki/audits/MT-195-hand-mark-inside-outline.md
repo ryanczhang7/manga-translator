@@ -86,7 +86,15 @@ proposed. The two halves of the result are not alike:
   as good as the careful mark's, and balloon 4 a little worse at one
   corner (sheet 1). By the rule fixed beforehand they are failures all
   the same, and three balloons would each have had to come out the
-  other way for `build`.
+  other way for `build`. On balloon 1 the wide rim also erased about
+  twice as much of the drawing beside the lettering as the careful mark
+  (1,785 to 2,005 px against 920, E-3), which the rule did not judge.
+  **The one pass is as thin as the failures.** Balloon 3 passes only
+  because one reader called the careful mark's own outline broken there;
+  the other reader, and both readers of the earlier test, did not, and by
+  their reading balloon 3 fails too. So under the wide rim nothing is
+  settled by a clear margin, in either direction: a second pair of
+  readers could have given anything from no balloon passing to all four.
 
 So `stop` is a firm "no" for N. For K it is "not good enough by a
 strict rule, by small margins, on an agent's loops": weaker than
@@ -190,7 +198,7 @@ unsure of in its report.
 | form | line | what decided it |
 |---|---|---|
 | S1 D, J1, J2, K | fails: lettering | **Reader B alone**: "a few faint dots at the foot of the tall stroke ... (very small, unsure)" on `r29`, `r04`, `r16`, where it wrote `lettering gone` on the reference. **B named all three as unsure.** Reader A reported a 3 px fleck on each and also lettering on the reference, so A makes no fail (below). Count 49, 99, 93 against 347: the forms leave *less* letter ink than the careful mark. |
-| S2 D, J1, K | fails: outline and lettering | *Outline:* both readers `broken` for 4 to 5 px at one cusp (A `r25`, `r05`: 5 px; B `r25`, `r21`: 4 and 5 px), the reference not broken. **Both readers named these pictures as unsure**; A: "could fairly be read as whole or continuous". *Lettering:* reader B alone, a "tiny faint speck" and "small dark specks" of one stroke (not named unsure). Count 440 and 479 against 402: no fail. |
+| S2 D, J1, K (read at 0.843 scale) | fails: outline and lettering | *Outline:* both readers `broken` for 4 to 5 px at one cusp (A `r25`, `r05`: 5 px; B `r25`, `r21`: 4 and 5 px), the reference not broken. **Both readers named these pictures as unsure**; A: "could fairly be read as whole or continuous". *Lettering:* reader B alone, a "tiny faint speck" and "small dark specks" of one stroke (not named unsure). Count 440 and 479 against 402: no fail. |
 | S2 J2, K | fails: outline and lettering | Both readers `broken`, 142 and 160 px: a whole curve of the outline is gone. Reader B: "a small solid black piece". Not a close call. Count 583 against 402: no fail (the bar is 603). |
 | S5 D, J1, J2, K | passes | S5's reference is `broken` by its worse class (A, 37 px), so the test is the 30 px one: A 13, 0, 15 px against 37; B 8, 0, 14 px against 0. Lettering gone by both. Count 82, 87, 78 against 132. **The pass rests on reader A's `broken 37 px` for the reference**: had the reference been `continuous`, as reader B has it and as both of MT-194's readers had the same clean, D's 8 to 13 px break would be a lower class and S5 would fail under K by D. B named `r30` (D) and `r05` (J2) unsure, A `r08` (J2). |
 | S6 D, K | passes | A 78 px against 57 (+21), B 70 against 50 (+20): under 30. |
@@ -259,7 +267,11 @@ DV-3 b with both texts.)
   outright (a curve of outline over 100 px long is gone and a black
   piece is left) and S1 fails as at J1. On S6 the hurried loop passes
   where the steady one fails, which says the S6 result is at the edge
-  of what the readers can tell apart.
+  of what the readers can tell apart. The long break on S2 is where
+  three of J2's five slips fell within 50 px of each other and added up
+  to 47 px, twice the rule's own slip of 23.6 px (`seal-loops.txt`; one
+  seed). It shows what a 47 px slip costs, not how often a hurried hand
+  makes one.
 - **(5)** There is no loop of the user's; nothing compares an agent
   with a hand.
 
@@ -299,7 +311,8 @@ would not be; defaults D-1 to D-8, the Lead Designer's notes before G
 and "Done when" have nothing to apply to. `status: todo`, `release:
 v1` and the two "on the board" lines would need a closing record with
 the user's answer. `architecture.md` and the design documents were
-never changed for it.
+never changed for it. `docs/backlog/epics/EPIC-13.md` (the p020 entry,
+"planned outside this epic") points here and would be corrected.
 
 *What becomes of the brief's amendments of 2026-12-25*
 (`docs/wiki/product-brief.md`; listed, nothing is changed). §4 feature
@@ -321,10 +334,14 @@ then MT-194's evidence stands (the app read 0 of 7 lines).
   (a) **Recommended, and what we agreed:** stop. Marking by hand is not
   in version 1; missed balloons stay with your image editor.
   (b) Build it with the wide rim all the same, accepting what sheet 1
-  shows: small remnants and short breaks to touch up, an outline lost
-  where the hand hurries, and that only an agent's loops were tried.
-  Not recommended, and not a further test; it is yours to choose if
-  sheet 1 looks good enough to you.
+  shows: small remnants and short breaks to touch up; on balloon 1
+  about twice as much of the drawing beside the lettering erased as the
+  careful mark erased (the test's rule did not judge this); an outline
+  lost where the hand slips badly. Only an agent's loops were tried, so
+  the first loop drawn by a person would be drawn in the built feature,
+  after several stories of work (EPIC-14's sketches B to K, none cut
+  yet). Not recommended, and not a further test; it is yours to choose
+  if sheet 1 looks good enough to you.
 - **Q-2 - Only if you chose (b): drop the "Translate this line"
   button?** **Recommended: yes.** With (a) there is nothing to answer.
 
@@ -332,7 +349,7 @@ then MT-194's evidence stands (the app read 0 of 7 lines).
 
 - **FU-1 (docs) - Close EPIC-14 out of version 1 and take back the
   brief's amendment.** *Would write:* `docs/backlog/epics/EPIC-14.md`,
-  `docs/wiki/product-brief.md`. *Evidence:* verdict (3) and the two
+  `docs/backlog/epics/EPIC-13.md`, `docs/wiki/product-brief.md`. *Evidence:* verdict (3) and the two
   lists above. Only on answer (a) to Q-1.
 
 **p020 and other pages - a prediction, not measured:** p020's lettering
@@ -407,7 +424,14 @@ at all three checks. **No loop was drawn or changed after the freeze.**
 `verdict.py` was written, tried and hashed before the first clean
 (`verdict-before-cleans.txt`).
 
-*How it could be wrong.* The drawer could enlarge at will and has no
+*Arithmetic only, never cleaned:* at half J1's shake the loops lie as D
+does; at four times, S2's wide-rim mask misses 774 px of lettering and 16
+to 20 % of each edge is outside the outline line (`rough.log`).
+
+*How it could be wrong.* The long break on S2 J2 is where three of its
+five slips fell within 50 px of each other and added up to 47 px, twice
+the rule's own slip of 23.6 px (`seal-loops.txt`; one seed). The drawer
+could enlarge at will and has no
 hurry: its loop may be more careful than a user's, or less sensible.
 The shake is a guess with one seed each. "Inside" is judged against a
 line another agent drew. The drawer's report reached the writer
@@ -556,6 +580,10 @@ where B has `continuous`); no N line rests on the outline.
 **What limits the readers.**
 
 - They are two models, not people, and neither is the user.
+- **S2's pictures were reduced to 0.843 of page size** to fit
+  (`readset.log`); S1 was at 1x, S5 and S6 at 2x. The 4 to 5 px gap and
+  the 3 px speck that fail S2 under K were read from that reduced
+  picture.
 - **Reader B was not fully blind to the topic:** its session held
   recent commit titles ("a loop kept inside the outline", "marks drawn
   across the outline cost it"). It did not know which picture was
@@ -682,7 +710,7 @@ the script: it checks the rule's arithmetic, not the measuring.
 
 ## The user's two sheets
 
-`D:\bench\review\mt195\sheet-1-phone.png` (1,500 x 4,217): the four
+`D:\bench\review\mt195\sheet-1-phone.png` (1,500 x 4,259): the four
 balloons under **K**, the rule shown first when the verdict is `stop`:
 the page with the three loops, a careful mark, each loop cleaned,
 erased outline in red. `sheet-2-phone.png` (1,500 x 4,091): the same

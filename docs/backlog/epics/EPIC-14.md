@@ -3,7 +3,7 @@ id: EPIC-14
 title: Mark a missed bubble by hand - the user draws it, the app reads, cleans and letters it
 status: todo
 release: v1
-stories: [MT-194]
+stories: [MT-194, MT-195]
 ---
 
 *Drafted 2026-12-25 by `lead-po` (Claude Fable 5.2, `claude-fable-5-2`), as a
@@ -31,7 +31,7 @@ detector, OCR, cleaner or paid call, and no test.*
 ## What is on the board, and what is not
 
 **MT-194 is on the board**: the spike, sketch A below, filed 2026-12-25
-(`docs/backlog/stories/MT-194.md`). It is the only story that names
+(`docs/backlog/stories/MT-194.md`). It and MT-195 are the only stories that name
 `epic: EPIC-14`.
 
 **MT-195 is on the board too** (`docs/backlog/stories/MT-195.md`, filed 2026-12-25): asked after MT-194 what happens to marking by hand, the user answered **"One more test"**, so MT-195 is the last free test, of a loop kept inside the outline, and if it fails marking by hand leaves version 1; MT-194's second question (drop "Translate this line") was not answered and is open.
