@@ -34,6 +34,8 @@ detector, OCR, cleaner or paid call, and no test.*
 (`docs/backlog/stories/MT-194.md`). It is the only story that names
 `epic: EPIC-14`.
 
+**MT-195 is on the board too** (`docs/backlog/stories/MT-195.md`, filed 2026-12-25): asked after MT-194 what happens to marking by hand, the user answered **"One more test"**, so MT-195 is the last free test, of a loop kept inside the outline, and if it fails marking by hand leaves version 1; MT-194's second question (drop "Translate this line") was not answered and is open.
+
 **Sketches B to K stay sketches**, with letters and no ids, so none can be
 started by accident. They are cut after the test, by its result, and after
 the Lead Designer's notes: the test decides the shape, the mask rule and
