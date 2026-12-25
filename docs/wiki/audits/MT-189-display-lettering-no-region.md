@@ -112,7 +112,7 @@ report. A sum the writer made itself says so. `clean.log` and the two
   `dv1-after.log`, "p020 once": 1). No setting of the grid was computed
   on it. Nobody opened the page as an image in the planning, measuring or
   writing of 2026-12-24. The dispatch that filed this story on 2026-12-08
-  had opened MT-186's crop of the baked p020 (`left-live-p020-r0.png`; the
+  had opened MT-186's crop of the live run's p020 (`left-live-p020-r0.png`; the
   story's `## Notes`). No crop or mask of it was
   written; the cleaner, the OCR and the bench were not run on it. No
   number in this story was chosen from it. Nothing else of that chapter
@@ -140,8 +140,11 @@ head, which has the last word, scores them 0.29 and 0.02 against the
 p020's う reads like that third one. When a region is supplied by hand,
 the shipped cleaner removes the lettering in all four balloons it was
 tried on and leaves the outline whole in one, continuous with a stray
-line in one, and broken for about 50 px in one. So the cleaner is not
-what stands in the way. Finding the lettering is.
+line in one, and broken for about 50 px in one. S4, the one such cry the detector finds by
+itself, is cleaned today with part of its outline lost too. So removing
+the lettering is not what stands in the way; finding it is. What a clean
+costs the outline is a separate matter: one outline of three came back
+whole.
 
 ### (1) At which stage the detector loses the lettering (AC-6 (1); rests on E-2, E-3)
 
@@ -239,7 +242,7 @@ marks, not a detector's**.
 | S1 | in part | lettering **not gone**: the tops of both columns, the bottom row and a brush tail are left (6,571 px still ink) | lettering gone. No inked outline to judge; the panel border is whole. Art under the two column tops is smeared |
 | S2 | no | untouched: the page has no region | lettering gone. **Outline whole**, drawn through at the four places a stroke met it |
 | S3 | yes | gone but for one stroke on the outline (566 px). Outline whole | none added |
-| S4 | yes | gone but for one thin streak (739 px). **Outline not whole** to the eye: at the lower right its own thin line is gone in three stretches and the thick stripe of the art beside it now closes the balloon. It lost 944 px of other ink, more than either added region on its page | none added |
+| S4 | yes | gone but for one thin streak (739 px). **Outline not whole** to the eye: at the lower right its own thin line is gone in three stretches and the thick stripe of the art beside it now closes the balloon. It lost 944 px of other ink (S5 and S6 with their added regions: 429 and 379) and is more than twice their size, so the counts do not rank the regions | none added |
 | S5 | no | untouched | lettering gone. Outline continuous, redrawn simpler, with **one stray line** across the lower tip |
 | S6 | no | untouched | lettering gone. **Outline broken**: about 50 px at the lower right are not drawn back; a faint line of the art crosses the balloon |
 | S7 | yes | gone but for one blob beside the face (319 px). Border whole | none added |
@@ -247,9 +250,13 @@ marks, not a detector's**.
 So: lettering gone in 4 of 4 by eye; outline whole in 1 of the 3 that
 have one (S2), continuous in 2 (S2, S5), broken in 1 (S6).
 These are regions drawn from the marks. The one detector's region over
-this word and hand, S4's, cleaned today, loses more other ink (944 px)
-than either on its page (429, 379), and part of its outline to the eye. An English
-line would sit on clean paper in all four.
+this word and hand, S4's, cleaned today, also loses part of its outline
+to the eye. It loses 944 px of other ink against 429 and 379 for the
+added regions on its page, but S4 holds 18,818 px of letter ink against
+8,026 and 6,668: per pixel of letter ink that is 5.0 %, 5.3 % and 5.7 %
+(the diff review's arithmetic from `clean.log`). The counts do not show a
+detector's region costing more, or less, than one drawn from the marks.
+An English line would sit on clean paper in all four.
 
 The counts beside these (`clean.log`): with the added region the letter
 ink still dark is 347, 402, 132 and 24 px (S1, S2, S5, S6), 905 of
@@ -282,8 +289,8 @@ more outline than an exact stroke did, as that audit said it would.
   them were the う's. No setting was computed on p020, and a region is
   grown 6 px past the pixels over the threshold, which these figures do
   not show.
-- *Carried over from S2.* p020's figures are S2's kind: a box head that
-  scores the lettering under 0.01 and a mask head that marks little of
+- *Carried over from S2.* p020's figures are S2's kind: a box head that scores
+  every candidate box centred on it under 0.01 and a mask head that marks little of
   it. No setting of the grid reached S2. The writer expects none would
   reach the う. **No setting was computed on p020**, so this is an
   expectation from another balloon and not a result.
@@ -293,7 +300,7 @@ more outline than an exact stroke did, as that audit said it would.
   came back whole.
 - Nobody opened the page as an image in the planning, measuring or
   writing of 2026-12-24. The dispatch that filed this story on 2026-12-08
-  had opened MT-186's crop of the baked p020 (`left-live-p020-r0.png`; the
+  had opened MT-186's crop of the live run's p020 (`left-live-p020-r0.png`; the
   story's `## Notes`). No number in this story was
   chosen from it. The cleaner, the OCR and the bench were not run on it.
 
@@ -340,7 +347,9 @@ the detector that is not a setting of the grid was not measured here.
   detector, so
   it would also give a region to p062 `t2`, p087 `t2` and p096 `t1`, where
   the erase was not tried.
-  *Evidence against, and what is not known:* a looser shape costs
+  *Evidence against, and what is not known:* at the stated 6 px margin the
+  outline came back whole in one balloon of three (S5 has a stray line, S6
+  a gap of about 50 px; Decided (3)), and a looser shape costs
   outline (the same regions grown 12 px more lost 2,320 and 1,740 px of
   other ink where the stated ones lost 429 and 379, E-5), so how
   carefully a user must draw matters and was not measured. Whether the
@@ -351,7 +360,9 @@ the detector that is not a setting of the grid was not measured here.
 - **FU-2 - A spike: does any other detector, or other weights, find S2,
   S5 and S6.** *Files it would write:* one audit under
   `docs/wiki/audits/`; no source. *Evidence:* the box head scores them
-  0.0077, 0.2856 and 0.0226, so no threshold finds them (E-2, E-4).
+  0.0077, 0.2856 and 0.0226, so no threshold brings them to
+  `reached`: at a box confidence of 0.20 S5 gets a region over two thirds
+  to three quarters of its ink, and S2 and S6 get none (E-2, E-4).
   Nothing here shows that another model would: none was tried. Adopting
   one means a licence decision, every constant of
   `detect/postprocess.py` derived again and the bench re-based, and
@@ -629,8 +640,11 @@ was seen to report an erased outline. On the pictures
 **How it could be wrong.** The added region is a filled mark with a 6
 px margin. A detector's region over the same
 lettering is another shape. Three exist here, on S3, S4 and S7, cleaned
-today: 234, 944 and 154 px of other ink lost. S4's, the same word by the
-same hand on S5's and S6's page, lost more than either added region. "Letter still ink" counts any dark
+today: 234, 944 and 154 px of other ink lost. S4's
+is the same word by the same hand on S5's and S6's page. It lost more
+pixels than either added region (429, 379) and is more than twice their
+size (18,818 px of letter ink against 8,026 and 6,668), so the three
+counts do not rank a detector's region against a drawn one. "Letter still ink" counts any dark
 pixel where letter ink was, so an outline redrawn across a cut counts
 as a stroke left; "other ink lost" counts art as well as outline.
 Whether an outline is whole is the writer's eye on crops at 2x and at
@@ -672,15 +686,20 @@ boxes.
 
 No setting of the grid was computed on p020. Nobody opened the page as an image in the planning, measuring or
 writing of 2026-12-24. The dispatch that filed this story on 2026-12-08
-had opened MT-186's crop of the baked p020 (`left-live-p020-r0.png`; the
-story's `## Notes`), no number in this story was chosen from it, and the cleaner,
+had opened MT-186's crop of the live run's p020 (`left-live-p020-r0.png`; the
+story's `## Notes`). No number in this story was chosen from the page, and
+the cleaner,
 the OCR and the bench were not run on it.
 
 **How it could be wrong.** R020 is a rectangle, not a mark: it holds the
 う, the balloon's outline and whatever art lies above it, so which of
 its ink is the う is not known, and the ink does not stop inside the
 bands, so the う may run above row 588. The 1.6 % in Decided (4) takes
-MT-186's 9,013 px for the う and assumes it lies inside R020.
+MT-186's 9,013 px for the う and assumes it lies inside R020. The
+1,061 candidate boxes are those centred in R020; one centred below row
+887 that reaches up over the う is not among them. The expectation does
+not rest on the boxes: whatever they are, the mask head is over 0.50 on
+143 px.
 
 ### E-7 The writer's look (C-9)
 
@@ -700,8 +719,9 @@ which. Nothing here was read blind.
 
 ## What would have to be true for this to be wrong
 
-- **For "no setting finds S2, S5 or S6" to be wrong:** the marks would
-  have to be wrong by a tenth of S6's ink and a sixth of S5's, or the
+- **For "no setting brings S2, S5 or S6 to `reached`" to be wrong:** the
+  marks would have to be wrong by about a tenth of S6's ink and a seventh
+  of S5's (0.8137 and 0.7585 at G-11, against 0.90), or the
   script would have to differ from the detector at the eleven settings
   where nothing checks it. At G-0 it is equal on 51 pages.
 - **For "lost at the box head" to be wrong:** the list of candidate
@@ -776,6 +796,8 @@ loaded no model.
 - **The writer's note on S4 said "outline whole"** and Decided (3) copied
   it. The diff review looked again and found part of the thin line gone;
   the row was corrected. The writer's note is left as it was written.
+  Sheet 2's caption for S4 was written before the correction and names
+  only the streak.
 - **`stages.py` was expected to take 400 s** and took 559.7; the whole
   took 809 s against about 11 minutes expected, inside the budget.
 - **The first `clean.sh` stopped on a script error** before printing a
