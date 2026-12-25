@@ -35,13 +35,20 @@ and says so.
    below, whether or not it is repeated.
 2. **Seven balloons of one series by one artist, picked because they
    hold hand-brushed lettering** (MT-189's five pages, outside the
-   benchmark chapter). In six of them the lettering nearly fills the
-   balloon. They say nothing about a missed balloon with room round its
-   lettering, and nothing about how often the detector misses.
+   benchmark chapter). The lettering is large in its balloon and its
+   strokes meet the outline in places. They say nothing about other
+   kinds of missed balloon, and nothing about how often the detector
+   misses.
 3. **The outline was judged by two readers only.** The measure along
    the outline failed two of its three controls before any rough form
    was cleaned, so it judges nothing (E-3). Its figures are printed and
    no verdict reads them.
+4. **Every shape tested lies over the balloon's outline.** The drawing
+   rule asked for shapes kept inside the outline. They were not: 63 to
+   86 % of each loop's edge and 79 to 96 % of each box's lies outside
+   the outline on S2, S5 and S6 (diff review, `review\geo.py`). A loop
+   kept inside the outline, which is what EPIC-14 describes, was not
+   tested.
 
 **Names.** S1 to S7, *the marks*, *letter ink*, *the zone* and *the
 reference* ("a careful mark": MT-189's marks filled and grown 6 px) are
@@ -82,23 +89,29 @@ inked outline).
 Everything here is about **shapes drawn by an agent, on seven balloons
 of one series by one artist**.
 
-**What the writer would tell the user.** A quick box or loop round this
-kind of lettering does not work as the app would do it today. On all
-three balloons that have an outline, every one of the four ways tried
-(box or loop, erase the strokes or erase the whole shape) wiped out
-long stretches of the balloon's outline: about 230 to 665 px of it on
-the two small balloons and 1,100 to 3,800 px on the large one, where
-MT-189's careful mark left two outlines closed and broke the third for
-about 50 px. Both readers gave the same class on every picture. The
-lettering itself mostly goes, but a rough shape that misses the top of
-a stroke leaves that piece behind, black. Erasing only the strokes
-leaves the inside of the balloon clean and white; erasing the whole
-shape fills it with texture and stray lines and is not usable on any of
-the four. And the app's own text reader read none of the seven lines,
-so the "Translate this line" button would have nothing to work from on
-lettering like this. By the promise made on 2026-12-25, nothing of
-EPIC-14 is cut or built until the user has seen the two sheets and
-answered ("What next", below).
+**What the writer would tell the user.** A quick box or loop that runs
+over the balloon's outline does not work as the app would do it today,
+and every shape in this test ran over it. A loop kept inside the
+outline was not tested. That is the mark EPIC-14 describes, so this
+test does not settle whether marking by hand works. The recommendation
+is one more free test, of a loop kept inside the outline, before
+anything is built or dropped (O-4 below), and to drop the "Translate
+this line" button: the app's own text reader read none of the seven
+lines.
+
+What was seen, on the shapes as they were drawn: on all three balloons
+that have an outline, every one of the four ways tried (box or loop,
+erase the strokes or erase the whole shape) wiped out long stretches of
+the outline, about 230 to 665 px on the two small balloons and 1,100 to
+3,800 px on the large one, where MT-189's careful mark left two
+outlines closed and broke the third for about 50 px. Both readers gave
+the same class on every picture. The lettering mostly goes, but a shape
+that misses the top of a stroke leaves that piece behind, black.
+Erasing only the strokes leaves the inside of the balloon clean and
+white; erasing the whole shape fills it with texture and stray lines
+and is not usable on any of the four. By the promise made on
+2026-12-25, nothing of EPIC-14 is cut or built until the user has seen
+the two sheets and answered ("What next", below).
 
 ### The verdict strings, as `verdict.py` printed them (`verdict.log`)
 
@@ -161,9 +174,10 @@ passes it by 364 px or more.
 
 **(2) `back to the user: every rough form is clearly worse` does not
 say** that marking by hand cannot work. It says that these four ways of
-turning a rough shape into what is erased all cost the outline, on
-three balloons whose lettering nearly fills them. It does not say the
-balloon's inside is clean: for that see "what the cleaner left inside"
+turning a shape that lies over the outline into what is erased all
+cost the outline, on three balloons. It does not say a loop drawn
+inside the outline costs the outline. None was drawn. It does not say
+the balloon's inside is clean: for that see "what the cleaner left inside"
 in E-4. It names no form, so the adjudication's instruction to put the
 named form to the user has nothing to apply to; the pictures of all
 four are on sheet 1. The lines under it about lettering: `lettering
@@ -186,6 +200,8 @@ was made. Two of the seven (S3, S7) are `reads in part`.
 
 ### What a rough mark does to each balloon (pictures: sheet 1; classes: E-4)
 
+Each as it was drawn, which on S2, S5 and S6 is across the outline.
+
 - **S1** (two brushed columns in an open panel; no outline to lose).
   Under K the lettering goes and the paper is clean; the drawing inside
   the shape, at the top and along the left, is erased with it. The loop
@@ -206,6 +222,11 @@ was made. Two of the seven (S3, S7) are `reads in part`.
 
 ### Why rough marks do the harm, as far as it is shown
 
+The figures used here are "outline ink inside the mask", a count on
+the source page that no failed control touches (it depends on the
+drawer's line only), and "share of outline ink lost", the one figure
+whose control (b) held. The gap and the lost length are not used.
+
 1. **The masks held the outline.** As drawn, the erase mask held 71.1
    to 86.6 % of S2's outline ink, 62.0 to 74.5 % of S5's and 84.5 to
    94.8 % of S6's, against 11.4 %, 39.4 % and 46.2 % for the careful
@@ -216,7 +237,9 @@ was made. Two of the seven (S3, S7) are `reads in part`.
    and 73.5 to 87.8 % (`forms.log`). `clean_page` writes only the
    mask's own pixels (`src/mangatl/clean/inpaint.py`, the lines ending
    `# write-back`): read in the source, not run as a test here.
-3. **K does not spare the outline, by construction.** K takes the ink
+3. **K does not spare an outline that is inside the shape.** An
+   outline the shape stops short of is not in K's mask, except within
+   6 px of a stroke. K takes the ink
    inside the shape, and the outline is ink (Contract C-4;
    `common.py`, `Page.form`). Seen on every `forms\*-K-mask.png`: the
    mask follows the outline as it follows the strokes. K held *more*
@@ -248,31 +271,57 @@ was made. Two of the seven (S3, S7) are `reads in part`.
    short pieces where strokes meet it; a rough shape lies over a whole
    side. One case, noticed after the results.
 
-### How tight a mark would have to be, and whether a tighter hand is the next question
+### What was not tested: a loop kept inside the outline
 
-The drawing rule imitated a person who looks at **the whole page fitted
-to the window and drags once round the lettering**. Nobody measured a
-user who zooms in and draws a tight loop. The writer's reading is that
-this is **not** the natural next question, because three points already
-bracket it, within each balloon:
+The drawing rule (Contract C-2, step 3) and EPIC-14 step 3 ask for a
+shape kept inside the balloon's outline. The drawer's shapes were not.
+**The figures of this section are the diff review's, by arithmetic on
+the source page with the drawer's outline line, the frozen shapes and
+MT-189's marks, and with no clean run** (`review\round1.md`,
+`review\geo.py`; the writer read the script and did not run it):
 
-| | edge to lettering, median | S2 | S5 | S6 |
-|---|---|---|---|---|
-| the careful mark | 9.5 to 14.9 px | continuous | continuous | broken 46 to 50 px |
-| the same grown 12 px (loose) | not printed; 12 px more by construction | not made | broken 125 to 155 px | broken 450 to 475 px |
-| the rough shapes, as drawn | 21.0 to 113.6 px | broken 1,100 to 3,800 px | broken 230 to 560 px | broken 410 to 665 px |
+| | S2 | S5 | S6 |
+|---|---|---|---|
+| loop: share of its edge outside the outline | 2,431 of 3,849 px, 63.2 % | 595 of 862, 69.0 % | 709 of 827, 85.7 % |
+| loop: edge more than 4 px outside; farthest | 59.2 %; 92 px | 60.4 %; 40 px | 77.9 %; 57 px |
+| loop: share of its area outside the balloon | 13.7 % | 25.7 % | 40.5 % |
+| box: edge outside; area outside | 78.9 %; 31.9 % | 78.6 %; 33.0 % | 95.6 %; 52.0 % |
+| room: outline to nearest letter ink, 10th / 25th / median px | 13.0 / 34.0 / 56.2 | 4.4 / 10.0 / 16.0 | 3.0 / 7.4 / 14.3 |
+| outline with letter ink within 4 px (strokes meet it) | 4.7 %, 226 px in 10 stretches | 9.0 %, 97 px in 5 | 12.3 %, 110 px in 8 |
+| letter ink outside the outline | 48 px | 37 px | 46 px |
 
-(`rough.log`; `verdict.log`, both readers.) On S5 and S6 a mark 12 px
-looser than the careful one already breaks the outline. So on balloons
-like these a mark has to keep within about 10 to 15 page px of the
-strokes all the way round, with less than 12 px to spare. That is
-tracing the lettering, which is what MT-189's measurer did with 50
-polygons for seven balloons, and it is close to the erasing the tool
-exists to remove. A test with a zooming user would tell whether a
-person can and will draw that tightly and how long it takes. It would
-not tell anything new about what the page costs. *What this rests on:*
-one even growth of 12 px, on two balloons of one page, no point between
-0 and 12, and the agent's shapes for the rough end.
+Under K a loop that keeps off the outline takes the strokes and nothing
+else, however loose it is inside, so the careful mark grown 12 px does
+not stand in for it. The review put shapes inside the outline through
+the shipped `erase_mask`, again with no cleaner:
+
+| K's erase mask holds this much outline ink | S2 | S5 | S6 |
+|---|---|---|---|
+| the careful mark (this audit's figure, reproduced by the review) | 1,319, 11.4 % | 1,285, 39.4 % | 927, 46.2 % |
+| the loop as drawn (this audit's figure, reproduced) | 8,544, 73.8 % | 2,275, 69.7 % | 1,792, 89.4 % |
+| a shape kept 4 px inside the outline; letter ink left outside the mask | 1,751, 15.1 %; 0 px | 1,024, 31.4 %; 0 px | 662, 33.0 %; 0 px |
+| a shape kept 8 px inside; letter ink left | 569, 4.9 %; 11 px | 488, 15.0 %; 28 px | 439, 21.9 %; 22 px |
+| a 9-point polygon on the 20 px grid, made mechanically from the interior; letter ink left | 10 points cannot follow S2's jagged outline: 59.1 % | 1,292, 39.6 %; 31 px | 907, 45.2 %; 18 px |
+
+So K's mask for a shape kept 4 to 8 px inside the outline holds 4.9 to
+15.1 % of S2's outline ink, 15.0 to 31.4 % of S5's and 21.9 to 33.0 %
+of S6's, against 11.4 %, 39.4 % and 46.2 % for the careful mark, and
+leaves 0 to 28 px of lettering. That is a mask, not a cleaned page:
+**what such a loop costs is not established.** "Why" 6 says a
+continuous stretch matters more than the amount, and nobody has looked
+at a clean of such a loop. The room it has to be drawn in is a median
+of 56 px on S2, 16 on S5 and 14 on S6, and none where strokes meet the
+outline (5 to 12 % of its length). Whether a hand keeps to that at
+whole-page size, or only zoomed in, is not known. A box cannot be kept
+inside these balloons and hold their lettering; the box's result stands
+as it is.
+
+*What the first version of this audit said here, and why it was
+wrong.* It argued that the careful mark and the same mark grown 12 px
+already bracket a tighter hand, and that a mark would have to keep
+within 10 to 15 px of the strokes. That holds for a mask that grows
+outward over the outline. It does not hold for K with a loop that stops
+short of the outline. The diff review found it (round 1, finding 1).
 
 ### The OCR, and sketches J and K
 
@@ -298,64 +347,72 @@ against EPIC-14 and `product-brief.md` §5.
 - **O-1 Stop here.** Missed balloons stay with the image editor, as the
   brief said before 2026-12-25. *Known:* costs nothing; EPIC-14's
   sketches B to K are not cut; the brief's amendment to §4 feature 4
-  would be taken back. *Known:* three of these seven balloons then stay
-  wholly manual.
+  would be taken back. *Known:* three of these seven balloons (S2, S5, S6,
+  the three with an outline here) then stay wholly manual, and S1 in
+  part.
 - **O-2 Build the mark with K as it is, and redraw outlines by hand.**
   The user was told some outlines are left to touch up. *Known:* K
   leaves the inside clean on all four, and on S1 (no outline nearby)
-  costs only the drawing inside the shape. *Known:* on balloons like
-  S2, S5 and S6 "touch up" means redrawing most of the outline.
+  costs only the drawing inside the shape. *Known:* where the mark runs over the outline, as every
+  shape here did, "touch up" on S2, S5 and S6 means redrawing most of
+  the outline.
   *Guessed, not examined:* whether the typesetter still finds a balloon
   to set the English in when its outline is gone
-  (`typeset/interior.py`); and that a missed balloon with room round
-  its lettering would come out well: none was in this test.
+  (`typeset/interior.py`); and that a missed balloon of another kind
+  (small printed lettering, say) would come out well: none was in this
+  test.
 - **O-3 One more free test, of a mask rule that leaves the outline
-  alone** (FU-1). For example: of the ink inside the shape, erase only
+  alone.** For example: of the ink inside the shape, erase only
   what is not joined to ink that runs out of the shape. *Known:* the
   harm is outline ink in the mask (1 to 3 above), and K already leaves
-  the paper clean. *Known against it:* on these balloons strokes meet
-  the outline (the careful mark's mask holds 11 to 46 % of the outline
-  ink), so such a rule may leave the joined strokes behind; MT-192 and
-  MT-193 looked at lettering joined to an outline and the user's answer
-  there was "Stop here for now". *Guessed:* that it works at all. Cost:
-  one spike of about this size, no paid call, reusing the frozen shapes
-  and lines; about five minutes of machine time here (`times.log`:
-  288.8 s in all).
-- **O-4 A tighter way of marking**: zoom in and trace, or brush over
-  the strokes. Needs another free test, with the user's hand to mean
-  anything. *Known:* the careful mark is that mark, and it gives
-  closed, closed and broken 50 px. *Guessed:* that a person will do it;
-  the table above says how little room there is.
+  the paper clean. *Known against it:* the example rule would leave 56 to 99 %
+  of the lettering on these shapes, because the strokes are one piece
+  of ink with the outline or the art (S2 57 %, S5 70 %, S6 99 %; diff
+  review, `review\o3.py`, arithmetic on the source page, no clean
+  run). A rule that cuts a stroke from the outline it joins is what
+  MT-193 tested three ways, and none passed. **Not recommended.**
+- **O-4 One more free test, of a loop kept inside the outline, under
+  K** (FU-1). This is the mark EPIC-14 describes and this test did not
+  draw. *Known:* by arithmetic its mask holds no more outline ink than
+  the careful mark's on S5 and S6 and about as much on S2, and leaves
+  under 30 px of lettering (the diff review's figures, above). *Not
+  known:* what the cleaned page looks like, and whether a person keeps
+  a loop inside 14 to 56 px of room without zooming. Cost: the same
+  pages, scripts and readers; new loops by an agent with the tool
+  refusing a loop that leaves the balloon, and yours beside them if you
+  will draw some (about ten minutes); no paid call; about five minutes
+  of machine time (`times.log`: 288.8 s in all here). If it fails, O-1.
 
 Not an option: lettering the English without erasing. English set over
 Japanese is not a page, and placing it by hand elsewhere is the typeset
 editing §5 rules out ("a hand mark says where Japanese is, not where or
 how the English is set").
 
-**Recommendation: O-3, once, and O-1 if it fails.** It is the only
-option aimed at the cause this test showed, it costs no money and no
-new drawing, and its failure would be a clear end. O-2 is the fallback
-the writer would not choose blind: it ships a feature whose result on
-this kind of balloon the sheets show. Whatever is chosen, drop J and K.
+**Recommendation: O-4, once, and O-1 if it fails.** It tests the mark
+the epic meant, costs no money, and a failure would be a clear end. O-3
+is not recommended: the pages already say its rule leaves the
+lettering. O-2 ships a result the sheets show. A box is out for
+balloons like these whatever is chosen: it cannot hold the lettering
+without the outline. Whatever is chosen, drop J and K.
 
 ### Questions for the user (at most three)
 
 - **Q-1 - After the two sheets: what happens to marking by hand?**
-  (a) **Recommended:** one more free test, of a rule that spares the
-  outline (O-3); nothing is built before it. (b) Stop; missed balloons
+  (a) **Recommended:** one more free test, of a loop kept inside the
+  outline (O-4); nothing is built before it. (b) Stop; missed balloons
   stay with your image editor (O-1). (c) Build it as it is and redraw
-  outlines yourself (O-2). (d) Test a tighter mark, with shapes you
-  draw (O-4).
+  outlines yourself (O-2). (d) Test a mask rule that tries to spare the
+  outline (O-3); not recommended.
 - **Q-2 - Drop the "Translate this line" button for marked balloons?**
   **Recommended: yes.** The app read none of the seven lines. You would
   type the English, as in the free path.
 
 ### Follow-ups proposed (none is filed by this story)
 
-- **FU-1 (spike) - A mask rule for a hand mark that leaves the
-  balloon's outline.** *Would write:*
-  `docs/wiki/audits/MT-<n>-hand-mark-outline.md`. *Evidence:* "Why"
-  1 to 3 and 6; the K pictures of sheet 1. Only if Q-1 is (a).
+- **FU-1 (spike) - A loop kept inside the outline, under K.** *Would
+  write:* `docs/wiki/audits/MT-<n>-hand-mark-inside-outline.md`.
+  *Evidence:* "What was not tested"; the first column of sheet 1. Only
+  if Q-1 is (a).
 - **FU-2 (docs) - EPIC-14 without J and K.** *Would write:*
   `docs/backlog/epics/EPIC-14.md`, and the sentence on the optional
   button in `docs/wiki/product-brief.md` §4 feature 4. *Evidence:*
@@ -364,15 +421,19 @@ this kind of balloon the sheets show. Whatever is chosen, drop J and K.
 ### p020 and other pages
 
 **Prediction, not measured:** p020's う is joined to its outline
-(MT-189), so a rough mark there would be expected to cost the outline
-as it does here. No page of the benchmark chapter was opened.
+(MT-189), so a mark that runs over the outline there would be
+expected to cost it as it does here, and a loop kept inside it would
+still take the outline within 6 px of where the stroke joins. What
+that looks like after a clean is not known for p020 or for any page. No page of the benchmark chapter was opened.
 
 ## Evidence
 
 ### E-1 The shapes, the freezes and the order (AC-1, AC-6's control, AC-7; DV-1)
 
 **The shapes were drawn by an agent (the drawer), under Contract C-2,
-and an agent's rough shape is not a user's hand.** It worked from a
+and an agent's rough shape is not a user's hand. C-2 asked for shapes
+kept inside the outline, and on S2, S5 and S6 none was ("What was not
+tested").** It worked from a
 picture of the whole page at half size under a 100 px grid, wrote all
 fourteen before seeing any drawn, looked once, and could rewrite a
 shape once. It was given nothing of MT-189's marks, overlays or crops.
@@ -803,7 +864,14 @@ part` either way, so **no class and no verdict changes**.
 *How it could be wrong.* The readings could be wrong (S3's shows one
 is, by a sign), and five of the seven are the same word, so this is
 nearer three kinds of line than seven. The crop is a tall thin box
-stretched to a square, as shipped; another crop was not tried.
+stretched to a square, as shipped; another crop was not tried. The
+printed controls are 170 to 190 px tall; the brushed crops are 360 to
+1,680 px tall, so the controls prove the script and not a crop of this
+size. Against the crop being at fault: in MT-189's stored run the
+shipped OCR, on the detector's own regions, read S3 as
+`にゃあぁあぁぁぁ`, S4 as a run of long marks and S7 as `やああああ`
+(diff review, `review\db.py`, the stored project read-only; the writer
+did not open it).
 
 ### E-6 The writer's look and recount
 
@@ -823,26 +891,28 @@ so it checks the arithmetic of the verdict and not the measuring.
 - **For "every rough form is clearly worse":** both readers wrong in
   the same direction on twelve pictures by hundreds of px, with the
   writer's eye and the lost-ink pictures wrong with them. Or the
-  shapes rougher than a person's: a user who keeps inside the outline
-  would do better, and the table under "How tight" says by how little
-  room.
-- **For "K does not spare the outline":** the scratch's K not being
+  shapes not being what a user draws: all of them cross the outline,
+  and a loop kept inside it was not tested.
+- **For "K does not spare an outline that is inside the shape":** the scratch's K not being
   EPIC-14's D-3. It is the ink at grey 128 or under inside the shape,
   grown 6 px; a rule with another threshold or a filter is another
-  rule (O-3).
+  rule.
 - **For "does not read":** the drawer's readings wrong on five of seven
   balloons, or the box a worse crop than a user's would be. The moved
   boxes read no better.
-- **For the recommendation:** it is a judgement. O-3 could fail for the
-  reason MT-192 and MT-193 met, and O-1 would then have been the
-  cheaper answer.
+- **For the recommendation:** it is a judgement, and the first one
+  made here (a mask rule, O-3) was wrong on evidence the pages already
+  held. O-4 could fail too: a mask with little outline in it is not a
+  clean outline, the cleaner may still break the line where strokes
+  meet it, and a hand may not keep inside 14 px of room. O-1 would then
+  have been the cheaper answer.
 
 ## What was not checked
 
+- **A loop kept inside the outline**, by an agent or a hand.
 - **A user's hand, at any zoom.** No person drew anything.
-- **A missed balloon with room round its lettering**, a printed one
-  (p075's three), a sign, lettering on art. Only brushed lettering that
-  nearly fills its balloon, and S1.
+- **Any other kind of missed balloon**: a printed one (p075's three),
+  a sign, lettering on art. Only large brushed lettering.
 - **Any third mask rule**, any other threshold or growth for K, a
   brush, a click, a shape with holes.
 - **A mark between the careful one and 12 px looser**, and loose on S2.
@@ -862,6 +932,14 @@ so it checks the arithmetic of the verdict and not the measuring.
 
 ## Contract claims and report lines that did not hold
 
+- **C-2 step 3, "keeping inside the balloon's outline where it has
+  one", did not hold for any shape of the outlined three.** After the
+  one look S5's shapes were left as first written and S6's loop was
+  rewritten and still lies 86 % outside. By the diff review's reading
+  of the file times the fourteen shapes were written in 45 s
+  (`draw\views\half-*` 13:53:12, `shapes-draft1.tsv` 13:53:57). The
+  writer saw the shapes crossing the outline (`writer-notes.md`) and
+  did not weigh it against the drawing rule; the diff review did.
 - **The outline measure** (C-5) failed controls (a) for S6 and (c).
   Planning had said (c) might; (a) was built on MT-189's one-eye "about
   50 px", which both readers confirm and the measure does not see.
@@ -889,9 +967,11 @@ so it checks the arithmetic of the verdict and not the measuring.
 
 ## The user's two sheets
 
-`D:\bench\review\mt194\sheet-1-phone.png` (1,500 x 2,907): S1, S2, S5
+`D:\bench\review\mt194\sheet-1-phone.png` (1,500 x 3,001): S1, S2, S5
 and S6, each as the page with the box and the loop, a careful mark, and
-the four rough forms as drawn, erased outline in red.
+the four rough forms as drawn, erased outline in red. Its caption
+says every box and loop was drawn across the outline and that a loop
+kept inside it was not tried.
 `D:\bench\review\mt194\sheet-2-phone.png` (1,500 x 2,064): the seven
 boxes' crops, the reading, and what the app read. Their captions claim
 nothing this audit does not. Red on sheet 1 is source outline ink that
@@ -913,6 +993,9 @@ question.
   measuring, in the Contract's order; helpers copied from MT-189's
   scratch. `demo.py`, `demo.sh`, `try_verdict.py`: the trial on made-up
   pages.
+- **`review\`**: the diff review's three read-only scripts (`geo.py`,
+  `o3.py`, `db.py`) and its report; its figures are quoted above as its
+  own.
 - **`plan\`**: planning's text. **`read\A-zoom\`, `read\B-zoom\`**: the
   readers' own enlargements and reader B's `len.py`.
 - **The writer's, in `writer\`:** `comp.py` (side-by-side pictures for
