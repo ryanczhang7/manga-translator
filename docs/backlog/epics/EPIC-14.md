@@ -1,32 +1,49 @@
 ---
 id: EPIC-14
 title: Mark a missed bubble by hand - the user draws it, the app reads, cleans and letters it
-status: draft
-release: undecided
-stories: []
+status: todo
+release: v1
+stories: [MT-194]
 ---
 
 *Drafted 2026-12-25 by `lead-po` (Claude Fable 5.2, `claude-fable-5-2`), as a
-first scoping pass. **This is a draft: no story is cut, nothing is built, and
-three questions below are the user's to answer first.** The user said yes on
-2026-12-25 (MT-189's Q-2) to planning this "as its own piece of work outside
-EPIC-13", having been told that it adds to what was agreed for version 1,
-takes more than one story, leaves some outlines to touch up, and that reading
-brushed lettering is untested. They have not said whether it belongs in v1 or
-how it should work. Source: `docs/wiki/audits/MT-189-display-lettering-no-region.md`
+first scoping pass, after the user said yes on 2026-12-25 (MT-189's Q-2) to
+planning this "as its own piece of work outside EPIC-13", having been told
+that it adds to what was agreed for version 1, takes more than one story,
+leaves some outlines to touch up, and that reading brushed lettering is
+untested. Source: `docs/wiki/audits/MT-189-display-lettering-no-region.md`
 (Decided (3), FU-1, Q-2).*
+
+*Accepted by the user on 2026-12-25, the same day, by a second `lead-po`
+dispatch's record (Fable 5.2, `claude-fable-5-2`) of what the orchestrator
+relayed. The user's words: **"Free part in v1, typing with the optional
+button."** The free path is version 1 work; the paid button comes later
+and only if the test shows the app can read this lettering; loop or box is
+left to the test. "The user's answers" below has each answer and what was
+not asked. The first story, the test, is filed as MT-194. Nothing else is
+cut and nothing is built.*
 
 *Every claim about the code below says whether it was **seen** (read in the
 file at the line named, on branch `backlog/mark-a-balloon-by-hand`) or
 **inferred** (reasoned from what was seen, not run). Nothing was run: no
 detector, OCR, cleaner or paid call, and no test.*
 
-## How this draft is kept off the board
+## What is on the board, and what is not
 
-As EPIC-12: `stories: []`, no file under `docs/backlog/stories/` names
-`epic: EPIC-14`, and the story sketches below carry letters, not ids, so
-nothing here can be started by accident. `status: draft` and
-`release: undecided` are labels for the reader; no script reads them.
+**MT-194 is on the board**: the spike, sketch A below, filed 2026-12-25
+(`docs/backlog/stories/MT-194.md`). It is the only story that names
+`epic: EPIC-14`.
+
+**Sketches B to K stay sketches**, with letters and no ids, so none can be
+started by accident. They are cut after the test, by its result, and after
+the Lead Designer's notes: the test decides the shape, the mask rule and
+whether J and K exist at all, and G and H cannot be planned before the
+design notes.
+
+`status: todo` and `release: v1` are what EPIC-13 carries for accepted
+version 1 work. The release is v1 for the free path (A to I); J and K are
+after v1. They are labels for the reader: no script under `scripts/` or
+`.claude/hooks/` names `docs/backlog/epics` (searched at this record).
 
 ## Goal
 
@@ -66,7 +83,7 @@ further 12 px lost about five times as much other ink (429 to 2,320 px and
 what a rough shape costs, and nobody has tried the shipped OCR on this
 lettering (the audit's "What was not checked").
 
-## The flow, as recommended
+## The flow, as accepted (the shape still to be settled)
 
 Each step names the question or default that could change it.
 
@@ -78,7 +95,8 @@ Each step names the question or default that could change it.
    the page. `Esc` leaves the mode with nothing changed. Marking is not
    offered while a run is on.
 3. **They draw round the lettering**, keeping inside the bubble's outline
-   (the shape is Q-2; the recommendation is a freehand loop).
+   (the shape, a loop or a box, is settled by MT-194; the draft recommended a
+   freehand loop).
 4. **On release the app makes a bubble from the shape.** It takes the dark
    strokes inside the shape, grown by a few pixels, as what to erase - not
    the whole shape, so paper and art inside a loose loop are left alone
@@ -88,10 +106,11 @@ Each step names the question or default that could change it.
    the marked area and cleans the page again** so the lettering is gone
    (D-4). The list is briefly busy for that page; nothing else is touched.
 6. **The new line appears at the end of the list, selected, with its editor
-   open.** The user types the English. That costs nothing (Q-3).
+   open.** The user types the English. That costs nothing (Q-3, answered
+   2026-12-25).
 7. **If they would rather have the machine's proposal,** the line carries
    "Translate this line". It says what the call costs before it makes it,
-   makes one call for that one line, and writes only that line (Q-3; built
+   makes one call for that one line, and writes only that line (Q-3; after v1,
    after the free path, and only if the spike shows the OCR reads such
    lettering).
 8. **"Render pages" letters it like any other line.**
@@ -232,28 +251,34 @@ Each step names the question or default that could change it.
   page's regions (`store/project.py:1400`, `:1040`), the rule for every
   region column (`architecture.md` D14, "Lost").
 
-## Proposed stories, in order (sketches; none is cut)
+## Proposed stories, in order (A is filed as MT-194; B to K are sketches)
 
-Letters, not ids. Each is one RED to GREEN cycle unless marked spike.
+Letters, not ids, for everything not yet cut. Each is one RED to GREEN
+cycle unless marked spike. **B to K are cut after MT-194, by its result,
+and after the Lead Designer's notes.**
 
 **First, because the rest is wasted if it fails:**
 
-- **A (spike) - A rough mark, the shipped cleaner and the shipped OCR.** On
-  MT-189's five pages outside the benchmark chapter, for the balloons it
-  cleaned with an added region (S1, S2, S5, S6), with its careful marks as
-  the reference and its counts as the method. Rough shapes are drawn once
-  and frozen before any clean: a box and a loop per balloon, then each grown
-  in fixed steps to see how fast looseness costs. Each is turned into a mask
-  two ways - the whole shape, and the dark strokes inside it grown - and
-  cleaned with the shipped cleaner. Then the shipped OCR reads each shape's
-  crop, beside a reading of the lettering made from the picture and labelled
-  as such. No paid call. Output: an audit, with a verdict rule written
-  before the first run: which shape and which mask rule go to build, how
-  loose a shape may be, and `reads` / `does not read` for the OCR. If every
-  rough form costs clearly more outline than the careful marks did on all
-  three outlined balloons, the epic comes back to the user before anything
-  is built. *Depends on:* nothing. *Decides:* D-3, the answer to Q-2 if the
-  user leaves it to the measurement, and whether I and J are worth building.
+- **A (spike) - filed as MT-194: what a rough hand mark costs the page,
+  and whether the OCR reads brushed lettering from it.** On MT-189's five
+  pages outside the benchmark chapter. A box and a loop per balloon are
+  drawn once, by an agent, and frozen before any clean; each is grown in
+  fixed steps, turned into a mask two ways (the whole shape; the dark
+  strokes inside it, grown) and cleaned with the shipped cleaner, beside
+  MT-189's careful marks. The outline is judged by a measure along a
+  marked outline, by a picture of the lost ink and by two readers, since
+  MT-189's review found that a count of other ink lost does not rank
+  balloons and that one eye missed a lost outline. The shipped OCR then
+  reads each shape's crop, against a reading written down first. No paid
+  call, no page of the benchmark chapter. **An agent's rough shape is not
+  a user's hand**, and the audit says so beside every figure; the user
+  may draw some of the shapes themselves (MT-194, Q-1). Its verdict is
+  one of `build: <shape>, <mask rule>`, `back to the user: every rough
+  form is clearly worse` (nothing more is cut until the user answers) or
+  `back to the user: mixed`; and `reads`, `reads some` or `does not
+  read` for the OCR. *Depends on:* nothing. *Decides:* D-3, Q-2, and
+  whether J and K are worth building. The story file is the record; this
+  paragraph is a summary of it as filed.
 
 **Then the free path: mark, clean, type, render.**
 
@@ -288,7 +313,8 @@ Letters, not ids. Each is one RED to GREEN cycle unless marked spike.
   English it reads as waiting for the user's line, not as a failure of the
   machine. *Depends on:* H.
 
-**Then the paid step, only if the user wants it (Q-3) and A says the OCR
+**Then, after version 1, the paid step the user asked for as an option
+(Q-3), and only if MT-194 says the OCR
 reads such lettering:**
 
 - **J - Translate one line.** One call for one region through the existing
@@ -297,7 +323,34 @@ reads such lettering:**
 - **K - "Translate this line" on the row,** stating the cost before the
   call. *Depends on:* J, H.
 
-## Questions for the user
+## The user's answers (2026-12-25)
+
+The three questions of the draft are kept below as they were written,
+because the answers are answers to them. They were put to the user by the
+orchestrator, not in these words; what it relayed is recorded here. The
+user's words, whole: **"Free part in v1, typing with the optional
+button."**
+
+- **Q-1 - answered: (a).** The free part, sketches A to I, is in version
+  1. The paid "Translate this line" button, J and K, comes later.
+- **Q-2 - not asked as a choice.** The user was told the test settles
+  loop or box. The orchestrator put to them, as its recommendation, that
+  the first story be the free test, and that if rough marks clearly do
+  worse the epic comes back to them before anything is built. Their
+  reply is the words above: they were not asked to choose a shape, and no choice of
+  shape is theirs on record. MT-194 decides it, and its stop rule is
+  that promise.
+- **Q-3 - answered: (a).** The user types the English, with an optional
+  "Translate this line" button. They were told the button would be built
+  only if the test shows the app can read this lettering, and that it
+  costs at most about $0.04 on Gemini and $0.07 on Claude a call (the
+  app's own estimate for a page call; a one-line call was not priced).
+
+**Not put to the user:** defaults D-1 to D-8 above. They remain the Lead
+PO's, each open to the user, and each is put to them with the story that
+builds it if it then matters.
+
+### The questions, as drafted
 
 Only these change what gets built.
 
@@ -377,8 +430,10 @@ Only these change what gets built.
    must remap the cleaned image's list and the corrections, and B's tests
    should pin "every other row unchanged" by reading them all back.
 4. **Scope.** The brief says the review screen edits lines only and that
-   anything not listed is not in v1. This epic needs the amendments below
-   before a story leaves planning.
+   anything not listed is not in v1. The brief was amended on 2026-12-25
+   with the user's answer (below); `architecture.md` D9 still says "edits
+   text only" and changes
+   with the story that builds it.
 5. **Keyboard.** A-07 has no exception today; a loop needs one written down
    by the designer, or a keyboard form.
 6. **The first mark may be slow.** *Inferred, not measured:* the local
@@ -390,31 +445,56 @@ Only these change what gets built.
    they were: MT-189 cleaned three pages twice and found 0, 0 and 1 px of
    difference. Not re-measured here.
 
-## What the brief and the wiki would need (not changed by this draft)
+## What the brief and the wiki need
 
-- `product-brief.md` §4, feature 4: the review screen is "the only editing
-  surface" and edits lines; add that the user may mark a bubble the app
-  missed. §4, feature 2: detection is the app's, with the user's marks
-  beside it. §5, "No typeset editing": a clarifying line that a mark is not
-  typeset control. §5, the art-text bullet: a line for D-7. §7 S2: a line
-  that hand marks are not counted (D-2).
+**Changed on 2026-12-25, with the user's answers** (`product-brief.md`,
+each a dated paragraph in the brief's own style):
+
+- §4, feature 4: the user may mark a bubble the app missed, type its
+  line, and have it lettered; no paid call; the optional button after v1.
+  The user's amendment, in their words.
+- §4, feature 2: finding bubbles is still the app's work, with the user's
+  marks beside it.
+- §5, the art-text bullet (D-7), §5, "No typeset editing" (a mark is not
+  typeset control), and §7 S2 (D-2: a hand mark is not counted as found).
+  **Each is labelled there as the Lead PO's default or reading, not put
+  to the user.**
+
+**Not changed yet; each changes with the story that builds it:**
+
 - `architecture.md` D9 ("edits text only"), D14 and §4 (the origin column,
   the append), §2 (`detect` also turns a drawn shape into a region), §6 (a
   per-page command beside `start_run`).
 - `docs/wiki/design/`: `components.md` §3, §4, §5; `accessibility.md` A-07;
-  `layout.md`. The Lead Designer's.
+  `layout.md`. The Lead Designer's, before G.
 - `docs/backlog/epics/EPIC-13.md` already points here ("planned outside
   this epic").
 
-## Done when (draft; fixed when the questions are answered)
+## Done when
 
-On a page outside the benchmark chapter where the app missed a bubble, the
-user marks it, types a line, renders, and finds on the rendered page no
-Japanese in that bubble and their English set in it; every other line of the
-page reads as it did before the mark; and the ledger shows no call they did
-not ask for.
+**Settled by the user's answers (version 1, the free path).** On a page
+outside the benchmark chapter where the app missed a bubble, the user
+marks it, types a line, renders, and finds on the rendered page no
+Japanese in that bubble and their English set in it; every other line of
+the page reads as it did before the mark; and the ledger shows no paid
+call, since version 1 has none for a marked bubble.
 
-## What this draft did not check
+**Not part of version 1's "Done when":** the "Translate this line" button
+(J, K). It is built after, and only if MT-194 says the OCR reads such
+lettering.
+
+**Still open, and who closes it:**
+
+- What the user draws, a loop or a box, and how the shape becomes what
+  is erased: MT-194.
+- Whether anything is built at all: MT-194's stop rule. If every rough
+  form is clearly worse than MT-189's careful marks on all three outlined
+  balloons, this epic goes back to the user before sketch B is cut.
+- What "no Japanese in that bubble" allows of the balloon's outline. The
+  user was told on 2026-12-25 that some outlines are left to touch up;
+  how much is in MT-194's pictures, and the line above is read with them.
+
+## What the draft did not check (unchanged by the record of the answers)
 
 - Nothing was run. Every "inferred" above is reasoning from the source.
 - The UI modules were read for their entry points, not line by line:
