@@ -110,7 +110,10 @@ report. A sum the writer made itself says so. `clean.log` and the two
   p020's source scan. The detector alone was run on it once, at the
   shipped setting, as the last run (`times.log` names it in one line;
   `dv1-after.log`, "p020 once": 1). No setting of the grid was computed
-  on it. Nobody opened it as an image; no crop or mask of it was
+  on it. Nobody opened the page as an image in the planning, measuring or
+  writing of 2026-12-24. The dispatch that filed this story on 2026-12-08
+  had opened MT-186's crop of the baked p020 (`left-live-p020-r0.png`; the
+  story's `## Notes`). No crop or mask of it was
   written; the cleaner, the OCR and the bench were not run on it. No
   number in this story was chosen from it. Nothing else of that chapter
   was opened in any copy, by the measurer's report and by the writer.
@@ -127,7 +130,10 @@ That limit stands beside verdicts (1) to (3) wherever they are quoted.
 
 **What the writer would tell the user.** The detector finds three of
 the seven balloons, finds one almost whole, and misses three entirely.
-No setting of its two thresholds finds any of the three. Two of them it
+No setting of its two thresholds brings any of the three to `reached`
+(0.90 of the ink). With the boxes kept, the most any gets is a region
+over three quarters of S5 (0.7579, box confidence 0.20 with the mask
+threshold at 0.30), and nothing on S2 or S6. Two of them it
 half sees: the mask head marks about two thirds of the ink, and the box
 head, which has the last word, scores them 0.29 and 0.02 against the
 0.40 it needs. The third, a cry that fills the page, neither head sees.
@@ -233,13 +239,16 @@ marks, not a detector's**.
 | S1 | in part | lettering **not gone**: the tops of both columns, the bottom row and a brush tail are left (6,571 px still ink) | lettering gone. No inked outline to judge; the panel border is whole. Art under the two column tops is smeared |
 | S2 | no | untouched: the page has no region | lettering gone. **Outline whole**, drawn through at the four places a stroke met it |
 | S3 | yes | gone but for one stroke on the outline (566 px). Outline whole | none added |
-| S4 | yes | gone but for one thin streak (739 px). Outline whole; art beside it smeared | none added |
+| S4 | yes | gone but for one thin streak (739 px). **Outline not whole** to the eye: at the lower right its own thin line is gone in three stretches and the thick stripe of the art beside it now closes the balloon. It lost 944 px of other ink, more than either added region on its page | none added |
 | S5 | no | untouched | lettering gone. Outline continuous, redrawn simpler, with **one stray line** across the lower tip |
 | S6 | no | untouched | lettering gone. **Outline broken**: about 50 px at the lower right are not drawn back; a faint line of the art crosses the balloon |
 | S7 | yes | gone but for one blob beside the face (319 px). Border whole | none added |
 
 So: lettering gone in 4 of 4 by eye; outline whole in 1 of the 3 that
-have one (S2), continuous in 2 (S2, S5), broken in 1 (S6). An English
+have one (S2), continuous in 2 (S2, S5), broken in 1 (S6).
+These are regions drawn from the marks. The one detector's region over
+this word and hand, S4's, cleaned today, loses more other ink (944 px)
+than either on its page (429, 379), and part of its outline to the eye. An English
 line would sit on clean paper in all four.
 
 The counts beside these (`clean.log`): with the added region the letter
@@ -266,10 +275,13 @@ more outline than an exact stroke did, as that audit said it would.
 - *Measured on p020.* R020 holds 21,415 px of ink, none of it in a box
   or a region: all S-a. 143 of those px are at probability 0.50 or more,
   and 524 at 0.30 or more (the writer's sums over the bands).
-- *Measured on p020.* **The stage is S-a, no accepted box, and removing
-  the boxes would not help**: R020 also holds the balloon's outline and
-  art, so a share is not read, but 143 px is 1.6 % of the 9,013 px
-  MT-186 gave the う, even if every one of them were the う's.
+- *Measured on p020.* **The stage is S-a, no accepted box.** *Carried over
+  from these figures.* Removing the boxes is not expected to help: R020
+  also holds the balloon's outline and art, so a share is not read, but
+  143 px is 1.6 % of the 9,013 px MT-186 gave the う, even if every one of
+  them were the う's. No setting was computed on p020, and a region is
+  grown 6 px past the pixels over the threshold, which these figures do
+  not show.
 - *Carried over from S2.* p020's figures are S2's kind: a box head that
   scores the lettering under 0.01 and a mask head that marks little of
   it. No setting of the grid reached S2. The writer expects none would
@@ -279,11 +291,16 @@ more outline than an exact stroke did, as that audit said it would.
   shipped cleaner would probably remove it. Whether p020's spiked
   outline would come back whole is not known: of three outlines here one
   came back whole.
-- Nobody opened the page as an image. No number in this story was
+- Nobody opened the page as an image in the planning, measuring or
+  writing of 2026-12-24. The dispatch that filed this story on 2026-12-08
+  had opened MT-186's crop of the baked p020 (`left-live-p020-r0.png`; the
+  story's `## Notes`). No number in this story was
   chosen from it. The cleaner, the OCR and the bench were not run on it.
 
-**What this means for EPIC-13's "Done when".** The line that names p020
-cannot be met by any setting of the shipped detector. The epic's own
+**What this means for EPIC-13's "Done when".** *Carried
+over.* On these figures no setting of the shipped detector's two
+thresholds is expected to meet the line that names p020: none reached
+S2, and none was computed on p020. The epic's own
 reading says what follows: "If the audit's verdict is that nothing in
 reach finds the う, the question comes back to the user". That is Q-1.
 
@@ -320,7 +337,9 @@ the detector that is not a setting of the grid was not measured here.
   *Evidence for:* with a region supplied, the shipped cleaner removed
   the lettering in 4 of 4 (E-5). This is the one route measured here
   that reaches S2 and p020's kind, and it does not depend on the
-  detector, so it would also cover p062 `t2`, p087 `t2` and p096 `t1`.
+  detector, so
+  it would also give a region to p062 `t2`, p087 `t2` and p096 `t1`, where
+  the erase was not tried.
   *Evidence against, and what is not known:* a looser shape costs
   outline (the same regions grown 12 px more lost 2,320 and 1,740 px of
   other ink where the stated ones lost 429 and 379, E-5), so how
@@ -350,8 +369,9 @@ the detector that is not a setting of the grid was not measured here.
 
 ### Questions for the user
 
-- **Q-1 - No setting of the detector finds p020's う. What happens to
-  p020 in EPIC-13's "Done when"?**
+- **Q-1 - No setting of the detector is expected to find p020's う
+  (none reached S2, the balloon its figures resemble; none was computed
+  on p020). What happens to p020 in EPIC-13's "Done when"?**
   (a) **Recommended:** take p020 out of that line and name it a known
   miss, as p075's three balloons were on 2026-12-07. The line then
   rests on p012, p016 and p018.
@@ -395,9 +415,9 @@ The blocks are pasted in the story under `## Deferred verifications`.
 No stop rule was met. The 297 regions are 270 and 27, as the two
 pipeline runs print them (`run-dev.log`, `run-scream.log`).
 
-**How it could be wrong.** The one page equal at 0.999 is not named in
-the log; M's report takes it to be v4-p234, which stores no region and
-so equals any setting that finds none. The order is shown by times the
+**How it could be wrong.** The one page equal at 0.999 is v4-p234: it has
+no accepted box (`stages-scream.log`), so it stores no region at any
+mask threshold. The order is shown by times the
 measurer's own scripts wrote. The forbidden-path check reads the
 scripts' text and cannot show what anyone opened.
 
@@ -562,7 +582,10 @@ ordinary printed text there that G-0 missed falls under "elsewhere"
 (reading R-6); the five such regions of G-5 were not looked at. The
 classes are one eye's on enlarged crops, by a reader who knew what the
 pages were. The scoring passes every region to `match_regions`; it
-agrees with the bench at G-0 and was checked nowhere else.
+agrees with the bench at G-0 and was checked nowhere else. A region
+counts as new only when under half of it lies in the shipped regions, so
+ink a setting adds to a region already stored is in no bin; the bins are
+a floor.
 
 ### E-5 The erase (AC-4)
 
@@ -604,8 +627,10 @@ was seen to report an erased outline. On the pictures
 (`S5-loose.png`, `S6-loose.png`) the outline is mostly gone.
 
 **How it could be wrong.** The added region is a filled mark with a 6
-px margin. A detector's region over the same lettering would be another
-shape, and none exists to compare. "Letter still ink" counts any dark
+px margin. A detector's region over the same
+lettering is another shape. Three exist here, on S3, S4 and S7, cleaned
+today: 234, 944 and 154 px of other ink lost. S4's, the same word by the
+same hand on S5's and S6's page, lost more than either added region. "Letter still ink" counts any dark
 pixel where letter ink was, so an outline redrawn across a cut counts
 as a stroke left; "other ink lost" counts art as well as outline.
 Whether an outline is whole is the writer's eye on crops at 2x and at
@@ -645,8 +670,10 @@ boxes.
   point to is **S-a**, and the bands add that the mask head is under
   the threshold on all but 143 px.
 
-No setting of the grid was computed on p020. Nobody opened the page as
-an image, no number in this story was chosen from it, and the cleaner,
+No setting of the grid was computed on p020. Nobody opened the page as an image in the planning, measuring or
+writing of 2026-12-24. The dispatch that filed this story on 2026-12-08
+had opened MT-186's crop of the baked p020 (`left-live-p020-r0.png`; the
+story's `## Notes`), no number in this story was chosen from it, and the cleaner,
 the OCR and the bench were not run on it.
 
 **How it could be wrong.** R020 is a rectangle, not a mark: it holds the
@@ -746,6 +773,9 @@ loaded no model.
 - **The Contract expected the mask head to see such lettering** as it
   sees sound effects on art (27 to 59 %). It sees two thirds of S5 and
   S6 and 0.15 of S2.
+- **The writer's note on S4 said "outline whole"** and Decided (3) copied
+  it. The diff review looked again and found part of the thin line gone;
+  the row was corrected. The writer's note is left as it was written.
 - **`stages.py` was expected to take 400 s** and took 559.7; the whole
   took 809 s against about 11 minutes expected, inside the budget.
 - **The first `clean.sh` stopped on a script error** before printing a
