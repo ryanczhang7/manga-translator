@@ -1,10 +1,33 @@
 ---
 id: EPIC-14
 title: Mark a missed bubble by hand - the user draws it, the app reads, cleans and letters it
-status: todo
-release: v1
+status: parked
+release: none
 stories: [MT-194, MT-195]
 ---
+
+## Taken out of version 1 (2026-12-25)
+
+**The user's decision, on MT-195's Q-1: "Take it out".** Marking a missed
+bubble by hand is not in version 1 and is planned for no later release.
+The user was told before MT-195 that a failure means stop.
+
+- **MT-194:** boxes and loops drawn across the outline cost most of it, and
+  the app read none of the seven brushed lines.
+- **MT-195:** loops kept inside the outline came out `stop`. Erasing with
+  a thin rim leaves lettering on all four balloons. With the wide rim one
+  balloon passed and three failed, all four narrowly, on an agent's loops.
+  What a person's own loop would do was never tested.
+- **What stays manual:** a bubble the app misses whole is erased and
+  lettered in the image editor.
+- **MT-194's Q-2** (drop "Translate this line") falls away with it.
+- **Sketches B to K are not to be cut**, and nothing of this epic was built.
+  The brief's amendments of 2026-12-25 are withdrawn (`product-brief.md`
+  §4, feature 4), and EPIC-13's p020 entry says so.
+
+*Everything below is the plan as it stood before this decision, kept as a
+record. Where it says "version 1", "accepted" or "open", this section
+stands instead.*
 
 *Drafted 2026-12-25 by `lead-po` (Claude Fable 5.2, `claude-fable-5-2`), as a
 first scoping pass, after the user said yes on 2026-12-25 (MT-189's Q-2) to

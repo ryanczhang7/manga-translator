@@ -81,11 +81,6 @@ The smallest set that makes the above true:
 2. **Bubble and text-region detection** — find the speech bubbles and text boxes
    on each page, and their reading order (right-to-left, top-to-bottom for
    Japanese).
-
-   *Amended 2026-12-25, following the user's answer under feature 4:
-   finding the bubbles is still the app's work. A bubble the user marks by
-   hand stands beside the ones the app found and is never counted as the
-   app's find (§7 S2, a default of the Lead PO's).*
 3. **OCR + translation with page context** — read the Japanese and translate it
    to English using a cloud LLM that can see the page, so pronouns, speaker
    attribution, honorifics and continuity across bubbles are handled with the
@@ -94,16 +89,14 @@ The smallest set that makes the above true:
    lines beside it, each editable, each tied to a visible bubble. This is the
    only editing surface in v1.
 
-   *Amended by the user on 2026-12-25 ("Free part in v1, typing with the
-   optional button"): on this screen the user may also **mark a bubble the
-   app missed**. The app erases the Japanese there, the user types the
-   English line, and it is lettered like any other line. Marking and typing
-   make no paid call. An optional "Translate this line" button for a marked
-   bubble, one paid call for that one line with the cost said first, comes
-   after v1, and only if a test shows the app can read such lettering. What
-   is drawn, a loop or a box, is settled by that test, not here. Plan:
-   `docs/backlog/epics/EPIC-14.md`; the test: MT-194. Everything else on
-   this screen is as before: it edits lines.*
+   *Withdrawn by the user on 2026-12-25 ("Take it out"): marking by hand a
+   bubble the app missed was accepted for this screen earlier the same day,
+   on the condition of a free test, and is **not in v1**. Two tests of it
+   (MT-194, MT-195) did not pass. A bubble the app misses whole is erased
+   and lettered in the image editor. The amendment and the four notes that
+   hung on it (feature 2; §5, art-integrated sound effects and typeset
+   editing; §7 S2) are taken out of this brief; the record is
+   `docs/backlog/epics/EPIC-14.md`.*
 5. **Cleaning (inpainting)** — erase the Japanese text from inside the detected
    regions and reconstruct the bubble interior underneath.
 6. **Typesetting** — fit the edited English into each bubble in standard
@@ -133,13 +126,6 @@ Anything not on this list is not in v1.
   a balloon is that balloon's text, so it is cleaned and translated like any
   other line. This bullet is about text outside balloons, and for that it
   stands unchanged.*
-
-  *The Lead PO's default, 2026-12-25 (EPIC-14, D-7); not put to the user:
-  this bullet is about what the app does by itself, and for that it stands
-  unchanged. The app does not judge where the user marks (§4, feature 4),
-  so a mark put on a sign or a sound effect outside a balloon would be
-  erased and lettered like speech. The screen says "bubble"; nothing
-  enforces it.*
 - **No typeset editing.** No dragging or resizing text boxes, no per-bubble font
   or size control, no manual line-break control. If auto-placement is wrong, the
   human fixes it in their image editor.
@@ -150,11 +136,6 @@ Anything not on this list is not in v1.
   owns another comic-lettering face can point a single setting at it. Everything
   else in this bullet stands: no per-bubble anything, no size control, no manual
   breaks.*
-
-  *Scope reading by the Lead PO, 2026-12-25, with the amendment to §4
-  feature 4; not put to the user as a question: a hand mark says where
-  Japanese is, not where or how the English is set. Everything in this
-  bullet stands.*
 - **No languages other than Japanese → English.** No Korean, no Chinese, no
   target language other than English.
 - **No formats other than a folder of images.** No CBZ, no PDF, no archive
@@ -204,10 +185,6 @@ building:
   found, and no Japanese pixels survive inside a cleaned region.** Measured
   separately from S1 — a perfect translation in a missed bubble is still a
   failure, and a leftover glyph is visible at a glance.
-
-  *The Lead PO's default, 2026-12-25 (EPIC-14, D-2); not put to the user:
-  S1 and S2 measure what the app does by itself. A bubble the user marked
-  by hand (§4, feature 4) is not counted as found, in either.*
 - **S3 — Time saved: a chapter takes materially less wall-clock human time
   starting from the tool's output than starting from the raws.** Measured by
   timing the same chapter both ways, once, honestly.

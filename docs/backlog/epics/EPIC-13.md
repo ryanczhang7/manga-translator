@@ -260,8 +260,10 @@ On the development set, before and after the epic:
   computed on p020;
   `docs/wiki/audits/MT-189-display-lettering-no-region.md`, Decided (4)).
   The scream is still speech to translate (MT-186 Q-5); a way for the user
-  to add a missed region by hand is planned outside this epic (MT-189's
-  Q-2: "yes").
+  to add a missed region by hand (MT-189's Q-2: "yes") was tested outside
+  this epic and taken out of version 1 by the user on 2026-12-25
+  (EPIC-14; MT-194, MT-195), so p020 is erased and lettered in the image
+  editor.
 
 - *Added 2026-12-08 (the user, answering MT-187's Q-7: "Add it").* On the
   development set, re-measured on the built code (MT-187 DV-4), fewer than
