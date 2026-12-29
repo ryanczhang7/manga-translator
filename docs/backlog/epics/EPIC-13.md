@@ -1,7 +1,7 @@
 ---
 id: EPIC-13
 title: The baked chapter - v1 fixes for what the benchmark review found
-status: todo
+status: done
 release: v1
 stories: [MT-142, MT-143, MT-144, MT-145, MT-146, MT-147, MT-148, MT-149, MT-150, MT-151, MT-152, MT-153, MT-154, MT-155, MT-156, MT-158, MT-159, MT-166, MT-168, MT-181, MT-186, MT-187, MT-188, MT-189, MT-190, MT-191, MT-192, MT-193]
 ---
@@ -292,6 +292,24 @@ verdicts.
 - *`recall`.* MT-143 counts 18 fragmented balloons: 16 were missed, and 2
   were already matched by a whole region. Only the 16 can raise the matched
   count, so the line is read as a rise of at least 16 in `matched`, from 234.
+
+## Closed 2026-12-28, with three lines not met
+
+The user, shown the three lines below with their figures and asked whether
+to accept them for version 1 and close the epic: **"Accept and close"**.
+They are known shortfalls. The wording under "Done when" stands unchanged,
+and no line is called met that is not.
+
+| Line | Asked for | Last measured | Where |
+|---|---|---|---|
+| `spurious` | 0 | 27, without the model (14 pieces, 13 art-text regions); no paid run on the rebuilt truth | MT-166's audit, Decided |
+| `matched` | at least 250 of 253 | 243, without the model | MT-166's audit, Decided; the same in MT-186 and MT-189 |
+| Text centred in six named balloons | 6 | 4: p082:1 and p082:2 share one balloon and each sits in its own part of it | MT-159's audit, line 5 (2026-11-25); not re-measured since |
+
+MT-166 found one join rule, which would bring back one balloon (243 to
+244); it was not built. The rest need the detector to reach more, or the
+bench to compare differently. Every other line is met, with the known
+misses already named above: p020's scream and p075's three balloons.
 
 ## Stories (in the user's priority order)
 
