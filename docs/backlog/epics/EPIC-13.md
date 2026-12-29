@@ -265,6 +265,15 @@ On the development set, before and after the epic:
   (EPIC-14; MT-194, MT-195), so p020 is erased and lettered in the image
   editor.
 
+  *Met 2026-12-28 (the user, on the re-bake of 2026-12-25: "yes all
+  gone").* The re-bake cleaned and baked a copy of the live run's project
+  with the shipped code, without a paid call
+  (`D:\bench\review\rebake-2026-12-25\`). The user found no Japanese left
+  on p012, p016 or p018. They added, on p012's bottom right panel, that
+  the size and spacing of the left balloon ("Run the Lactec wide open...")
+  "isnt perfect, but its good enough": accepted as it is. No story is
+  filed for it, and no number is taken from it (the page is held out).
+
 - *Added 2026-12-08 (the user, answering MT-187's Q-7: "Add it").* On the
   development set, re-measured on the built code (MT-187 DV-4), fewer than
   91 typeset blocks use half or less of their fitting height (91 is the
