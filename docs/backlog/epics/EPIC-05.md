@@ -2,7 +2,7 @@
 id: EPIC-05
 title: The review workspace — the one place a human can catch an error
 status: todo
-stories: [MT-025, MT-015, MT-048, MT-086, MT-087, MT-088, MT-090, MT-016, MT-049, MT-050, MT-051, MT-052, MT-017, MT-054, MT-055, MT-056, MT-018, MT-062, MT-063, MT-057, MT-061, MT-058, MT-059, MT-060, MT-026, MT-028, MT-073, MT-074, MT-096, MT-097, MT-098, MT-099, MT-100, MT-131, MT-132, MT-133, MT-134, MT-135, MT-136]
+stories: [MT-025, MT-015, MT-048, MT-086, MT-087, MT-088, MT-090, MT-016, MT-049, MT-050, MT-051, MT-052, MT-017, MT-054, MT-055, MT-056, MT-018, MT-062, MT-063, MT-057, MT-061, MT-058, MT-059, MT-060, MT-026, MT-028, MT-073, MT-074, MT-096, MT-097, MT-098, MT-099, MT-100, MT-131, MT-132, MT-133, MT-134, MT-135, MT-136, MT-196]
 ---
 
 ## Goal
@@ -158,3 +158,12 @@ check of the theme against `components.md` §4, §5, §9, §10.2 and §10.4:
 
 They share the theme templates and `workspace.py`, so they run one at a time
 in that order; only MT-136's dependency is a real one.
+
+MT-196 was filed on 2026-12-30 from the user's report on the review screen:
+
+- **MT-196** — fix: a long line wraps in its row and is wholly visible. The
+  row's editor was a `QLineEdit`, which scrolls a long text sideways and
+  shows its tail; `layout.md` says long lines wrap and never scroll
+  horizontally. Still one logical line. Whether the text should also get the
+  row's full width (the actions under it) is a design question the story
+  leaves open (its Q-2).
