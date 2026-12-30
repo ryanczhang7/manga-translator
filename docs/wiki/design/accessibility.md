@@ -115,6 +115,13 @@ that must never regress:
 | remove / restore a line from translation | `Ctrl+E` |
 | show the bindings | `?` |
 
+**"Move between lines" on a line that wraps (MT-196).** While a line is being
+edited and its text takes more than one visual line, `Up` and `Down` first
+move the caret through its visual lines; from the first visual line `Up`, and
+from the last `Down`, move to the previous and the next line. A line that
+fits one visual line behaves as it always has. So the binding never strands
+the user inside a long line (components.md §4.7).
+
 **No action is hover-only.** Revert, Accept, Retry, Remove and Restore are
 visible controls on the row, not hover reveals — Revert in particular discards the user's typing, and a
 destructive action behind hover is unreachable without a pointer.
@@ -437,3 +444,4 @@ amendment to this document, made before RED, not a note in the story.
 | 2026-09-12 | **A-13.3 revised** from "Windows High Contrast is not supported in v1; the honest minimum is detecting it and saying so" to a support commitment, and **A-15** added with sub-clauses A-15.1 – A-15.11. New companion file [`high-contrast.md`](./high-contrast.md). The user decided that High Contrast is supported rather than detected and declined. | **lead-designer on Claude Opus 5 (`claude-opus-5`)**, dispatched by lead-po on Claude Opus 5 (`claude-opus-5`). No override was applied to this dispatch. |
 | 2026-10-29 | **A-07** table gains "remove / restore a line from translation | `Ctrl+E`" and names Remove / Restore among the never-hover-only controls; **A-10** gains the removed-bubble row (dashed core, ⊘ glyph, phrase, Restore) and the glyph list its seventh silhouette; **A-12** gains the two toggle announcements. MT-120, EPIC-10 Q-4. A-15.7 still says "six" glyphs; the HC row for `excluded` is a named follow-up in the story. | **lead-designer on Claude Fable 5.1 (`claude-fable-5-1`)**, dispatched by lead-po. No override reported to this dispatch. |
 | 2026-10-30 | **A-07** gains the "Run again" paragraph (Tab stop, no shortcut, `RerunDialog` focus trap and return); **A-08** gains the button's and dialog's names; **A-10** gains the re-run over-budget row; **A-12** gains the two return sentences. MT-125, EPIC-11 Q-1. | **lead-designer on Claude Fable 5.1 (`claude-fable-5-1`)**, dispatched by lead-po. No override reported to this dispatch. |
+| 2026-12-30 | **A-07** gains the paragraph on `Up` / `Down` inside a line that wraps (MT-196 AC-8; the user was told and raised no objection, which is recorded as that and not as an approval). No clause is loosened. Recorded beside it, in components.md: §6 "The text wraps; the line does not", including the measured finding that Qt's `windows11` style paints no sheet border and no focus ring on the wrapping widget, which A-02 and A-04 need; and §5 "The stacked row", decided and not yet built, whose actions stay `secondary` because a `ghost` button has no boundary for A-02 to measure. | **lead-designer on Claude Fable 5.2 (`claude-fable-5-2`)**, dispatched by the orchestrating session. No override reported to this dispatch. |

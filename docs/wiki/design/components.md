@@ -827,8 +827,10 @@ the same (Windows pane convention). The focus ring always says which.
 
 | Key | Where | Action |
 |---|---|---|
-| `Up` / `Down` | column or canvas | move selection to the previous / next ordinal on this page |
-| `Home` / `End` | column or canvas | select ordinal 1 / the last ordinal |
+| `Up` / `Down` | column (row focused or editing) or canvas | move selection to the previous / next ordinal on this page |
+| `Up` / `Down` | column (editing a line that wraps) | move the caret one visual line and leave the selection where it is. On the first visual line `Up`, and on the last `Down`, do what the row above says. A line that fits one visual line is its own first and last, so both keys move the selection, as they always have. Neither key changes the text or commits (MT-196 AC-8) |
+| `Home` / `End` | column (row focused, not editing) or canvas | select ordinal 1 / the last ordinal |
+| `Home` / `End` | column (editing) | caret to the start / end of the visual line; the selection does not move |
 | `Enter` | canvas | move focus to the selected row's editor and begin editing |
 | `Enter` | column (row focused, not editing) | begin editing |
 | `Enter` | column (editing) | commit and leave edit mode |
@@ -850,6 +852,14 @@ bubble on the art and land in the right editor without touching the mouse.
 Every action above is reachable without a pointer. Nothing is hover-only —
 notably the **Revert** affordance, which is a visible control on an edited row,
 not a hover reveal.
+
+**`Up` / `Down` inside a wrapped line** *(MT-196, 2026-12-30)*. The other
+reading, where the keys never leave the field, was set aside: it would make
+A-07's "move between lines" stop working on exactly the rows that are long.
+The user was told on 2026-12-30 that the keys move through a wrapped line
+first and then to the next or previous line, unless they would prefer
+otherwise, and raised no objection. That is recorded as no objection, not as
+an approval.
 
 ### 4.8 Overlapping regions
 
@@ -918,6 +928,11 @@ against (`tokens.md` §6).
 ### `TranslationRow` anatomy
 
 `[ status gutter ][ ordinal badge ][ line text / editor ][ actions ]`
+
+> **This is the row as built, and the row MT-196 is judged against.** A second
+> anatomy, with the actions under the text, is **decided and not yet built**:
+> "The stacked row" below. Until its story lands, nothing in it is a
+> requirement.
 
 | State | Ground | Leading bar | Gutter glyph | Glyph colour |
 |---|---|---|---|---|
@@ -1109,6 +1124,239 @@ is the fix for every caption in the slot and is a story of its own, not yet
 cut. MT-156's `## Design notes` D-6 has the measurements, and the first
 wording this one replaced.
 
+### The stacked row — decided 2026-12-30, **not yet built**
+
+> **Status.** Decided by the Lead Designer on 2026-12-30, after the user's
+> answer to MT-196 Q-2 ("Should the English get the row's full width, with
+> the buttons underneath?": "Yes, full width"). No story builds it yet. It is
+> the story after MT-196. **MT-196 is not judged against anything in this
+> subsection**; it builds the wrap in the anatomy above, with the actions
+> still beside the text. When the story for this lands, this subsection
+> replaces "`TranslationRow` anatomy"'s first line and "Row actions"' variants,
+> and nothing else in §5.
+
+**Why.** With the actions beside the text, a `proposed` row gives the text
+94 of a 280px column, 114 of 300, 194 of 380 and 374 of 560 (measured), so a
+151-character line wraps to 15, 11, 6 and 3 visual lines. With the actions
+under it the same line takes 5, 5, 3 and 2.
+
+**Anatomy.** Three strips in one row, top to bottom; the middle one only when
+there is a caption:
+
+```
+380px column, a proposed line whose numbers differ, a page of 10 to 99 lines
+
+ 8  18   4  14  4                      320                          8
+|..|glyph|..|no.|..|<------------------- editor ------------------>|..|
+     ○       12    +----------------------------------------------+
+                   | The ferry leaves the harbour at nine, so      |   8 above
+                   | everyone who wants a seat by the window       |
+                   | should be on the pier well before then ...    |
+                   +----------------------------------------------+
+                     Japanese 9; English 19 - numbers differ,          4 above
+                     check the page
+                   [ Accept ]                            [ Remove ]    4 above, 4 below
+
+280px column, a short accepted line          280px, the two actions do not fit
+
+     ✓       12    +--------------------------+        [ Retry line ]
+                   | Fine.                    |                  [ Remove ]
+                   +--------------------------+
+                                    [ Remove ]
+```
+
+1. **Lead** (left, beside the first visual line): the status gutter, then the
+   ordinal badge, in that order, as today. The gutter is a cell of fixed
+   width, the widest of the seven status glyphs in the gutter's font (18px
+   measured, the warning triangle), glyph centred. The badge is a cell as wide
+   as the page's largest ordinal (7px a digit measured), number centred. Both
+   cells are as tall as a one-line editor and sit at the row's top, so glyph
+   and number are centred on the **first** visual line however tall the text
+   grows. Fixed cells are new: today the gutter is as wide as its glyph, so
+   the text's left edge wanders between 27 and 45px from row to row
+   (measured). In the stacked row every text on a page starts at one x.
+2. **Text**: the editor (§6), from the lead to the row's right padding. It is
+   the only thing on its strip to the right of the lead.
+3. **Caption** (when there is one; the order of precedence is unchanged):
+   under the editor, its text starting at the editor's text inset so that
+   text, caption and the first action's label share a left edge, ending at
+   the editor's right edge. **It wraps.** In this anatomy the caption is
+   narrower than today's by the width of the lead, and today's already clips
+   (the "Known limit" above), so the stacked row is not finished while a
+   caption can clip. If the story that builds the stacked row leaves caption
+   wrapping to another story, then until that story the caption keeps the
+   row's full width, from the gutter's left edge, as today, so that no
+   caption gets narrower than it is now.
+4. **Actions**: one strip under the editor (under the caption when there is
+   one), spanning the editor's width. The status action (`Accept`, `Revert`
+   or `Retry line`; at most one) is at the **left**, its left edge on the
+   editor's left edge. `Remove`, or `Restore` on a removed row, is at the
+   **right**, its right edge on the editor's right edge. A row with no status
+   action (`accepted`, `reverted`, removed) shows its one button at the right.
+
+**Spacing.** Row padding `space.2` (8) on the top, left and right and
+`space.1` (4) at the bottom, under the actions. `space.1` between gutter,
+badge and editor, and between the strips. `space.2` at least between two
+buttons. The row's own left border (the 2px and 3px bars, the failed frame)
+is painted inside the padding and moves nothing, as today.
+
+**Why these positions.** The number leads because it is the primary carrier
+of the link (§4.2) and the eye finds a line by it. The status action starts
+where the text starts, so accepting line after line is one x down the column
+at any column width. Remove sits at the far end, away from the routine
+action, and Remove and Restore occupy the same place, so a mistaken Remove is
+undone without moving the pointer.
+
+**Width the text gets** (measured 2026-12-30 on a mock of this anatomy under
+the packaged sheet, real fonts, Segoe UI 13px; a page of 10 to 99 lines; the
+list's frame takes 4px of the column and its scroll bar, when the rows
+overflow, 12 more):
+
+| Column | Editor | Text area | Text area with the scroll bar | Today, `proposed` row: editor |
+|---|---|---|---|---|
+| 280 | 220 | 202 | 190 | 94 |
+| 300 | 240 | 222 | 210 | 114 |
+| 380 | 320 | 302 | 290 | 194 |
+| 560 | 500 | 482 | 470 | 374 |
+
+A page of at most 9 lines gains 7px. A character averages 5.95px, so the text
+area holds about 34, 37, 51 and 81 characters a visual line.
+
+**Height** (same mock; "today" is measured on `main`):
+
+| Row | Today | Stacked |
+|---|---|---|
+| a line that fits one visual line, any status, no caption | 53 | 74 |
+| the same with a one-line caption | 72 | 95 |
+| the same with a caption that wraps to two lines (the numbers sentence at 280 to 380) | 72, clipped | 112 |
+| the 151-character line at 280 / 300 / 380 / 560, no scroll bar | does not show (MT-196 fixes it; then about 286 / 218 / 133 / 82 beside the actions) | 142 / 142 / 108 / 91 |
+
+74 = 8 + 30 (editor) + 4 + 28 (actions) + 4. The short row costs 21px more
+than today: a page of twelve short lines is 888px tall against 636. That is
+the price of the decision and it is paid on every row, including the
+`accepted` rows whose strip holds only Remove. It is not avoidable while
+every action stays visible (A-07) and the text keeps the full width: the two
+ways of saving the strip are below, under "Considered and set aside".
+
+**The actions: `secondary`, at the row size.** All five are `secondary`
+buttons (§1): the bare button rule, `color.surface.raised` ground, 1px
+`color.border.interactive`. They are **28px high** (A-05's minimum, fixed by
+the layout, not by the sheet) with `space.2` horizontal padding and no
+vertical padding: measured `Accept` 57, `Revert` 55, `Retry line` 72,
+`Remove` 65, `Restore` 63 wide, against 35px high and 63 to 80 wide today.
+That is the whole of the "quieter" treatment: smaller, and out of the text's
+line. They are **not** `ghost`, which "Row actions" below has always said
+and no story built, for two measured reasons. A `ghost` button has no
+boundary, and A-02 asks 3:1 of every control's boundary. And giving it one
+does not rescue it: 1px `color.border.interactive` on the selected row's
+ground is 2.5:1 (computed), where the `secondary` button's border sits
+against the button's own raised ground, 3.5:1 whatever the row ground. Under
+High Contrast `secondary` already resolves to a guaranteed pair on the
+selected row (§10.4) and `ghost` would not.
+
+States: rest, hover (`color.surface.hover`), pressed, focus-visible (2px
+`color.focus.ring`; 15:1 on raised, 10.7:1 beside the selected ground,
+computed) and disabled (the locked column; still focusable, tooltip says why)
+are §1's, unchanged. The row has no loading state of its own. The tooltips on
+Remove and Restore are unchanged.
+
+**When two buttons do not fit on one line.** Let *need* be the two visible
+buttons' width hints plus `space.2`. While *need* is at most the strip's
+width they share one line, as drawn. When it is more, the strip becomes two
+lines, `space.1` apart: the status action on the first, at the left; Remove
+on the second, at the right. Judged on every render and every change of
+width. No button is ever clipped, elided, hidden or shrunk below its hint,
+and the row never hints wider than the column. With the UI font this does
+not happen at any supported width (the widest pair, `Retry line` and
+`Remove`, needs 145 of the 208px the strip has at a 280px column with the
+scroll bar showing, and display scaling scales both). It does happen on the
+`offscreen` test platform, whose fonts are about twice as wide (measured:
+252 needed of 210 at 280), so it is reachable from a test and must be
+tested.
+
+**Keyboard and focus.** Tab order inside a row is unchanged and now reads in
+visual order: editor, then the status action, then Remove or Restore.
+`Enter`, `Esc`, `Ctrl+R`, `Ctrl+Enter`, `Ctrl+E`, `Up` and `Down` are
+unchanged (§4.7). Focus on a button widens that button by 2px into the
+strip's free space (its border goes from 1 to 2px, as every `secondary`
+button's does today) and moves nothing else: not the editor, not the other
+button, not the row's height. Every target is at least 28 by 55.
+
+**Every caption and state, placed.**
+
+| Row | Lead glyph | Caption | Actions (left ... right) |
+|---|---|---|---|
+| `proposed` | ○ | none | Accept ... Remove |
+| `accepted` | ✓ | none | ... Remove |
+| `edited` | pencil | none | Revert ... Remove |
+| `reverted` | pencil with return arrow | none | ... Remove |
+| `failed`, nothing returned | ⚠ | "no translation was returned" | Retry line ... Remove |
+| `failed`, empty OCR | ⚠ | "no text was read in this bubble" | Retry line ... Remove |
+| `failed`, misaligned | ⚠ | "the translation did not line up with this bubble" | Retry line ... Remove |
+| removed by the user | ⊘ | none | ... Restore |
+| removed, left as art | ⊘ | "Left as drawn: read as art text" | ... Restore |
+| any of the first four, numbers differ | its own | the numbers sentence | its own |
+| any row whose save failed | its own | "Not saved: {reason}" (outranks the others) | its own |
+
+Grounds, bars, borders, glyphs, glyph colours, the accessible name, the
+announcements and what each action does are unchanged. A failed row's 1px
+danger frame is the row's, so it goes round all three strips.
+
+**Considered and set aside.**
+
+- *Status, number and actions together on one line under the text*
+  (`[text, the row's whole width]` over `[○ 12  Accept ... Remove]`). The text
+  gains the lead's 40px and the strip is never nearly empty. Set aside: the
+  number would follow its text instead of leading it, so in a column of rows
+  with no rule between them a number can be read with the text below it, and
+  on a tall wrapped row it is far from the line's first words. §4.2 makes the
+  number the carrier of the link; it stays where the eye starts.
+- *The same, but above the text.* The number leads and the text is the full
+  width, but the buttons are then over the text, which is not what was asked
+  ("buttons underneath"), and Tab would run editor, then back up to the
+  buttons.
+- *Actions beside a short text and under a long one.* It saves the strip on
+  most rows. Set aside: Accept would sit in a different place from row to
+  row, and typing past the edge of a short line would move the buttons while
+  the user types.
+- *Actions only on the selected row.* It saves the strip on all rows but one.
+  Set aside: accepting down the column becomes two clicks a line, and A-07
+  wants every action a visible control.
+- *`ghost` buttons.* Above.
+
+**What a test asserts** (for the story that builds this; none of it is
+MT-196's). Per status: the gutter's left edge is left of the badge's, the
+badge's is left of the editor's, and each visible button's top is at or below
+the editor's bottom (and the caption's, when shown). The editor's left edge
+is the same on every row of a page whose glyphs differ. The status action's
+left edge equals the editor's; Remove's and Restore's right edge equals the
+editor's. With the column at 280, 300, 380 and 560 the editor's width is the
+list viewport's width less the lead and the padding, compared against
+measured widths and never a constant from this file. Tab from the editor
+reaches the status action and then Remove. The two-line strip, on a row
+whose *need* exceeds the strip: both buttons wholly inside the row, neither
+overlapping, Remove below the status action. Focusing a button changes no
+other widget's geometry and not the row's height. Every button is at least
+28px high. The row's hint is never wider than the list's viewport.
+
+**Existing tests this legitimately changes** (named, not edited, 2026-12-30):
+
+- `tests/ui/test_line_review_workspace.py::test_the_row_reads_gutter_then_badge_then_editor_then_actions`:
+  its second half asserts each visible button's x is **greater than** the
+  editor's. In the stacked row the status action's x **equals** the editor's.
+  Its first half (`gutter_x < badge_x < editor_x`) still holds, and its
+  docstring quotes the anatomy line this subsection replaces.
+- Nothing else pins the order by position. The two Tab tests in
+  `tests/ui/test_region_exclusion.py` (`test_tab_reaches_remove_last_after_accept_on_a_proposed_row`,
+  `test_tab_reaches_restore_on_a_removed_row`) and
+  `tests/ui/test_link_workspace.py`'s "badge is not leading" assert what stays
+  true. `tests/ui/test_translation_row_selected_bar.py` and
+  `tests/ui/test_translation_row_status_borders.py` assert that selection
+  moves no row, gutter, badge or editor, which stays true; their fixtures
+  carry a precondition that all six rows lie inside one viewport, and taller
+  rows may need the fixture's window made taller, with no assertion changed.
+  Not run against a build of this anatomy, because there is none.
+
 ### Row actions
 
 Always visible on the row when applicable — **never hover-only**:
@@ -1122,6 +1370,12 @@ Always visible on the row when applicable — **never hover-only**:
   "Leave this bubble out of translation. Nothing on the page is erased."
 - `Restore` (`ghost`) — present whenever status is `excluded`, and then the
   row's **only** action. Tooltip: "Put this bubble back into translation."
+
+> **Variants, as built and as decided** *(Lead Designer 2026-12-30)*. No
+> `ghost` rule was ever built: all five are the bare `secondary` button today.
+> "The stacked row" above decides that they stay `secondary`, at a 28px row
+> size, and says why `ghost` is withdrawn for them. The list below is
+> otherwise unchanged: which action shows when, the tab order, the tooltips.
 
 **Remove, not Ignore, not Delete** *(2026-10-29, MT-120; EPIC-10 Q-4)*. The
 word is the user's own ("that text should be removed"), it is what the counts
@@ -1160,6 +1414,51 @@ nothing; pasted newlines collapse to single spaces on paste. There is no way to
 force a line break, because the brief forbids manual line-break control — the
 typesetter chooses breaks. This is not a limitation to work around later; it is
 the non-goal.
+
+**The text wraps; the line does not** *(MT-196, Lead Designer 2026-12-30)*.
+The editor shows its text over as many **visual lines** as the text needs at
+the editor's width, breaking at a word boundary where there is one and inside
+a token where there is not, and it is exactly as tall as that takes. It
+follows every change of text and of column width. It never scrolls in either
+direction and has no scroll bar: the column's list is the only thing that
+scrolls (`layout.md`, "Scrolling"). A visual wrap is never a character. The
+editor still holds **one logical line**, as above, and what is saved,
+reverted, accepted and read to assistive technology is that one string with
+nothing added where the visual lines broke.
+
+- **Inset.** The first glyph sits 9px in from the editor's left edge and the
+  first visual line 6px down from its top, in both the rest and the focused
+  state. That is where the single-line field put them. The wrapping widget
+  brings a 4px document margin of its own that cannot be removed (MT-196,
+  Contract "Baselines": at margin 0 the caret at a line's right edge falls
+  outside the visible area), so the sheet's padding gives way instead:
+  `QPlainTextEdit#rowEditor { padding: @{border-width.hairline}px
+  @{space.s1}px; }`. The vertical pixel is the one the 2px focus ring takes
+  beyond the 1px rest border.
+- **Height.** One visual line is 30px (17px line, Segoe UI 13px, measured),
+  each further visual line 17px more: 5 lines 98px, 3 lines 64px.
+- **Focus moves nothing.** The focus ring is painted over the rest border and
+  the pixel of padding beside it. The text area's position and size, the
+  number of visual lines and the row's height are identical focused and
+  unfocused (measured 2026-12-30 on PySide6 6.9.3: 48 of 48 cases, on the
+  `windows` and `offscreen` platforms, including a re-polish while focused).
+  A mechanism that breaks this is wrong; §5's "Nothing moves" covers the
+  editor too.
+- **The border must be painted under the Windows 11 style.** Measured
+  2026-12-30: with Qt's `windows11` style under the application sheet, which
+  is what the app runs on, a `QPlainTextEdit` paints **no** sheet border,
+  neither the 1px rest border nor the 2px focus ring, while a `QLineEdit`
+  beside it paints both. Under `fusion`, which the `offscreen` test platform
+  uses, both are painted, so the suite cannot see the difference unless a
+  test asks for `windows11` by name (`-style windows11` reproduces it on
+  `offscreen`). A-02 and A-04 need both, and §10.5 needs them more. One
+  arrangement measured to paint both under `windows11`: a plain bordered box
+  (`WA_StyledBackground`, a `focused` property re-polished as the row's
+  `selected` is) around a frameless editor. The mechanism is the developer's;
+  the painted border and ring are not optional.
+- **Keys inside a wrapped line** are §4.7's "column (editing)" rows.
+- **Read-only** (a removed row): the same wrapping, the same height rule, text
+  `color.text.secondary` on every visual line.
 
 **Emphasis markers are literal text.** `*italic*` and `**bold**` appear as
 written; the editor is plain, not rich. See typeset-font.md §7.
@@ -1583,6 +1882,13 @@ A row that is both `edited` and `overflow` still shows both glyphs in that order
 and the accessible name still mentions both. Accessible names are unchanged in
 every mode — they were never carrying colour.
 
+**The stacked row (§5, decided 2026-12-30, not yet built) needs no new HC
+rule.** Its actions are `secondary` buttons, so §10.1's row applies as it
+does today: `Window` ground, `WindowText` label, 1px `WindowText` border, and
+on the selected row a `Window` box on the `Highlight` ground whose label is the
+guaranteed pair, `WindowText` on `Window`. That is one of the reasons they are
+not `ghost` (§5).
+
 ### 10.5 `LineEditor` (§6)
 
 Read-only is a label on `Window`. Editing: ground `Window`, **2px `WindowText`
@@ -1591,6 +1897,13 @@ whole affordance), caret `WindowText`. Dirty adds the gutter dot in `WindowText`
 The commit-failed state's danger border becomes 2px `WindowText` and **the text
 is still kept in the field** — that rule is about data, not colour, and does not
 change.
+
+**The editor wraps (§6) and nothing here changes with it** *(MT-196)*: every
+visual line of a long text is `WindowText` on `Window`, on an ordinary row and
+on a removed one. Because the 2px `WindowText` border is the whole affordance,
+§6 "The border must be painted under the Windows 11 style" applies here with
+more force: an editor whose border is not painted is, under HC, bare text on
+the window.
 
 ### 10.6 `CostReadout` (§8) — five states, none of them told apart by colour
 
