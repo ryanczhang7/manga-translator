@@ -758,7 +758,8 @@ class TranslationRow(QWidget):
         # The row must hint no wider than the column (C-8's RED amendment): the
         # editor takes whatever width is left and claims none, and the caption
         # sits under the line at the row's full width, clipped rather than
-        # widening the row.
+        # widening the row. The editor's height is its hint, which follows its
+        # text (MT-196 C-5); everything beside it stays at the top (D-4).
         self.editor.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.error_caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         line_layout = QHBoxLayout()
@@ -771,6 +772,8 @@ class TranslationRow(QWidget):
         line_layout.addWidget(self.retry_button)
         line_layout.addWidget(self.exclude_button)
         line_layout.addWidget(self.restore_button)
+        for index in range(line_layout.count()):
+            line_layout.itemAt(index).setAlignment(Qt.AlignmentFlag.AlignTop)
         layout = QVBoxLayout(self)
         layout.setSpacing(2)
         layout.addLayout(line_layout)
@@ -779,7 +782,16 @@ class TranslationRow(QWidget):
         self.editor.statusChanged.connect(self._render)
         self.editor.saveFailed.connect(self._on_save_failed)
         self.editor.saveSucceeded.connect(self._on_save_succeeded)
+        self.editor.heightChanged.connect(self._fit_cells)
+        self._fit_cells()
         self._render()
+
+    def _fit_cells(self) -> None:
+        """Keep the glyph and the ordinal beside the first visual line: each is
+        centred in a cell as tall as a one-line editor (MT-196 D-4)."""
+        height = self.editor.first_line_height()
+        self.gutter.setFixedHeight(height)
+        self.badge.setFixedHeight(height)
 
     def _action(self, label: str, act: Callable[[], None]) -> QPushButton:
         button = QPushButton(label)
@@ -916,6 +928,13 @@ class TranslationColumn(QWidget):
         layout.addWidget(self.header)
         layout.addWidget(self.list)
         self._rows: list[TranslationRow] = []
+        # A row whose text or width changed needs another height. Never fitted
+        # from the editor's own resize, which leaves its text area at the old
+        # size (MT-196 C-5): once, when the event loop is next idle.
+        self._refit = QTimer(self)
+        self._refit.setInterval(0)
+        self._refit.setSingleShot(True)
+        self._refit.timeout.connect(self._fit_items)
         self.list.currentRowChanged.connect(self._show_selected)
         # §4.7 / A-07: Ctrl+E toggles the focused row's exclusion. The shortcut
         # reaches a focused editor too (measured in RED), so the slot checks.
@@ -971,6 +990,7 @@ class TranslationColumn(QWidget):
                 self.list.setItemWidget(item, row)
                 self._rows.append(row)
                 self._describe(item, row, region.ordinal, total, ja)
+                row.editor.heightChanged.connect(self._refit.start)
                 row.rendered.connect(
                     lambda item=item, row=row, ordinal=region.ordinal, ja=ja: self._on_rendered(
                         item, row, ordinal, total, ja
@@ -1005,6 +1025,11 @@ class TranslationColumn(QWidget):
         # Recomputed on every render: the caption coming or going changes the
         # row's height.
         item.setSizeHint(row.sizeHint())
+
+    def _fit_items(self) -> None:
+        """Each item as tall as its row needs now (MT-196 C-5)."""
+        for index, row in enumerate(self._rows):
+            self.list.item(index).setSizeHint(row.sizeHint())
 
     def flush(self) -> None:
         """Write every row's pending save now. A field being typed in is left

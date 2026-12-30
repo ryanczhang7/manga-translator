@@ -4,9 +4,10 @@ drives with keys (MT-017 C-7, C-9).
 **Keys** (`components.md` §6): `Enter` commits, `Esc` restores the value the
 field had when editing began, `Ctrl+R` reverts to the machine proposal,
 `Ctrl+Enter` accepts the line without editing, and `Shift+Enter` does nothing.
-A plain `QLineEdit` emits `returnPressed` for `Shift+Return` and `Ctrl+Return`
-alike, so the editor reads the modifiers itself and never lets the base class
-see a Return or an Enter.
+The base class would insert a line separator for `Shift+Return`, so the editor
+reads the modifiers itself and never lets it see a Return or an Enter. `Up` and
+`Down` move between visual lines and, at the first and the last, belong to the
+column's list, as `PageUp` and `PageDown` always do (MT-196 C-4).
 
 **"Exactly" is `==` on `str`.** Nothing here calls `normalise`: whether a
 committed text equals the proposal decides `reverted` against `edited`, and AC-2
@@ -21,10 +22,18 @@ it, so a fast typist cannot postpone the write forever. The firing - or
 that raises keeps the text in the field, says why, and stays pending for the
 next commit or flush to retry (AC-7).
 
-**One logical line** (AC-5, C-9) is a validator: whatever inserts the text -
-typing, `Ctrl+V`, `Shift+Insert`, the context menu, a drop, `insert()`,
-`setText()` - passes through `validate`, which replaces every run of line-break
-characters with one space and leaves every other character as it came.
+**One logical line** (AC-5, C-9) is kept on the document, not on each way in:
+whatever inserts the text - typing, `Ctrl+V`, `Shift+Insert`, the context menu,
+a drop, an input method, `insert()` - ends in `textChanged`, where every run of
+line-break characters becomes one space, inside the same undo step, and every
+other character stays as it came. `setText()` leaves no undo step to join, so
+it does the same before the text goes in.
+
+**The line wraps; the text does not** (MT-196). A long line is laid out on as
+many visual lines as the width needs, the editor hints exactly the height that
+shows them all, and `heightChanged` says when that height is another one. It
+never scrolls itself. `text()` reads the raw text: `toPlainText()` would turn
+U+00A0 into a space.
 """
 
 from __future__ import annotations
@@ -33,10 +42,18 @@ import re
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from math import ceil
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QFocusEvent, QKeyEvent, QValidator
-from PySide6.QtWidgets import QLineEdit, QWidget
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QFocusEvent,
+    QKeyEvent,
+    QResizeEvent,
+    QTextCursor,
+    QTextLayout,
+    QTextOption,
+)
+from PySide6.QtWidgets import QPlainTextEdit, QStyleFactory, QWidget
 
 from mangatl.domain.line import Line, LineStatus, effective_text
 
@@ -53,23 +70,20 @@ SaveFn = Callable[[str | None, LineStatus], None]
 _BREAKS = re.compile("[\r\n\v\f\x1c\x1d\x1e\x85\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}]+")
 
 _RETURN_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+_LINE_KEYS = (Qt.Key.Key_Up, Qt.Key.Key_Down)
+_PAGE_KEYS = (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown)
 
 #: The modifiers that decide what a key means. `KeypadModifier` is not one: the
 #: keypad's Enter is Enter.
 _MEANINGFUL = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier
 
 
-class _OneLogicalLine(QValidator):
-    """Rewrites every run of line breaks to one space; never rejects."""
-
-    def validate(self, text: str, pos: int) -> tuple[QValidator.State, str, int]:
-        collapsed = _BREAKS.sub(" ", text)
-        if collapsed != text:
-            pos = len(_BREAKS.sub(" ", text[:pos]))
-        return QValidator.State.Acceptable, collapsed, pos
+def _document_position(text: str, index: int) -> int:
+    """`text[index]`'s position in a document, which counts UTF-16 units."""
+    return len(text[:index].encode("utf-16-le", "surrogatepass")) // 2
 
 
-class LineEditor(QLineEdit):
+class LineEditor(QPlainTextEdit):
     """One line under review. Editable whatever its review status (PO-5) -
     except a line removed from translation, which its row makes read-only
     (MT-120)."""
@@ -81,13 +95,29 @@ class LineEditor(QLineEdit):
     saveFailed = Signal(str)
     #: A save reached `save` and returned.
     saveSucceeded = Signal()
+    #: The height the text needs at this width is another one (MT-196). May be
+    #: emitted from the editor's own resize: do not lay it out from the slot.
+    heightChanged = Signal()
 
     def __init__(self, line: Line, save: SaveFn | None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._line = line
         self._save = save
         self._pending: tuple[str | None, LineStatus] | None = None
-        self.setValidator(_OneLogicalLine(self))
+        self._needed_height = 0
+        # Under Qt's `windows11` style this widget paints neither the sheet's
+        # border nor its focus ring; on a Fusion base it paints both (MT-196
+        # C-7). `setStyle` takes no ownership, so the style is the editor's
+        # child and lives exactly as long as it does.
+        base_style = QStyleFactory.create("Fusion")
+        base_style.setParent(self)
+        self.setStyle(base_style)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setTabChangesFocus(True)
+        self.textChanged.connect(self._on_text_changed)
         self.setText(effective_text(line))
         self._edit_start = self.text()
         self.setProperty("saveError", False)
@@ -115,6 +145,35 @@ class LineEditor(QLineEdit):
         self._line = line
         self.setText(effective_text(line))
         self._edit_start = self.text()
+
+    # -- the text ----------------------------------------------------------------
+
+    def text(self) -> str:
+        """The logical line, character for character."""
+        return self.document().toRawText()
+
+    def setText(self, text: str) -> None:
+        """Replace the whole text, as one logical line; the caret ends after it.
+        Like `QLineEdit.setText`, it leaves nothing to undo."""
+        self.setPlainText(_BREAKS.sub(" ", text))
+        self.moveCursor(QTextCursor.MoveOperation.End)
+
+    def insert(self, text: str) -> None:
+        """Insert at the caret, replacing any selection."""
+        self.insertPlainText(text)
+
+    # -- the height --------------------------------------------------------------
+
+    def sizeHint(self) -> QSize:
+        """As tall as the text needs at the current width, and no taller."""
+        return QSize(super().sizeHint().width(), self._needed_height)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(super().minimumSizeHint().width(), self._needed_height)
+
+    def first_line_height(self) -> int:
+        """The height of this editor around its first visual line alone."""
+        return self._height_around(self._text_layout().lineAt(0).height())
 
     # -- the acts ----------------------------------------------------------------
 
@@ -182,8 +241,16 @@ class LineEditor(QLineEdit):
         elif key == Qt.Key.Key_R and modifiers == Qt.KeyboardModifier.ControlModifier:
             self.revert()
             event.accept()
+        elif key in _PAGE_KEYS or (
+            key in _LINE_KEYS and not modifiers and not self._caret_can_move(key)
+        ):
+            event.ignore()  # the list's
         else:
             super().keyPressEvent(event)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._measure_height()
 
     def focusInEvent(self, event: QFocusEvent) -> None:
         # Editing begins. A context menu closing hands focus back mid-edit: the
@@ -209,6 +276,57 @@ class LineEditor(QLineEdit):
             or (key == Qt.Key.Key_Escape and not modifiers)
             or (key == Qt.Key.Key_R and modifiers == Qt.KeyboardModifier.ControlModifier)
         )
+
+    def _caret_can_move(self, key: int) -> bool:
+        """Whether `Up` or `Down` has a visual line to go to. A read-only
+        editor's caret does not take the keys."""
+        if self.isReadOnly():
+            return False
+        layout = self._text_layout()
+        line = layout.lineForTextPosition(self.textCursor().position()).lineNumber()
+        return line > 0 if key == Qt.Key.Key_Up else line < layout.lineCount() - 1
+
+    def _on_text_changed(self) -> None:
+        text = self.text()
+        runs = list(_BREAKS.finditer(text))
+        if not runs:
+            self._measure_height()
+            return
+        # Joined to the edit that brought the breaks in, so undo never stops at
+        # a text that holds one. Ends in `textChanged` again, without a break.
+        cursor = QTextCursor(self.document())
+        cursor.joinPreviousEditBlock()
+        for run in reversed(runs):  # the last first: earlier positions stay true
+            cursor.setPosition(_document_position(text, run.start()))
+            cursor.setPosition(_document_position(text, run.end()), QTextCursor.MoveMode.KeepAnchor)
+            cursor.insertText(" ")
+        cursor.endEditBlock()
+
+    def _text_layout(self) -> QTextLayout:
+        """The one block's layout, laid out for the current width: after an edit
+        or a resize Qt lays a block out only when something asks for its size."""
+        block = self.document().firstBlock()
+        self.document().documentLayout().blockBoundingRect(block)
+        return block.layout()
+
+    def _height_around(self, text_height: float) -> int:
+        """MT-196 C-5: the least height at which text that tall does not scroll.
+        The 1 is measured: without it the editor has a scroll range."""
+        frame = self.height() - self.viewport().height()
+        return ceil(text_height) + 2 * int(self.document().documentMargin()) + 1 + frame
+
+    def _measure_height(self) -> None:
+        if self.viewport().width() <= 2 * self.document().documentMargin():
+            # No room for any text: Qt lays it out as one line. Taking that
+            # height would drop the list's scroll bar, which makes room again,
+            # which brings the bar back, for ever. The last height stands.
+            return
+        needed = self._height_around(self._text_layout().boundingRect().height())
+        if needed == self._needed_height:
+            return
+        self._needed_height = needed
+        self.updateGeometry()
+        self.heightChanged.emit()
 
     def _dirty(self) -> bool:
         return self.text() != self._edit_start
