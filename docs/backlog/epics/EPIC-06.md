@@ -2,7 +2,7 @@
 id: EPIC-06
 title: Cleaning and typesetting — the pages come out looking like a release
 status: todo
-stories: [MT-019, MT-065, MT-020, MT-021, MT-066, MT-027, MT-123, MT-173, MT-199]
+stories: [MT-019, MT-065, MT-020, MT-021, MT-066, MT-027, MT-123, MT-173, MT-199, MT-200, MT-201, MT-202]
 ---
 
 ## Goal
@@ -54,6 +54,24 @@ anywhere on the page.
   L-shaped space) is no longer set small or overflowed. Measured on the
   development pages only: 89 of 252 blocks larger, 25 by a tenth or more,
   none smaller. The inset is not in it (MT-199 `## Notes`, Q-2).
+- **MT-202** (chore; filed 2026-12-31) — the same blocks in less time.
+  MT-199 left lettering 1.95 times slower. Profiled: 55 % of the time is
+  the fitting area being rebuilt for every size tried. Recommended first
+  of the three below: it waits for nobody.
+- **MT-200** (fix; filed 2026-12-31) — in a very tall, thin balloon a
+  block may not be a column of one-word lines: at most twice as tall as
+  its widest line, where that costs under a fifth of the size. From the
+  user's verdict on MT-199's sheet ("i accept the 30px 6 lines just for
+  those examples, where the bubble is very tall and thin"). One of 252
+  development blocks changes (p084:0, 36 px in 11 lines to 32 px in 6);
+  no ordinary balloon is touched. Waits for the user on two pictures and
+  for the Lead Designer on three numbers.
+- **MT-201** (feature; filed 2026-12-31; after MT-200) — the inset the
+  user approved on 2026-12-08 (MT-187 Q-3): thinner, about 0.08 in place
+  of 0.12, and measured on the balloon's inscribed width in place of its
+  box. The value is the Lead Designer's, set before the criteria freeze.
+  Measured at 0.08: 232 of 252 development blocks larger, 145 by a tenth
+  or more, none smaller.
 
 ## The user's chapter review, recorded 2026-12-30
 
@@ -63,7 +81,7 @@ were judged fine: no line read wrong. Their main complaint is size: "The
 text still seems a little small compared to bubbles", and of single
 balloons "small and egregious". No number is taken from those pages.
 MT-199 is filed from it, derived on the development pages; the inset
-(MT-187 Q-3, "File it", 2026-12-08) is still unfiled.
+(MT-187 Q-3, "File it", 2026-12-08) is MT-201.
 
 ## Deliberately not in this epic
 
