@@ -7,7 +7,8 @@ field had when editing began, `Ctrl+R` reverts to the machine proposal,
 The base class would insert a line separator for `Shift+Return`, so the editor
 reads the modifiers itself and never lets it see a Return or an Enter. `Up` and
 `Down` move between visual lines and, at the first and the last, belong to the
-column's list, as `PageUp` and `PageDown` always do (MT-196 C-4).
+column's list, as `PageUp` and `PageDown` always do; with `Ctrl` they do nothing
+(MT-196 C-4).
 
 **"Exactly" is `==` on `str`.** Nothing here calls `normalise`: whether a
 committed text equals the proposal decides `reverted` against `edited`, and AC-2
@@ -44,7 +45,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from math import ceil
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QMimeData, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QFocusEvent,
     QKeyEvent,
@@ -241,6 +242,12 @@ class LineEditor(QPlainTextEdit):
         elif key == Qt.Key.Key_R and modifiers == Qt.KeyboardModifier.ControlModifier:
             self.revert()
             event.accept()
+        elif (
+            key in _LINE_KEYS
+            and modifiers & Qt.KeyboardModifier.ControlModifier
+            and not self.isReadOnly()
+        ):
+            event.accept()  # nothing moves; the base class would let the row move
         elif key in _PAGE_KEYS or (
             key in _LINE_KEYS and not modifiers and not self._caret_can_move(key)
         ):
@@ -261,9 +268,31 @@ class LineEditor(QPlainTextEdit):
 
     def focusOutEvent(self, event: QFocusEvent) -> None:
         # A context menu opening (to paste, say) is not leaving the field.
-        if event.reason() != Qt.FocusReason.PopupFocusReason and self._dirty():
-            self._commit_typed()
+        if event.reason() != Qt.FocusReason.PopupFocusReason:
+            if self._dirty():
+                self._commit_typed()
+            cursor = self.textCursor()
+            cursor.clearSelection()
+            self.setTextCursor(cursor)
         super().focusOutEvent(event)
+
+    # -- the clipboard and drags --------------------------------------------------
+
+    def createMimeDataFromSelection(self) -> QMimeData:
+        """Copy, cut and a drag out: the raw text and nothing else. Qt's own
+        conversion turns U+00A0 into a space."""
+        data = QMimeData()
+        data.setText(self.textCursor().selectedText())
+        return data
+
+    def canInsertFromMimeData(self, source: QMimeData) -> bool:
+        """Text only: Qt would type a dropped folder into the line as its URL."""
+        return source.hasFormat("text/plain")
+
+    def insertFromMimeData(self, source: QMimeData) -> None:
+        # A paste comes here without asking the question above.
+        if self.canInsertFromMimeData(source):
+            super().insertFromMimeData(source)
 
     # -- internals ---------------------------------------------------------------
 
