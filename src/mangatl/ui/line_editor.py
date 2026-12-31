@@ -242,11 +242,7 @@ class LineEditor(QPlainTextEdit):
         elif key == Qt.Key.Key_R and modifiers == Qt.KeyboardModifier.ControlModifier:
             self.revert()
             event.accept()
-        elif (
-            key in _LINE_KEYS
-            and modifiers & Qt.KeyboardModifier.ControlModifier
-            and not self.isReadOnly()
-        ):
+        elif key in _LINE_KEYS and modifiers & Qt.KeyboardModifier.ControlModifier:
             event.accept()  # nothing moves; the base class would let the row move
         elif key in _PAGE_KEYS or (
             key in _LINE_KEYS and not modifiers and not self._caret_can_move(key)
@@ -271,9 +267,11 @@ class LineEditor(QPlainTextEdit):
         if event.reason() != Qt.FocusReason.PopupFocusReason:
             if self._dirty():
                 self._commit_typed()
-            cursor = self.textCursor()
-            cursor.clearSelection()
-            self.setTextCursor(cursor)
+            # Another window being used keeps the selection, to type over after.
+            if event.reason() != Qt.FocusReason.ActiveWindowFocusReason:
+                cursor = self.textCursor()
+                cursor.clearSelection()
+                self.setTextCursor(cursor)
         super().focusOutEvent(event)
 
     # -- the clipboard and drags --------------------------------------------------
