@@ -148,12 +148,14 @@ def test_the_shipped_data_has_the_shape_the_story_was_written_against() -> None:
     # overridden): TOKENS 126 -> 127, UNMAPPED_TOKENS 85 -> 86. MT-187 added six
     # `typeset.hyphenate-*` tokens, none role-mapped or overridden: TOKENS 127 ->
     # 133, UNMAPPED_TOKENS 86 -> 92 (measured in RED on a scratch regeneration).
-    assert len(TOKENS) == 133
+    # MT-200 added three `typeset.*` tokens, none role-mapped or overridden: TOKENS
+    # 133 -> 136, UNMAPPED_TOKENS 92 -> 95 (R-1).
+    assert len(TOKENS) == 136
     assert all(isinstance(v, str) for v in TOKENS.values())
     assert len(HC_PALETTE_ROLE) == 40
     assert set(HC_PALETTE_ROLE) <= set(TOKENS)
     assert set(HC_OVERRIDE) <= set(TOKENS)
-    assert len(UNMAPPED_TOKENS) == 92
+    assert len(UNMAPPED_TOKENS) == 95
     assert len(STATIC_TOKENS) == 10
     assert len(ROLE_MAPPED_TOKENS) == 30
 
