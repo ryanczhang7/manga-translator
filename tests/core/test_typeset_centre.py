@@ -379,3 +379,16 @@ def test_a_line_that_overflows_only_about_the_box_centre_is_not_overflowed(faces
     about_the_box = fit.layout_at(BRIDGE, LOBE_DEEP, faces, 14.0, word_breaks=True)
     assert about_the_box is None  # fixture check: nothing fits there, even broken
     assert not typeset(BRIDGE, LOBE_DEEP, faces).overflowed
+
+
+def test_a_line_that_fits_only_at_14_px_beats_the_overflow_block_of_the_same_size(
+    faces: Faces,
+) -> None:
+    # Not a C-6 row (measured on the built code). Both blocks are 14 px, so only
+    # "fits beats overflows" can choose between them; the size cannot.
+    text = f"{FERRY} {FERRY} Forever and ever."
+    about_the_box = fit.layout_at(text, LOBE_DEEP, faces, 14.0, word_breaks=True)
+    assert about_the_box is None  # fixture check: nothing fits there, even broken
+    block = typeset(text, LOBE_DEEP, faces)
+    assert (block.overflowed, block.size_px, len(block.lines)) == (False, 14.0, 12)
+    assert _middles(block) == pytest.approx([286.692] * 12, abs=CENTRE_TOLERANCE_PX)
