@@ -690,4 +690,376 @@ else
     "$(tr -d '\r' < "$SETTINGS" | diff - "$FIX/live.json")"
 fi
 
+# ---------------------------------------------------------------------------
+describe "HARNESS-162 AC-1: a phase guard that cannot run blocks the call"
+
+# The client runs a tool call whose PreToolUse hook could not start, timed out
+# or crashed, unless the hook object says `"onFailure": "block"` (Contract
+# C-1). Nothing in this repository parses JSON or honours that key, so what is
+# pinned is the text, inside "that one object": the lines strictly between the
+# nearest line above the phase-guard.sh command whose trimmed text is `{` and
+# the first line below it whose trimmed text is `}` or `},`.
+
+# guard_object <settings>   The lines of each such object, trimmed, in order.
+guard_object() {
+  awk '
+    { sub(/\r$/, ""); s = $0; sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s) }
+    s == "{" { n = 0; hit = 0; on = 1; next }
+    on && (s == "}" || s == "},") { if (hit) for (i = 1; i <= n; i++) print l[i]; on = 0; next }
+    on { l[++n] = s; if (index(s, "\"command\":") == 1 && index(s, "phase-guard.sh")) hit = 1 }' "$1"
+}
+
+# on_failure_problems <settings>   One line per disagreement with C-1; silence
+# means the guard's object holds both lines, once each, and no other line of
+# the file mentions the key. `"timeout": 15,` is matched with its comma: a
+# missing one makes the file something the client cannot read, and json_shape
+# above cannot see it, because it follows a number and not a string.
+on_failure_problems() {
+  awk '
+    { sub(/\r$/, ""); s = $0; sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s) }
+    # Which block a line is in, for the message: the last key that opened one.
+    s ~ /^"[A-Za-z]+": [[{]$/ && s !~ /^"hooks": / { where = s; sub(/^"/, "", where); sub(/".*$/, "", where) }
+    s == "{" { flush(); n = 0; hit = 0; on = 1; next }
+    on && (s == "}" || s == "},") { flush(); next }
+    on { l[++n] = s; at[n] = NR; if (index(s, "\"command\":") == 1 && index(s, "phase-guard.sh")) hit = 1; next }
+    index(s, "\"onFailure\"") { other[++o] = where " holds an onFailure key" }
+    function flush(   i, f, t) {
+      if (on && hit) {
+        guards++
+        for (i = 1; i <= n; i++) {
+          if (l[i] == "\"onFailure\": \"block\"") f++
+          if (l[i] == "\"timeout\": 15,") t++
+        }
+        if (f + 0 != 1) print "the phase-guard.sh hook object holds the line \"onFailure\": \"block\" " f + 0 " time(s), not once"
+        if (t + 0 != 1) print "the phase-guard.sh hook object holds the line \"timeout\": 15, " t + 0 " time(s), not once"
+      } else if (on) {
+        for (i = 1; i <= n; i++) if (index(l[i], "\"onFailure\"")) other[++o] = where " holds an onFailure key"
+      }
+      on = 0
+    }
+    END {
+      flush()
+      if (guards + 0 != 1) print guards + 0 " hook object(s) run phase-guard.sh, not one"
+      for (i = 1; i <= o; i++) print other[i]
+    }' "$1"
+}
+
+# THE LIVE FILE. Exactly these two assertions fail when C-1 is taken out of
+# .claude/settings.json (the story's DV-1).
+assert_eq "HARNESS-162 AC-1: the live settings.json says onFailure block, once, on the phase guard's hook and on no other" \
+  "" "$(on_failure_problems "$SETTINGS")"
+assert_eq "HARNESS-162 AC-1/C-1: the live phase guard's hook object is exactly C-1's four lines, comma and all" \
+  '"type": "command",
+"command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/phase-guard.sh\"",
+"timeout": 15,
+"onFailure": "block"' "$(guard_object "$SETTINGS")"
+
+# The controls: copies OF THE LIVE FILE. h162_bare first takes C-1 out, with
+# DV-1's own expression, so each copy is the same text whether the live file
+# has the setting yet or not.
+h162_bare() {
+  tr -d '\r' < "$SETTINGS" | sed '/^ *"onFailure": "block"$/d;s/^\( *"timeout": 15\),$/\1/' > "$FIX/h162.json"
+}
+# h162_swap <trimmed line> <replacement line>...   In $FIX/h162.json, every
+# line whose trimmed text is the first argument becomes the others.
+h162_swap() {
+  local from="$1"; shift
+  H162_FROM="$from" H162_TO="$(printf '            %s\n' "$@")" awk '
+    { s = $0; sub(/^[ \t]+/, "", s) }
+    s == ENVIRON["H162_FROM"] { print ENVIRON["H162_TO"]; next }
+    { print }' "$FIX/h162.json" > "$FIX/h162.tmp" && mv "$FIX/h162.tmp" "$FIX/h162.json"
+}
+h162_set() { h162_bare; h162_swap '"timeout": 15' '"timeout": 15,' '"onFailure": "block"'; }
+h162_p() { on_failure_problems "$FIX/h162.json"; }
+H162_NO_KEY='the phase-guard.sh hook object holds the line "onFailure": "block" 0 time(s), not once'
+H162_NO_15='the phase-guard.sh hook object holds the line "timeout": 15, 0 time(s), not once'
+
+h162_set
+assert_eq "HARNESS-162 AC-1 control: a copy with C-1's two lines produces nothing" "" "$(h162_p)"
+sed 's/$/\r/' "$FIX/h162.json" > "$FIX/h162-crlf.json"
+assert_eq "HARNESS-162 AC-1 control: the same copy with CRLF endings produces nothing" \
+  "" "$(on_failure_problems "$FIX/h162-crlf.json")"
+
+h162_bare
+assert_eq "HARNESS-162 AC-1 control: a copy without C-1 names the missing setting and the comma that goes with it" \
+  "$H162_NO_KEY
+$H162_NO_15" "$(h162_p)"
+h162_set; awk '!/"onFailure": "block"/' "$FIX/h162.json" > "$FIX/h162.tmp" && mv "$FIX/h162.tmp" "$FIX/h162.json"
+assert_eq "HARNESS-162 AC-1 control: a copy with only the onFailure line removed names that line, and nothing else" \
+  "$H162_NO_KEY" "$(h162_p)"
+
+h162_bare; h162_swap '"timeout": 15' '"timeout": 15,'; h162_swap '"timeout": 20' '"timeout": 20,' '"onFailure": "block"'
+assert_eq "HARNESS-162 AC-1 control: a copy with the line moved into the Stop hook fails for the guard and names Stop" \
+  "$H162_NO_KEY
+Stop holds an onFailure key" "$(h162_p)"
+h162_set; h162_swap '"timeout": 10' '"timeout": 10,' '"onFailure": "block"'
+assert_eq "HARNESS-162 AC-1 control: a copy with the line on the prompt hook as well names UserPromptSubmit" \
+  "UserPromptSubmit holds an onFailure key" "$(h162_p)"
+h162_set; h162_swap '"statusLine": {' '"statusLine": {' '"onFailure": "block",'
+assert_eq "HARNESS-162 AC-1 control: a copy with the key in statusLine names statusLine" \
+  "statusLine holds an onFailure key" "$(h162_p)"
+
+h162_bare; h162_swap '"timeout": 15' '"timeout": 15' '"onFailure": "block"'
+assert_eq "HARNESS-162 AC-1 control: a copy with no comma after 15, which is not JSON, names the timeout line" \
+  "$H162_NO_15" "$(h162_p)"
+h162_set; h162_swap '"timeout": 15,' '"timeout": 30,'
+assert_eq "HARNESS-162 AC-1 control: a copy with another timeout names the timeout line" "$H162_NO_15" "$(h162_p)"
+h162_set; h162_swap '"onFailure": "block"' '"onFailure": "allow"'
+assert_eq "HARNESS-162 AC-1 control: a copy whose onFailure is not block names the setting" "$H162_NO_KEY" "$(h162_p)"
+h162_set; awk '{ gsub(/phase-guard/, "other-hook"); print }' "$FIX/h162.json" > "$FIX/h162.tmp" && mv "$FIX/h162.tmp" "$FIX/h162.json"
+assert_eq "HARNESS-162 AC-1 control: a copy where no hook runs phase-guard.sh says so, and the key is then on another hook" \
+  "0 hook object(s) run phase-guard.sh, not one
+PreToolUse holds an onFailure key" "$(h162_p)"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-162 AC-6: the way out is written where the guard cannot print it"
+
+# When the guard cannot start, the client's words reach the model and the
+# guard's never do, so the repair steps are in README.md, with a pointer in
+# CLAUDE.md, the file that is in context on every turn (Contract C-8).
+#
+# Both files are LEFT by refresh-harness.sh, so the live pins go through
+# left_pin (_lib.sh) and stand down in a project whose files are its own. They
+# read against this story's id and not LEFT_SINCE_CLAUDE_MD, which a story
+# adding a pin would move: a copy taken before this story has neither text.
+H162_SINCE="HARNESS-162"
+H162_OPENER='**When the guard cannot run.**'
+H162_README_NEEDS='blocking because onFailure is "block"
+phase-guard: could not load
+bash scripts/doctor.sh
+restart Claude Code'
+H162_CLAUDE_NEEDS='blocking because onFailure is "block"
+phase-guard: could not load
+`README.md`, "When the guard cannot run"'
+H162_OFF='"disableAllHooks": true'
+H162_OFF_FILE='.claude/settings.local.json'
+H162_CM_CEIL=11300
+
+# part_of <file> para|section <opening>   From the line that opens the part to
+# the next `## ` heading, joined onto one line with white space collapsed.
+# `para`: a line that begins with <opening> after a blank line. `section`: a
+# line that is <opening>, which is not itself part of the answer.
+part_of() {
+  H162_O="$3" awk -v how="$2" '
+    BEGIN { o = ENVIRON["H162_O"] }
+    { sub(/\r$/, "") }
+    on && /^## / { on = 0 }
+    !seen && how == "section" && $0 == o { on = seen = 1; next }
+    !seen && how == "para" && prev == "" && index($0, o) == 1 { on = seen = 1 }
+    on { t = t " " $0 }
+    { prev = $0 }
+    END { gsub(/[ \t]+/, " ", t); print t }' "$1"
+}
+# lacks <document> <text> <phrases>   One line per phrase the text lacks.
+lacks() {
+  local phrase
+  while IFS= read -r phrase; do
+    case "$2" in *"$phrase"*) ;; *) printf '%s does not hold: %s\n' "$1" "$phrase" ;; esac
+  done <<< "$3"
+}
+# readme_way_out <file>, claude_way_out <file>   One line per disagreement
+# with C-8, each beginning with the document's name.
+readme_way_out() {
+  local t s; t="$(part_of "$1" para "$H162_OPENER")"
+  case "$t" in *[!\ ]*) ;; *) printf 'README.md has no paragraph opened by %s\n' "$H162_OPENER"; return 0 ;; esac
+  lacks README.md "$t" "$H162_README_NEEDS"
+  # The key and its file in the same sentence: what is left of the text is cut
+  # at each full stop followed by a space, so `settings.local.json` is whole.
+  while [ -n "$t" ]; do
+    s="${t%%. *}"
+    case "$s" in *"$H162_OFF"*) case "$s" in *"$H162_OFF_FILE"*) return 0 ;; esac ;; esac
+    [ "$s" = "$t" ] && break
+    t="${t#*. }"
+  done
+  printf 'README.md does not hold, in one sentence: %s and %s\n' "$H162_OFF" "$H162_OFF_FILE"
+}
+claude_way_out() {
+  local t; t="$(part_of "$1" section '## Phase lock')"
+  case "$t" in *[!\ ]*) ;; *) printf 'CLAUDE.md has no ## Phase lock section\n'; return 0 ;; esac
+  lacks CLAUDE.md "$t" "$H162_CLAUDE_NEEDS"
+}
+# claude_size <file>   Silence, or its size when it is over the ceiling.
+claude_size() {
+  local n; n="$(tr -d '\r' < "$1" | wc -c)"; n="${n//[!0-9]/}"
+  if [ -z "$n" ] || [ "$n" -gt "$H162_CM_CEIL" ]; then printf 'CLAUDE.md is %s bytes, over %s\n' "${n:-unread}" "$H162_CM_CEIL"; fi
+}
+
+H162_READING="$(left_reading "$REPO_ROOT" "$H162_SINCE")"
+left_pin "$H162_READING" "HARNESS-162 AC-6: README.md has the paragraph on a guard that cannot run, with the way out" \
+  "" "$(readme_way_out "$REPO_ROOT/README.md" 2>/dev/null)"
+left_pin "$H162_READING" "HARNESS-162 AC-6: CLAUDE.md's Phase lock section names both refusals and points at README.md" \
+  "" "$(claude_way_out "$REPO_ROOT/CLAUDE.md" 2>/dev/null)"
+left_pin "$H162_READING" "HARNESS-162 AC-6: CLAUDE.md is at most $H162_CM_CEIL bytes" \
+  "" "$(claude_size "$REPO_ROOT/CLAUDE.md" 2>/dev/null)"
+
+# The controls: copies of the two documents, with any text of this story's
+# taken out and C-8's own put in directly under the section's heading, so the
+# copies read the same either side of GREEN. A tree that lacks the heading
+# gets it, so they do not depend on whose README.md this is.
+H162_README_TEXT='**When the guard cannot run.** The lock is a hook, and a hook that cannot
+start, times out or crashes used to let the call go ahead. `.claude/settings.json`
+gives the guard `"onFailure": "block"`, so Claude Code refuses the call
+instead, and the guard itself refuses when it cannot load its library or
+its path rules. This holds with no story active too: a guard that cannot
+run cannot tell whether one is.
+
+- `timed out; blocking because onFailure is "block"` on one call: the guard
+  took more than 15 seconds, usually on a busy machine. Run the call again.
+- `failed; blocking because onFailure is "block"` on every Write, Edit and
+  Bash call: the guard cannot start. Nothing inside the session can repair
+  it, because the repair is itself a refused call. From your own terminal,
+  `bash scripts/doctor.sh` names a missing or broken hook file; then
+  restart Claude Code. If it goes on, put `"disableAllHooks": true` in
+  `.claude/settings.local.json` by hand, repair, and take the line out
+  again. While it is there the phase lock is off.
+- `phase-guard: could not load ...`: the same, and the message names the
+  file.'
+H162_CLAUDE_TEXT='A call refused with `blocking because onFailure is "block"` or `phase-guard:
+could not load` was never judged: the guard could not run. Stop and tell the
+user; the way out is theirs, in `README.md`, "When the guard cannot run".'
+
+# h162_doc <live file> <heading> <text>   $FIX/h162.md, that copy.
+h162_doc() {
+  { tr -d '\r' < "$1"; } 2>/dev/null | H162_H="$2" H162_T="$3" H162_O="$H162_OPENER" awk '
+    BEGIN { RS = ""; ORS = "\n\n"; h = ENVIRON["H162_H"]; t = ENVIRON["H162_T"]; o = ENVIRON["H162_O"] }
+    index($0, "## ") == 1 { skip = 0 }
+    index($0, o) == 1 { skip = 1 }
+    skip || index($0, "blocking because onFailure") || index($0, "phase-guard: could not load") { next }
+    { print }
+    !put && $0 == h { print t; put = 1 }
+    END { if (!put) { print h; print t } }' > "$FIX/h162.md"
+}
+h162_readme() { h162_doc "$REPO_ROOT/README.md" '## The phase lock' "$1"; readme_way_out "$FIX/h162.md"; }
+h162_claude() { h162_doc "$REPO_ROOT/CLAUDE.md" "${2:-## Phase lock}" "$1"; claude_way_out "$FIX/h162.md"; }
+# h162_joined <text>   The text on one line, so a phrase it wraps can be cut.
+h162_joined() { printf '%s' "$1" | awk '{ t = t " " $0 } END { gsub(/ +/, " ", t); sub(/^ /, "", t); print t }'; }
+
+assert_eq "HARNESS-162 AC-6 control: a copy of README.md with C-8's text produces nothing" "" "$(h162_readme "$H162_README_TEXT")"
+assert_eq "HARNESS-162 AC-6 control: a copy of CLAUDE.md with C-8's text produces nothing" "" "$(h162_claude "$H162_CLAUDE_TEXT")"
+
+_t="$(h162_joined "$H162_README_TEXT")"
+while IFS= read -r _phrase; do
+  assert_eq "HARNESS-162 AC-6 control: a copy of README.md without \`$_phrase\` fails by its name and that phrase" \
+    "README.md does not hold: $_phrase" "$(h162_readme "${_t//"$_phrase"/}")"
+done <<< "$H162_README_NEEDS"
+H162_NO_OFF="README.md does not hold, in one sentence: $H162_OFF and $H162_OFF_FILE"
+assert_eq "HARNESS-162 AC-6 control: a copy of README.md without \`$H162_OFF\` fails by its name and that phrase" \
+  "$H162_NO_OFF" "$(h162_readme "${_t//"$H162_OFF"/}")"
+assert_eq "HARNESS-162 AC-6 control: a copy of README.md without \`$H162_OFF_FILE\` fails by its name and that phrase" \
+  "$H162_NO_OFF" "$(h162_readme "${_t//"$H162_OFF_FILE"/}")"
+assert_eq "HARNESS-162 AC-6 control: a copy of README.md naming the key in one sentence and its file in the next fails" \
+  "$H162_NO_OFF" "$(h162_readme "${_t//"$H162_OFF\` in"/"$H162_OFF\`. That goes in"}")"
+assert_eq "HARNESS-162 AC-6 control: a copy of README.md whose paragraph has lost its bold opening fails by its name" \
+  "README.md has no paragraph opened by $H162_OPENER" "$(h162_readme "${_t//"$H162_OPENER"/When the guard cannot run.}")"
+assert_eq "HARNESS-162 AC-6 control: phrases past the next heading are not in README.md's paragraph" \
+  "README.md does not hold: ${H162_README_NEEDS//$'\n'/$'\nREADME.md does not hold: '}
+$H162_NO_OFF" "$(h162_readme "$H162_OPENER
+
+## Elsewhere
+
+${_t#"$H162_OPENER "}")"
+
+_t="$(h162_joined "$H162_CLAUDE_TEXT")"
+while IFS= read -r _phrase; do
+  assert_eq "HARNESS-162 AC-6 control: a copy of CLAUDE.md without \`$_phrase\` fails by its name and that phrase" \
+    "CLAUDE.md does not hold: $_phrase" "$(h162_claude "${_t//"$_phrase"/}")"
+done <<< "$H162_CLAUDE_NEEDS"
+assert_eq "HARNESS-162 AC-6 control: C-8's text in another section of CLAUDE.md is not in its Phase lock section" \
+  "CLAUDE.md does not hold: ${H162_CLAUDE_NEEDS//$'\n'/$'\nCLAUDE.md does not hold: '}" \
+  "$(h162_doc "$REPO_ROOT/CLAUDE.md" '## Phase lock' 'The lock.'; printf '## Elsewhere\n\n%s\n' "$H162_CLAUDE_TEXT" >> "$FIX/h162.md"; claude_way_out "$FIX/h162.md")"
+
+awk 'BEGIN { for (i = 0; i < 113; i++) printf "%099d\n", 0 }' > "$FIX/h162.md"
+assert_eq "HARNESS-162 AC-6 control: a CLAUDE.md of exactly 11300 bytes is within the ceiling" "" "$(claude_size "$FIX/h162.md")"
+printf 'x' >> "$FIX/h162.md"
+assert_eq "HARNESS-162 AC-6 control: a CLAUDE.md of 11301 bytes is over it, and named" \
+  "CLAUDE.md is 11301 bytes, over 11300" "$(claude_size "$FIX/h162.md")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-183 AC-5: README.md's restore command restores a damaged paths.conf that is staged"
+
+# The command without HEAD copies the staging area back, so a damaged file that
+# was also staged stayed damaged. The paragraph must give the command doctor
+# prints and no longer the other one. It is read as HARNESS-162's pin above reads
+# it, joined onto one line, and against this story's id for the same reason.
+H183_SINCE="HARNESS-183"
+H183_NEEDS='`git checkout HEAD -- .claude/harness/paths.conf` puts the committed copy back. If the damaged copy was itself committed, name the last good commit in place of `HEAD`.'
+H183_OLD='git checkout -- .claude/harness/paths.conf'
+# readme_restore <file>   One line per disagreement with C-5, each beginning with
+# the document's name.
+readme_restore() {
+  local t; t="$(part_of "$1" para "$H162_OPENER")"
+  case "$t" in *[!\ ]*) ;; *) printf 'README.md has no paragraph opened by %s\n' "$H162_OPENER"; return 0 ;; esac
+  lacks README.md "$t" "$H183_NEEDS"
+  case "$t" in *"$H183_OLD"*) printf 'README.md still gives: %s\n' "$H183_OLD" ;; esac
+}
+left_pin "$(left_reading "$REPO_ROOT" "$H183_SINCE")" "HARNESS-183 AC-5: README.md's paragraph on a guard that cannot run restores paths.conf from HEAD, and no longer from the staging area" \
+  "" "$(readme_restore "$REPO_ROOT/README.md" 2>/dev/null)"
+
+# Controls, on a README of this suite's own.
+H183_TEXT='- A `paths.conf` that is there but empty or cut short is refused with the
+  same words, for writes only and only while a story is active;
+  `git checkout HEAD -- .claude/harness/paths.conf` puts the committed copy
+  back. If the damaged copy was itself committed, name the last good commit
+  in place of `HEAD`.'
+h183_readme() { printf '## The phase lock\n\n%s\n\n%s\n\n## Elsewhere\n\n%s\n' "$H162_OPENER The lock is a hook." "$1" "${2-}" > "$FIX/h183.md"; readme_restore "$FIX/h183.md"; }
+assert_eq "HARNESS-183 AC-5 control: a README with C-5's text, wrapped inside the sentence, produces nothing" "" "$(h183_readme "$H183_TEXT")"
+assert_eq "HARNESS-183 AC-5 control: the same text without HEAD in the command lacks the one and still gives the other" \
+  "README.md does not hold: $H183_NEEDS
+README.md still gives: $H183_OLD" "$(h183_readme "${H183_TEXT/checkout HEAD --/checkout --}")"
+assert_eq "HARNESS-183 AC-5 control: both commands side by side: the old one is named" \
+  "README.md still gives: $H183_OLD" "$(h183_readme "$H183_TEXT Or \`$H183_OLD\`.")"
+assert_eq "HARNESS-183 AC-5 control: the sentence under the next heading is not in the paragraph" \
+  "README.md does not hold: $H183_NEEDS" "$(h183_readme '- The guard.' "$H183_TEXT")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-163 AC-5: the state README says what the guard's stamp is"
+
+# The stamp is not in .claude/state/, so it has no table row (Contract C-9): the
+# table is checked against Edit rules, which cannot name a path outside the
+# project. It has a paragraph, as the queue lock does, and these four phrases
+# are looked for in that ONE paragraph with its lines joined, so neither a wrap
+# nor another paragraph's words can change the answer.
+H163_STAMP='guard-alive/<session id>'
+H163_NEEDS='.claude/hooks/phase-guard.sh
+scripts/phase.sh set
+hand-editable: yes'
+
+# stamp_answer <readme>   One line per phrase the stamp's paragraph lacks, or
+# one saying there is no such paragraph; silence means it says all of it.
+stamp_answer() {
+  local para need
+  para="$(tr -d '\r' < "$1" | P="$H163_STAMP" awk '
+    function flush() { if (index(p, ENVIRON["P"])) print p; p = "" }
+    /^[[:space:]]*$/ { flush(); next }
+    { sub(/^[[:space:]]+/, ""); p = (p == "" ? $0 : p " " $0) }
+    END { flush() }')"
+  if [ -z "$para" ]; then printf 'no paragraph names %s\n' "$H163_STAMP"; return 0; fi
+  while IFS= read -r need; do
+    case "$para" in *"$need"*) ;; *) printf 'the stamp paragraph does not hold: %s\n' "$need" ;; esac
+  done <<< "$H163_NEEDS"
+}
+
+assert_eq "HARNESS-163 AC-5: README.md's paragraph on the guard's stamp names it, its writer, its reader and its hand-editable answer" \
+  "" "$(stamp_answer "$README")"
+
+# Controls, on a README of this suite's own: the text passes, each phrase taken
+# out is named, and a phrase in the next paragraph is not in this one.
+H163_TEXT='Beside the queue lock, in `guard-alive/<session id>` under the same directory,
+the phase guard (`.claude/hooks/phase-guard.sh`) leaves one empty file per
+session. `bash scripts/phase.sh set` reads its age. It is hand-editable:
+yes. Deleting one is safe.'
+h163_answer() { printf '# State\n\nThe queue lock.\n\n%s\n\nAnother.\n' "$1" > "$FIX/h163.md"; stamp_answer "$FIX/h163.md"; }
+_apart=$'\n\n'"It is hand-editable:"
+assert_eq "HARNESS-163 AC-5 control: a paragraph with all of it, wrapped inside a phrase, is accepted" "" "$(h163_answer "$H163_TEXT")"
+assert_eq "HARNESS-163 AC-5 control: with the stamp's path taken out there is no such paragraph" \
+  "no paragraph names $H163_STAMP" "$(h163_answer "${H163_TEXT//"$H163_STAMP"/a file}")"
+assert_eq "HARNESS-163 AC-5 control: with the guard's path taken out, that is named" \
+  "the stamp paragraph does not hold: .claude/hooks/phase-guard.sh" "$(h163_answer "${H163_TEXT//phase-guard.sh/x.sh}")"
+assert_eq "HARNESS-163 AC-5 control: with phase.sh set taken out, that is named" \
+  "the stamp paragraph does not hold: scripts/phase.sh set" "$(h163_answer "${H163_TEXT//phase.sh set/phase.sh show}")"
+assert_eq "HARNESS-163 AC-5 control: answered no, the answer is named" \
+  "the stamp paragraph does not hold: hand-editable: yes" "$(h163_answer "${H163_TEXT//yes./no.}")"
+assert_eq "HARNESS-163 AC-5 control: the answer in the next paragraph is not the stamp's" \
+  "the stamp paragraph does not hold: hand-editable: yes" "$(h163_answer "${H163_TEXT//It is hand-editable:/$_apart}")"
+
 summary "settings"

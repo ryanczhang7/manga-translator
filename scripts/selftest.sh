@@ -22,7 +22,7 @@
 # or more is refused with exit 2 before anything runs. The self-test is
 # spawn-bound, and two spawn-heavy runs on one Windows machine is what hung
 # issue #97, so choose a value for a machine you know. CI's `Harness self-test`
-# step sets SELFTEST_JOBS=4, the vCPU count of its runner (HARNESS-125), in a
+# step sets SELFTEST_JOBS=5, one above its runner's 4 vCPUs (HARNESS-173), in a
 # step-level `env:`; its colour-forced step, and scripts/ci-local.sh's replay of
 # the workflow's `run:` lines, still leave it unset.
 # Measured once on the Windows/Git Bash host this was built on (HARNESS-036

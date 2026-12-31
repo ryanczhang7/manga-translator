@@ -14,6 +14,7 @@
 #         exactly the seven the trigger list was derived from
 #   AC-7  the hook started by bare name from inside .claude/hooks still finds
 #         lib.sh, and denies with the same text as by full path
+#   HARNESS-162 AC-3  the hook's exit status on every payload is 0 or 2
 #   AC-6  .claude/tests/phase-guard.test.sh, unchanged, passes with the switch
 #         on (run LAST: it is the whole guard suite, nested)
 #
@@ -101,6 +102,9 @@ normalise() {
 # environment, so the shipped mode is the shipped mode even when this suite
 # itself runs under the switch; a NAME=value puts it back.
 #
+# HARNESS-162: the hook's exit status goes to <prefix>.rc, and JUDGE_GUARD, set by
+# that story's control alone, names another guard to run.
+#
 # HARNESS-129 adds five more spellings of the root, for to_rel's payloads
 # (C-4, step 7), each expanded JSON-escaped like @ROOT@:
 #
@@ -146,7 +150,8 @@ judge() {
   printf '%s' "${x//@ROOT@/$(json_str "$fx")}" > "$pre.in"
   : > "$log"
   env -u HARNESS_GUARD_NO_FASTPATH "$@" CLAUDE_PROJECT_DIR="$fx" \
-    bash "$REPO_ROOT/.claude/hooks/phase-guard.sh" < "$pre.in" > "$pre.raw" 2>/dev/null
+    bash "${JUDGE_GUARD:-$REPO_ROOT/.claude/hooks/phase-guard.sh}" < "$pre.in" > "$pre.raw" 2>/dev/null
+  printf '%s\n' "$?" > "$pre.rc"
   root_forms "$fx"
   normalise "$pre.raw" "$pre.out"
   normalise "$log" "$pre.log"
@@ -272,6 +277,51 @@ for _mode in shipped switched; do
   golden_check "AC-3 ($_mode): the whole run is byte-identical to verdicts.golden" \
     "$GOLDEN" "$WORK/$_mode.all"
 done
+
+# ===========================================================================
+describe "HARNESS-162 AC-3  the hook's exit status is 0 or 2 on every payload, fast path on and off"
+
+# With `"onFailure": "block"` in settings.json the client counts any status
+# but 0 and 2 as a failed hook and refuses the call: an exit 1 would be a
+# refusal the guard never decided. The statuses are the ones judge() kept from
+# the two runs above, so this block starts no hook of its own but the
+# control's.
+#
+# status_problems <name> <dir>...   One line per directory whose run of that
+# payload did not exit 0 or 2, or left no status at all; silence otherwise.
+status_problems() {
+  local n="$1" dir s; shift
+  for dir in "$@"; do
+    s=""; [ -f "$dir/$n.rc" ] && IFS= read -r s < "$dir/$n.rc"
+    case "$s" in
+      ''|*[!0-9]*) printf '%s (%s): no exit status\n' "$n" "${dir##*/}" ;;
+      *) [ "$s" -eq 0 ] || [ "$s" -eq 2 ] || printf '%s (%s): exit status %s, not 0 or 2\n' "$n" "${dir##*/}" "$s" ;;
+    esac
+  done
+}
+for _pf in "$PAYLOADS"/*.payload; do
+  [ -e "$_pf" ] || continue
+  _n="${_pf##*/}"
+  assert_eq "HARNESS-162 AC-3: $_n - the hook exits 0 or 2, shipped and switched" \
+    "" "$(status_problems "$_n" "$WORK/shipped" "$WORK/switched")"
+done
+
+# The control: a copy of the guard, lib.sh beside it, whose last line says
+# `exit 1`. The payload that reaches that line fails by name; the one that is
+# denied, which exits earlier, does not.
+mkdir -p "$WORK/exit1"
+cp "$REPO_ROOT/.claude/hooks/lib.sh" "$WORK/exit1/lib.sh"
+awk '{ l[NR] = $0 } END { for (i = 1; i < NR; i++) print l[i]; print (l[NR] == "exit 0" ? "exit 1" : l[NR]) }' \
+  "$REPO_ROOT/.claude/hooks/phase-guard.sh" > "$WORK/exit1/phase-guard.sh"
+for _n in 01-deny-redirect.payload 30-allow-redirect-docs.payload; do
+  JUDGE_GUARD="$WORK/exit1/phase-guard.sh" judge "$FIX" "$PAYLOADS/$_n" "$WORK/exit1/$_n"
+done
+assert_eq "HARNESS-162 AC-3 control: under a guard whose last line is exit 1, the payload that reaches it fails by name" \
+  "30-allow-redirect-docs.payload (exit1): exit status 1, not 0 or 2" "$(status_problems 30-allow-redirect-docs.payload "$WORK/exit1")"
+assert_eq "HARNESS-162 AC-3 control: and the payload it denies, which does not, is still 0 and still denied" \
+  "|deny" "$(status_problems 01-deny-redirect.payload "$WORK/exit1")|$(decision_of "$(cat "$WORK/exit1/01-deny-redirect.payload.out")")"
+assert_eq "HARNESS-162 AC-3 control: a payload that was never judged has no status, and fails by name" \
+  "31-allow-git-status.payload (exit1): no exit status" "$(status_problems 31-allow-git-status.payload "$WORK/exit1")"
 
 # ===========================================================================
 describe "HARNESS-129 AC-5  the added payloads hold a denial for every skipped step"

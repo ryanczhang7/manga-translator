@@ -126,6 +126,13 @@ cat >> "$file" <<'TEMPLATE'
          three tildes (a fence), or a line indented by exactly four spaces.
          Prose does not count, nor inline code in backticks, nor a tab, nor
          anything inside an HTML comment
+     Head each entry with a line that begins `**DV-<n>` (or `- **DV-<n>`), and
+     paste its result inside that entry, or below a later line that begins the
+     same way. check-boundaries.sh judges each entry by itself: an owner, a
+     result or a waiver under another entry's heading, or above the first one,
+     counts for nothing. An entry owned by REVIEW may wait for the open pull
+     request: it is noted, not refused, while the story is at REVIEW, and refused
+     once the story is DONE.
      Schedule it into GATES rather than RED where you can: source is writable
      there, and a story that bounced back to RED mid-cycle gets its corrected
      assertions earned by the same mutation, for free. How many entries is the

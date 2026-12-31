@@ -94,6 +94,91 @@ gate_run_in_flight() {
   return 0
 }
 
+# --- a GREEN developer still running (HARNESS-160) ---------------------------
+# HARNESS-159 read 190 blocks of this hook: 172 were never owed, and 47 were
+# GREEN's orchestrator stopping while its own background feature-developer -
+# which closes GREEN with the full gate run - was still working. The record of
+# that is the runtime's, not anything an agent writes: in
+# <transcript_path minus .jsonl>/subagents/, a pair agent-<id>.meta.json /
+# agent-<id>.jsonl where the meta (one line of JSON) says
+# "agentType":"feature-developer" and holds no "finished" key at all, the
+# .jsonl was modified 0 to 60 seconds ago, and its first record's
+# "timestamp" is strictly later, in whole UTC seconds, than the state file -
+# the clock the stamp is already compared against. One such pair is enough; the
+# first in glob order is named, in DEV_ID and DEV_DESCRIPTION.
+#
+# Any doubt is "not running" and the hook blocks exactly as before. Builtins
+# first; with a candidate left, ONE stat for every file (and the awk of
+# json_get_string for a transcript_path a plain read declines). No pipeline.
+# It tests neither the phase nor the text: the call site in block() does.
+#
+# A limit accepted on 2026-12-09 (diff review round 1, finding 3): one session
+# orchestrating two worktrees can have story Y's fresh feature-developer
+# satisfy this for story X; X's block is then deferred to the first stop after
+# Y's developer ends or goes quiet for 60 s, never lost, and the message names
+# Y's developer - nothing the runtime records ties a developer to a story
+# without trusting text an agent writes.
+developer_still_running() {
+  local tp dir m id meta extra all j first t rest out line now s sn i age
+  local -a files=() stamps=() ids=() descs=() mt=()
+  if json_plain transcript_path; then tp=$__json_plain; else tp="$(json_get_string transcript_path || true)"; fi
+  case "$tp" in *?.jsonl) ;; *) return 1 ;; esac
+  dir="${tp%.jsonl}/subagents"
+  [ -d "$dir" ] || return 1
+  for m in "$dir"/agent-*.meta.json; do
+    [ -f "$m" ] || continue
+    meta=""; extra=""; all=""
+    # The file is read whole, to a NUL or to end of file. A zero status means
+    # the read stopped at a NUL, wherever in the file it is, and that is a
+    # doubt; end of file, non-zero, is the ordinary case. The first line, up to
+    # the first LF, is the meta; the rest may hold only CR and LF, and anything
+    # else in it is a doubt. One trailing CR is dropped from the meta.
+    { IFS= read -r -d '' all && continue; } < "$m" 2>/dev/null
+    meta="${all%%$'\n'*}"; extra="${all:${#meta}}"
+    extra="${extra//[$'\r\n']/}"
+    [ -z "$extra" ] || continue
+    meta="${meta%$'\r'}"
+    case "$meta" in '{'*'}') ;; *) continue ;; esac
+    case "$meta" in *'"agentType":"feature-developer"'*) ;; *) continue ;; esac
+    case "$meta" in *'"finished"'*) continue ;; esac
+    id="${m##*/agent-}"; id="${id%.meta.json}"
+    j="$dir/agent-$id.jsonl"
+    [ -f "$j" ] || continue
+    first=""
+    { IFS= read -r first || [ -n "$first" ]; } < "$j" 2>/dev/null || continue
+    case "$first" in *'"timestamp":"'*) ;; *) continue ;; esac
+    t="${first#*\"timestamp\":\"}"
+    rest="${t:19}"; rest="${rest%%\"*}"; t="${t:0:19}"
+    case "$t" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;; *) continue ;; esac
+    case "$rest" in Z) ;; .*Z) case "${rest:1:${#rest}-2}" in ''|*[!0-9]*) continue ;; esac ;; *) continue ;; esac
+    files+=("$j"); stamps+=("${t//[!0-9]/}"); ids+=("$id")
+    t="${meta#*\"description\":\"}"
+    if [ "$t" = "$meta" ]; then t=""; else t="${t%%\"*}"; fi
+    case "$t" in ''|*\\*) t="no description" ;; esac
+    descs+=("$t")
+  done
+  [ "${#files[@]}" -gt 0 ] || return 1
+  out="$(stat -c %Y -- "$STATE_FILE" "${files[@]}" 2>/dev/null)" || return 1
+  while IFS= read -r line; do
+    case "$line" in ''|*[!0-9]*) return 1 ;; esac
+    mt+=("$line")
+  done <<<"$out"
+  [ "${#mt[@]}" = $((${#files[@]} + 1)) ] || return 1
+  printf -v now '%(%s)T' -1 2>/dev/null || return 1
+  case "$now" in ''|*[!0-9]*) return 1 ;; esac
+  TZ=UTC0 printf -v s '%(%Y-%m-%dT%H:%M:%S)T' "${mt[0]}" 2>/dev/null || return 1
+  sn="${s//[!0-9]/}"
+  case "$sn" in ''|*[!0-9]*) return 1 ;; esac
+  for ((i = 0; i < ${#files[@]}; i++)); do
+    age=$((now - mt[i + 1]))
+    if [ "$age" -ge 0 ] && [ "$age" -le 60 ] && [ "${stamps[i]}" -gt "$sn" ]; then
+      DEV_ID="${ids[i]}"; DEV_DESCRIPTION="${descs[i]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
 block() {
   if gate_run_in_flight; then
     local partial=""
@@ -109,6 +194,13 @@ $1"
     warn "$1
 
 Said rather than enforced: this checkout is on '${CHECKOUT_BRANCH}', and story ${STORY_ID} belongs on '${BRANCH}'. The harness keeps one active story per working tree, so that obligation is probably someone else's - another session, or the agent that dispatched you. If it is yours, check out '${BRANCH}' before running the gates, because gates.sh will refuse to record a run made from this branch."
+  fi
+  # HARNESS-160: GREEN's "before the phase" block only, and only on the
+  # runtime's own record of an unfinished developer of this session.
+  if [ "$PHASE" = GREEN ] && [ "${2:-}" = before-phase ] && developer_still_running; then
+    warn "$1
+
+Said rather than enforced: feature-developer ${DEV_ID} (${DEV_DESCRIPTION}) is still running in this session, launched after story ${STORY_ID} entered GREEN, and the record of its closing gate run lands in the story when it ends."
   fi
   printf '{"decision":"block","reason":"%s"}\n' "$(json_escape "$1")"
   exit 0
@@ -134,8 +226,8 @@ stamp_value() { awk 'BEGIN { k = "^" ARGV[1] "="; ARGV[1] = "" } !h && $0 ~ k { 
 if [ ! -f "$GATE_STAMP" ]; then
   block "The gate suite has not been run for story ${STORY_ID} at all.
 
-  bash scripts/gates.sh          in GATES: the full run, recorded in the story
-  bash scripts/gates.sh --fast   in GREEN: are the tests admissible to the gates
+  bash scripts/gates.sh                             in GATES: the full run, recorded in the story
+  bash scripts/attest.sh -- bash scripts/gates.sh   in GREEN: the one full run that closes it
 
 A phase does not close on the claim that the code is fine."
 fi
@@ -171,8 +263,8 @@ full_run_stands() {
 if [ ! "$GATE_STAMP" -nt "$STATE_FILE" ] && ! full_run_stands; then
   block "The last gate run for story ${STORY_ID} happened before the story entered ${PHASE}, so nothing has judged the code this phase produced. Run the gates:
 
-  bash scripts/gates.sh          in GATES: the full run, recorded in the story
-  bash scripts/gates.sh --fast   in GREEN: are the tests admissible to the gates"
+  bash scripts/gates.sh                             in GATES: the full run, recorded in the story
+  bash scripts/attest.sh -- bash scripts/gates.sh   in GREEN: the one full run that closes it" before-phase
 fi
 
 if [ "$PHASE" = "GATES" ] && [ "$(stamp_value FULL)" = "no" ]; then

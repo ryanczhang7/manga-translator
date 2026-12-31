@@ -599,4 +599,620 @@ stamp134 yes "TREE=$H134_T\n" blocked
 assert_note_opens "R-1: and the BLOCKED note is said as it is today, not hidden by the stamp standing" \
   "The last gate run for story T-1 reported BLOCKED: the environment refused to launch a required gate"
 
+# ===========================================================================
+# HARNESS-160: in GREEN, a fresh unfinished feature-developer is said, not
+# blocked
+# ===========================================================================
+#
+# HARNESS-159 read 190 Stop-hook blocks: 172 were never owed, and 47 of them
+# were GREEN's orchestrator waiting on its own background developer, which
+# closes with the full gate run. The signal (the story's Contract C-1): in
+# <transcript_path minus .jsonl>/subagents/, an agent-<id>.meta.json that says
+# "agentType":"feature-developer" and holds no "finished", whose agent-<id>.jsonl
+# was modified no more than 60 s ago and whose first record is timestamped
+# after the story entered GREEN (the state file's mtime). In GREEN, with the
+# "before the phase" text and the signal, the block is said instead.
+#
+# Every output below is compared WHOLE with a literal written here (C-6), never
+# with text taken from the hook. The transcripts live in $TX, outside the
+# fixture, so stamp_run's `find $FIX ... touch` never moves their clocks and
+# no gated path changes. Ages keep 20 s or more of margin around 60 (C-5): 30
+# for fresh, 120 for stale, three days for "silent for days".
+#
+# THE RED SHAPE. Today the hook has no signal reader, so every case that must
+# be SAID blocks with the before text; every case that must BLOCK already
+# does - those pin today's behaviour, and are earned by DV-1 (GATES), which
+# makes the new function return 0 always. Nothing here is conditional: RED and
+# GREEN execute the same number of assertions.
+
+git -C "$FIX" checkout -q -B story/T-1-fixture 2>/dev/null
+rm -f "$LOCK"
+TX="$(mktemp -d 2>/dev/null || mktemp -d -t harness.XXXXXX)"
+trap 'kill "$H118_LIVE" 2>/dev/null; rm -rf "$FIX" "$TX"' EXIT
+
+H160_ID="a1b2c3d4e5f6a7b8c"
+H160_DESC="T-1 GREEN: make the tests pass"
+TAB=$'\t'
+
+# --- the literals (C-6; the block texts as the hook prints them today) ------
+
+# h160_before <PHASE>   The "before the phase" text, as the JSON carries it.
+h160_before() {
+  printf '%s%s%s' 'The last gate run for story T-1 happened before the story entered ' "$1" \
+    ', so nothing has judged the code this phase produced. Run the gates:\n\n  bash scripts/gates.sh                             in GATES: the full run, recorded in the story\n  bash scripts/attest.sh -- bash scripts/gates.sh   in GREEN: the one full run that closes it'
+}
+# h160_block_before <PHASE>   The whole block line for that text.
+h160_block_before() { printf '{"decision":"block","reason":"%s"}' "$(h160_before "$1")"; }
+H160_BLOCK_ATALL='{"decision":"block","reason":"The gate suite has not been run for story T-1 at all.\n\n  bash scripts/gates.sh                             in GATES: the full run, recorded in the story\n  bash scripts/attest.sh -- bash scripts/gates.sh   in GREEN: the one full run that closes it\n\nA phase does not close on the claim that the code is fine."}'
+H160_BLOCK_PARTIAL='{"decision":"block","reason":"The last gate run for story T-1 was a partial one - --fast, --gate or --required. GATES is the phase the full suite exists for, and a partial run is not recorded in the story because it is not evidence of anything:\n\n  bash scripts/gates.sh"}'
+H160_BLOCK_GREEN="$(h160_block_before GREEN)"
+H160_BLOCK_GATES="$(h160_block_before GATES)"
+# h160_said <id> <description as the JSON carries it>   AC-2's whole line.
+h160_said() {
+  printf '{"continue":true,"systemMessage":"%s\\n\\nSaid rather than enforced: feature-developer %s (%s) is still running in this session, launched after story T-1 entered GREEN, and the record of its closing gate run lands in the story when it ends."}' \
+    "$(h160_before GREEN)" "$1" "$2"
+}
+H160_SAID="$(h160_said "$H160_ID" "$H160_DESC")"
+
+# --- the fixtures ------------------------------------------------------------
+
+# h160_session <name>   A fresh session transcript $TX/<name>.jsonl and its
+# empty subagents/ directory; prints the transcript_path.
+h160_session() {
+  rm -rf "$TX/$1" "$TX/$1.jsonl"
+  mkdir -p "$TX/$1/subagents"
+  printf '{"type":"user","timestamp":"2026-11-27T00:40:00.000Z"}\n' > "$TX/$1.jsonl"
+  printf '%s' "$TX/$1.jsonl"
+}
+
+# h160_meta <agentType|-> <finished: yes|no> [description|-]   A meta line as
+# the runtime writes it (C-1's example): one line, no trailing newline when
+# written by h160_pair. `-` leaves the key out.
+h160_meta() {
+  local t="" d="" f="" desc="${3-$H160_DESC}"
+  [ "$1" = - ] || t="\"agentType\":\"$1\","
+  [ "$desc" = - ] || d="\"description\":\"$desc\","
+  [ "$2" = yes ] && f=',"finished":true'
+  printf '{%s"isBuiltIn":false,%s"toolUseId":"toolu_01H160","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"opus","pickedEffortModel":"claude-opus-5-5"%s}' \
+    "$t" "$d" "$f"
+}
+
+# h160_first [timestamp]   A first transcript record. Its prompt quotes an
+# OLDER timestamp, JSON-escaped, before the record's own: only the literal
+# "timestamp":" counts (C-5), so a reader that takes the escaped one blocks.
+h160_first() {
+  printf '{"parentUuid":null,"isSidechain":true,"type":"user","message":{"role":"user","content":"T-1 GREEN. Earlier: \\"timestamp\\":\\"2020-01-01T00:00:00.000Z\\""},"uuid":"u-160","timestamp":"%s"}' \
+    "${1:-2026-11-27T00:47:12.117Z}"
+}
+
+# h160_pair <session> <id> <meta text> <first line> <age seconds>
+# agent-<id>.meta.json holds <meta text> exactly; agent-<id>.jsonl holds the
+# first line and one more record, last modified <age> seconds before now (a
+# negative age is in the future).
+h160_pair() {
+  local d="$TX/$1/subagents" now
+  printf '%s' "$3" > "$d/agent-$2.meta.json"
+  printf '%s\n{"type":"assistant","timestamp":"2026-11-27T00:47:20.000Z"}\n' "$4" > "$d/agent-$2.jsonl"
+  now="$(date +%s)"
+  touch -d "@$((now - $5))" "$d/agent-$2.jsonl"
+}
+
+# h160_good <session>   The signal present: one unfinished feature-developer,
+# its transcript modified 30 s ago and begun after the state file's 2021.
+h160_good() { h160_pair "$1" "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first)" 30; }
+
+# h160_input <transcript_path JSON body | ->   A Stop input; `-` sends none.
+# No `cwd`: that would move HARNESS_ROOT (lib.sh, _session_root).
+h160_input() {
+  if [ "$1" = - ]; then
+    printf '%s' '{"session_id":"s-160","hook_event_name":"Stop","stop_hook_active":false}'
+  else
+    printf '{"session_id":"s-160","transcript_path":"%s","hook_event_name":"Stop","stop_hook_active":false}' "$1"
+  fi
+}
+
+# h160_hook <transcript_path JSON body | ->   The real hook's whole output.
+h160_hook() {
+  h160_input "$1" | CLAUDE_PROJECT_DIR="$FIX" bash "$REPO_ROOT/.claude/hooks/gate-reminder.sh" 2>&1
+}
+
+# h160_esc <path>   The path with every `/` sent JSON-escaped as `\/` (C-5):
+# valid JSON on every platform, and a value json_plain declines, so the hook
+# takes the json_get_string path. A variable holds the backslash: in a
+# replacement, `\\/` is unescaped differently across bash versions.
+h160_esc() { local bs='\'; printf '%s' "${1//\//$bs/}"; }
+
+# The stamp states (C-7's `stamp`), each with no run.lock.
+h160_green_older() { set_phase "$FIX" GREEN; rm -f "$LOCK"; stamp_run pass; phase_moved; }
+h160_gates_older() { set_phase "$FIX" GATES; rm -f "$LOCK"; stamp_run pass; phase_moved; }
+h160_gates_partial() { set_phase "$FIX" GATES; rm -f "$LOCK"; stamp_run pass no; }
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-160 AC-1: every owed case still blocks, byte for byte"
+
+# C-2, line 1: the hook's first block; no subagents/ directory at all.
+set_phase "$FIX" GREEN; rm -f "$LOCK" "$STAMP"
+printf '{}\n' > "$TX/nosub.jsonl"; rm -rf "$TX/nosub"
+assert_eq "AC-1: GREEN, no gate stamp, no subagents/ directory blocks with the 'at all' text" \
+  "$H160_BLOCK_ATALL" "$(h160_hook "$TX/nosub.jsonl")"
+
+# C-2, rows 8, 29, 77, 91, 145, 158, 185: the developer had finished.
+h160_green_older; TP="$(h160_session owed)"
+h160_pair owed "$H160_ID" "$(h160_meta feature-developer yes)" "$(h160_first)" 30
+assert_eq "AC-1: GREEN, stamp older than the phase, the only developer finished, blocks (rows 8, 29, 77, 91, 145, 158, 185)" \
+  "$H160_BLOCK_GREEN" "$(h160_hook "$TP")"
+
+# C-2, rows 15, 43: a9b887cc, never finished, silent for days.
+h160_green_older; TP="$(h160_session owed)"
+h160_pair owed a9b887cc "$(h160_meta feature-developer no)" "$(h160_first)" 259200
+assert_eq "AC-1: GREEN, stamp older, the only unfinished subagent silent for days, blocks (rows 15, 43)" \
+  "$H160_BLOCK_GREEN" "$(h160_hook "$TP")"
+
+# C-2, rows 14, 32, 116, 127, 134, 135, 149: GATES, a full stamp whose TREE is
+# not this tree, a9b887cc silent beside it.
+set_phase "$FIX" GATES; rm -f "$LOCK"
+stamp134 yes "TREE=0000000000000000000000000000000000000000\n"
+TP="$(h160_session owed)"
+h160_pair owed a9b887cc "$(h160_meta feature-developer no)" "$(h160_first)" 259200
+assert_eq "AC-1: GATES, stamp older, the tree moved, nothing in flight, blocks (rows 14, 32, 116, 127, 134, 135, 149)" \
+  "$H160_BLOCK_GATES" "$(h160_hook "$TP")"
+
+# C-2, row 19: only a partial run was called, and with no run.lock it blocks.
+set_phase "$FIX" GATES; rm -f "$LOCK"; stamp_run pass no; phase_moved
+TP="$(h160_session owed)"
+assert_eq "AC-1: GATES, stamp older, only a partial run called and no run.lock, blocks (row 19)" \
+  "$H160_BLOCK_GATES" "$(h160_hook "$TP")"
+
+# C-2, row 188: the last run partial, nothing in flight.
+h160_gates_partial; TP="$(h160_session owed)"
+h160_pair owed "$H160_ID" "$(h160_meta feature-developer yes)" "$(h160_first)" 30
+assert_eq "AC-1: GATES, the last run partial, nothing in flight, blocks with the partial text (row 188)" \
+  "$H160_BLOCK_PARTIAL" "$(h160_hook "$TP")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-160 AC-2: a fresh unfinished developer in GREEN is said, not blocked"
+
+h160_green_older; TP="$(h160_session s160)"; h160_good s160
+assert_eq "AC-2: GREEN, stamp older, a fresh unfinished feature-developer: said, naming it, and no decision" \
+  "$H160_SAID" "$(h160_hook "$TP")"
+
+# The control: "finished":true put back.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer yes)" "$(h160_first)" 30
+assert_eq "AC-2 control: the same state with \"finished\":true put back blocks" \
+  "$H160_BLOCK_GREEN" "$(h160_hook "$TP")"
+
+# C-6: the description, and the two words when there is none to name.
+TP="$(h160_session s160)"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no -)" "$(h160_first)" 30
+assert_eq "AC-2 (C-6): a meta with no description is said with '(no description)'" \
+  "$(h160_said "$H160_ID" "no description")" "$(h160_hook "$TP")"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no "")" "$(h160_first)" 30
+assert_eq "AC-2 (C-6): an empty description is said with '(no description)'" \
+  "$(h160_said "$H160_ID" "no description")" "$(h160_hook "$TP")"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no 'a \"quoted\" task')" "$(h160_first)" 30
+assert_eq "AC-2 (C-6): a description holding a backslash is said with '(no description)'" \
+  "$(h160_said "$H160_ID" "no description")" "$(h160_hook "$TP")"
+
+# C-3: several qualifying pairs - the first in glob order is named.
+TP="$(h160_session s160)"
+h160_pair s160 b0000000000000002 "$(h160_meta feature-developer no "second")" "$(h160_first)" 30
+h160_pair s160 a0000000000000001 "$(h160_meta feature-developer no "first")" "$(h160_first)" 30
+assert_eq "AC-2 (C-3): with two fresh developers, the first agent-<id> in glob order is named" \
+  "$(h160_said a0000000000000001 first)" "$(h160_hook "$TP")"
+
+# C-5: transcript_path with JSON-escaped slashes (the json_get_string path).
+TP="$(h160_session s160)"; h160_good s160
+assert_eq "AC-2 (C-5): a transcript_path sent with escaped slashes is read and said" \
+  "$H160_SAID" "$(h160_hook "$(h160_esc "$TP")")"
+
+# C-5: the meta's line end - a CR, or a newline, after the closing brace. The
+# CR is held in a variable: Git Bash (5.3, cygwin) fails to parse a $'\r\n'
+# that follows a "$(...)" on a line holding another one (measured: "unexpected
+# EOF while looking for matching `)'").
+H160_CR=$'\r'
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)$H160_CR"$'\n' "$(h160_first)" 30
+assert_eq "AC-2 (C-5): a meta line ending CRLF is still one line of JSON, and said" \
+  "$H160_SAID" "$(h160_hook "$TP")"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)"$'\n' "$(h160_first)" 30
+assert_eq "AC-2 (C-5): a meta line with a trailing newline is said" \
+  "$H160_SAID" "$(h160_hook "$TP")"
+
+# C-5: a first-record timestamp with no fraction of a second.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first 2026-11-27T00:47:12Z)" 30
+assert_eq "AC-2 (C-5): a first record stamped ...SSZ with no fraction is said" \
+  "$H160_SAID" "$(h160_hook "$TP")"
+
+# C-5: the UTC pair. The state file at 2021-01-01T00:00:00Z exactly; the hook
+# runs in UTC-6, so a reader that renders local time takes the state file for
+# 2020-12-31T18:00:00 and says both.
+h160_green_older; touch -d @1609459200 "$STATE"
+TP="$(h160_session s160)"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first 2021-01-01T00:00:30.000Z)" 30
+assert_eq "AC-2 (C-5): TZ=XXX6, a first record 30 s after the phase change in UTC is said" \
+  "$H160_SAID" "$(TZ=XXX6 h160_hook "$TP")"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first 2020-12-31T23:59:30.000Z)" 30
+assert_eq "AC-2 (C-5): TZ=XXX6, a first record 30 s before the phase change in UTC blocks" \
+  "$H160_BLOCK_GREEN" "$(TZ=XXX6 h160_hook "$TP")"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first 2021-01-01T00:00:00.900Z)" 30
+assert_eq "AC-2 (C-5): a first record in the same second as the phase change is a doubt, and blocks" \
+  "$H160_BLOCK_GREEN" "$(TZ=XXX6 h160_hook "$TP")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-160 AC-3: any doubt blocks, and each doubt repaired is said"
+
+# h160_doubt <label> <transcript_path|->   The state must block exactly as today.
+h160_doubt() { assert_eq "AC-3: $1 blocks" "$H160_BLOCK_GREEN" "$(h160_hook "$2")"; }
+# h160_repaired <label> <transcript_path>   The same fixture, the doubt repaired.
+h160_repaired() { assert_eq "AC-3 control: $1, repaired, is said" "$H160_SAID" "$(h160_hook "$2")"; }
+
+h160_green_older; TP="$(h160_session s160)"
+
+# (1) finished.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer yes)" "$(h160_first)" 30
+h160_doubt "the meta holds \"finished\":true" "$TP"
+h160_good s160; h160_repaired "the meta holds \"finished\":true" "$TP"
+# C-5: any "finished" key at all is a doubt.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no | sed 's/}$/,"finished": true}/')" "$(h160_first)" 30
+h160_doubt "(C-5) the meta holds \"finished\": true, with a space" "$TP"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no | sed 's/}$/,"finished":false}/')" "$(h160_first)" 30
+h160_doubt "(C-5) the meta holds \"finished\":false" "$TP"
+
+# (2) the transcript last modified more than 60 s ago.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first)" 120
+h160_doubt "the transcript last modified 120 s ago" "$TP"
+h160_good s160; h160_repaired "the transcript last modified 120 s ago" "$TP"
+# C-5: a modification time in the future is a doubt.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first)" -120
+h160_doubt "(C-5) the transcript modified 120 s in the future" "$TP"
+
+# (3) the first record older than the story's entry into GREEN (2021).
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first 2020-06-01T00:00:00.000Z)" 30
+h160_doubt "the first record older than the phase change" "$TP"
+h160_good s160; h160_repaired "the first record older than the phase change" "$TP"
+# C-5: no usable timestamp in the first record.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" '{"type":"user","uuid":"u-160"}' 30
+h160_doubt "(C-5) a first record with no timestamp" "$TP"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" \
+  '{"type":"user","message":{"content":"see \"timestamp\":\"2026-11-27T00:47:12.117Z\""}}' 30
+h160_doubt "(C-5) a first record whose only timestamp is escaped inside the prompt" "$TP"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" '{"type":"user","timestamp":"2026-11-27 00:47:12"}' 30
+h160_doubt "(C-5) a first record whose timestamp has another shape" "$TP"
+# HARNESS-160 R-2 (diff review round 1, finding 2): C-5 reads only a stamp
+# ending Z or .digits Z, as UTC. One with an offset is a doubt; a reader that
+# took its first 19 characters would read 00:47:12+02:00 as 00:47:12Z.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first 2026-11-27T00:47:12+02:00)" 30
+h160_doubt "(C-5) a first record stamped ...T00:47:12+02:00, an offset and not Z" "$TP"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first 2026-11-27T00:47:12Z)" 30
+h160_repaired "(C-5) a first record stamped ...T00:47:12+02:00, an offset and not Z" "$TP"
+
+# (4) the agent type.
+h160_pair s160 "$H160_ID" "$(h160_meta test-developer no)" "$(h160_first)" 30
+h160_doubt "the meta's agentType is test-developer" "$TP"
+h160_good s160; h160_repaired "the meta's agentType is test-developer" "$TP"
+h160_pair s160 "$H160_ID" "$(h160_meta - no)" "$(h160_first)" 30
+h160_doubt "the meta has no agentType" "$TP"
+h160_good s160; h160_repaired "the meta has no agentType" "$TP"
+
+# (5) the meta unreadable, or not JSON.
+h160_pair s160 "$H160_ID" "" "$(h160_first)" 30
+h160_doubt "an empty meta file" "$TP"
+h160_good s160; h160_repaired "an empty meta file" "$TP"
+rm -f "$TX/s160/subagents/agent-$H160_ID.meta.json"; mkdir "$TX/s160/subagents/agent-$H160_ID.meta.json"
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first)" 30 2>/dev/null
+h160_doubt "a meta path that is a directory" "$TP"
+rmdir "$TX/s160/subagents/agent-$H160_ID.meta.json"
+h160_good s160; h160_repaired "a meta path that is a directory" "$TP"
+h160_pair s160 "$H160_ID" "\"agentType\":\"feature-developer\",\"description\":\"$H160_DESC\"" "$(h160_first)" 30
+h160_doubt "a meta line with no braces (not JSON)" "$TP"
+h160_good s160; h160_repaired "a meta line with no braces (not JSON)" "$TP"
+h160_pair s160 "$H160_ID" "{\"agentType\":\"feature-developer\","$'\n'"\"description\":\"$H160_DESC\"}" "$(h160_first)" 30
+h160_doubt "a meta of more than one line (not one line of JSON)" "$TP"
+h160_good s160; h160_repaired "a meta of more than one line (not one line of JSON)" "$TP"
+# HARNESS-160 R-2 (diff review round 1, finding 2): the first line a complete
+# {...} that would pass every other test on its own. The fixture above is
+# stopped by the brace test before the second-line test is reached; these are
+# stopped by the second-line test or by nothing.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)"$'\n''{"finished":true}' "$(h160_first)" 30
+h160_doubt "(C-5) a meta whose first line is a complete {...} and whose second line is not empty" "$TP"
+h160_good s160; h160_repaired "(C-5) a meta whose first line is a complete {...} and whose second line is not empty" "$TP"
+# Finding 1: an empty second line is not the end of the file. Text on the
+# third line is still more than one line of JSON.
+h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)"$'\n\n''"finished":true}' "$(h160_first)" 30
+h160_doubt "(C-5) a meta whose first line is a complete {...}, the second empty, the third not" "$TP"
+h160_good s160; h160_repaired "(C-5) a meta whose first line is a complete {...}, the second empty, the third not" "$TP"
+
+# HARNESS-169: a NUL anywhere in the meta is a doubt. A bash string cannot
+# hold a NUL, so h160_pair writes the valid pair (30 s old) and h169_meta
+# then overwrites the meta alone with printf, the NUL written as \0 in the
+# FORMAT. Writing the meta does not move the transcript's clock.
+# h169_meta <printf format> [args...]
+h169_meta() {
+  local fmt="$1"; shift
+  h160_pair s160 "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first)" 30
+  # shellcheck disable=SC2059  # the format IS the fixture: it carries the \0
+  printf "$fmt" "$@" > "$TX/s160/subagents/agent-$H160_ID.meta.json"
+}
+H169_V="$(h160_meta feature-developer no)"
+h169_meta '%s\n\0"finished":true}' "$H169_V"
+h160_doubt "(HARNESS-169) a meta whose first line is a complete {...}, then LF, a NUL and text" "$TP"
+h160_good s160; h160_repaired "(HARNESS-169) a meta whose first line is a complete {...}, then LF, a NUL and text" "$TP"
+h169_meta '%s\0' "$H169_V"
+h160_doubt "(HARNESS-169) a meta that is a complete {...} followed by one NUL and no newline" "$TP"
+h160_good s160; h160_repaired "(HARNESS-169) a meta that is a complete {...} followed by one NUL and no newline" "$TP"
+h169_meta '%s\0}' "${H169_V%\}}"
+h160_doubt "(HARNESS-169) a meta with a NUL inside its first line, before the closing brace" "$TP"
+h160_good s160; h160_repaired "(HARNESS-169) a meta with a NUL inside its first line, before the closing brace" "$TP"
+
+# (6) the transcript file missing.
+h160_good s160; rm -f "$TX/s160/subagents/agent-$H160_ID.jsonl"
+h160_doubt "the developer's transcript missing" "$TP"
+h160_good s160; h160_repaired "the developer's transcript missing" "$TP"
+
+# (7) no transcript_path; one whose subagents/ does not exist.
+h160_good s160
+h160_doubt "an input with no transcript_path" -
+# HARNESS-160 R-1: re-written so the control's pair is 30 s old at its run,
+# not 30 s plus however long the doubt's hook run took.
+h160_good s160
+h160_repaired "an input with no transcript_path" "$TP"
+printf '{}\n' > "$TX/nosub.jsonl"; rm -rf "$TX/nosub"
+h160_doubt "a transcript_path whose subagents/ does not exist" "$TX/nosub.jsonl"
+mkdir -p "$TX/nosub/subagents"; h160_good nosub
+h160_repaired "a transcript_path whose subagents/ does not exist" "$TX/nosub.jsonl"
+# C-5: a transcript_path that does not end in .jsonl is a doubt, even where
+# the directory it would name exists.
+h160_doubt "(C-5) a transcript_path not ending in .jsonl" "$TX/s160"
+
+# (8) the developer is another session's.
+TP="$(h160_session mine)"; h160_session theirs >/dev/null; h160_good theirs
+h160_doubt "an unfinished developer in another session's subagents/" "$TP"
+h160_good mine; rm -rf "$TX/theirs"
+h160_repaired "an unfinished developer in another session's subagents/" "$TP"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-160 AC-4: GREEN's before-phase text and nothing else"
+
+# HARNESS-160 R-1: the pair is 30 s old when written and the hook's limit is
+# 60 s, so it is re-written immediately before every hook run below; written
+# once at the top, three hook runs and four fixture steps could age it past
+# 60 s on a loaded host and every assertion here would test a stale pair.
+TP="$(h160_session s160)"
+h160_gates_older; h160_good s160
+assert_eq "AC-4: the signal present in GATES, the before text, blocks" \
+  "$H160_BLOCK_GATES" "$(h160_hook "$TP")"
+h160_gates_partial; h160_good s160
+assert_eq "AC-4: the signal present in GATES, the partial text, blocks" \
+  "$H160_BLOCK_PARTIAL" "$(h160_hook "$TP")"
+set_phase "$FIX" GREEN; rm -f "$LOCK" "$STAMP"; touch -t 202101010000 "$STATE"
+h160_good s160
+assert_eq "AC-4: the signal present in GREEN with the 'at all' text (no stamp) blocks" \
+  "$H160_BLOCK_ATALL" "$(h160_hook "$TP")"
+h160_green_older; h160_good s160
+assert_eq "AC-4 control: the same subagent fixture in GREEN, stamp older than the phase, is said" \
+  "$H160_SAID" "$(h160_hook "$TP")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-160 AC-5: the replay of HARNESS-159's 190 blocks"
+
+H160_TSV="$TESTS_DIR/gate-reminder-blocks.tsv"
+
+# rp_run <phase> <text> <stamp> <signal>   C-7's fixture for one state, no
+# run.lock, and the hook's whole output on it. <text> follows from <stamp>.
+rp_run() {
+  local tp
+  set_phase "$FIX" "$1"; rm -f "$LOCK"
+  case "$3" in
+    older) stamp_run pass; phase_moved ;;
+    partial) stamp_run pass no ;;
+  esac
+  tp="$(h160_session replay)"
+  case "$4" in
+    present) h160_pair replay "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first)" 30 ;;
+    stale) h160_pair replay "$H160_ID" "$(h160_meta feature-developer no)" "$(h160_first)" 259200 ;;
+    other) h160_pair replay "$H160_ID" "$(h160_meta test-developer no)" "$(h160_first)" 30 ;;
+    none) h160_pair replay "$H160_ID" "$(h160_meta feature-developer yes)" "$(h160_first)" 30 ;;
+  esac
+  h160_hook "$tp"
+}
+
+# rp_kind <output>   Which of the three outcomes an output is, by whole line.
+rp_kind() {
+  case "$1" in
+    "$H160_SAID") printf said ;;
+    "$H160_BLOCK_GREEN"|"$H160_BLOCK_GATES") printf 'blocked before' ;;
+    "$H160_BLOCK_PARTIAL") printf 'blocked partial' ;;
+    *) printf 'something else: %.120s' "$1" ;;
+  esac
+}
+
+# replay_table <tsv>   C-7's whole check of <tsv>. Prints one line per
+# failure and returns 1 if there was one. The hook runs once per distinct
+# (phase, text, stamp, signal), and every row is judged against its state's
+# output: said if and only if GREEN, before and present, blocked otherwise
+# with the text its `text` column names.
+replay_table() {
+  local f="$1" line n=0 rows=0 owed=0 unowed=0 fails="" row ph tx st sg cl extra t ok var want got
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n+1))
+    if [ "$n" = 1 ]; then
+      [ "$line" = "row${TAB}phase${TAB}text${TAB}stamp${TAB}signal${TAB}class" ] \
+        || fails="${fails}header: [$line]"$'\n'
+      continue
+    fi
+    rows=$((rows+1))
+    t="${line//[!$TAB]/}"
+    if [ "${#t}" != 5 ]; then fails="${fails}row $rows: ${#t} tabs, want 5: [$line]"$'\n'; continue; fi
+    IFS="$TAB" read -r row ph tx st sg cl extra <<<"$line"
+    ok=1
+    [ "$row" = "$rows" ] || { fails="${fails}line $n: row number [$row], want $rows"$'\n'; ok=0; }
+    case "$ph" in GREEN|GATES) ;; *) fails="${fails}row $row: phase [$ph]"$'\n'; ok=0 ;; esac
+    case "$tx" in before|partial) ;; *) fails="${fails}row $row: text [$tx]"$'\n'; ok=0 ;; esac
+    case "$st" in older|partial) ;; *) fails="${fails}row $row: stamp [$st]"$'\n'; ok=0 ;; esac
+    case "$sg" in present|stale|other|none) ;; *) fails="${fails}row $row: signal [$sg]"$'\n'; ok=0 ;; esac
+    case "$cl" in
+      owed) owed=$((owed+1)) ;;
+      unowed) unowed=$((unowed+1)) ;;
+      *) fails="${fails}row $row: class [$cl]"$'\n'; ok=0 ;;
+    esac
+    case "$tx:$st" in before:older|partial:partial) ;; *) fails="${fails}row $row: stamp [$st] does not follow from text [$tx]"$'\n'; ok=0 ;; esac
+    [ "$cl:$sg" = owed:present ] && fails="${fails}row $row: an owed row with the signal present"$'\n'
+    [ "$ok" = 1 ] || continue
+    var="_rp_${ph}_${tx}_${st}_${sg}"
+    if [ -z "${!var+x}" ]; then printf -v "$var" '%s' "$(rp_run "$ph" "$tx" "$st" "$sg")"; fi
+    got="$(rp_kind "${!var}")"
+    if [ "$ph:$tx:$sg" = GREEN:before:present ]; then want=said
+    elif [ "$tx" = before ]; then want="blocked before"
+    else want="blocked partial"; fi
+    [ "$got" = "$want" ] || fails="${fails}row $row ($ph $tx $st $sg $cl): want $want, the hook gave $got"$'\n'
+  done < "$f"
+  [ "$rows" = 190 ] || fails="${fails}rows: $rows, want 190"$'\n'
+  [ "$owed:$unowed" = 18:172 ] || fails="${fails}count: $owed owed and $unowed unowed, want 18 and 172"$'\n'
+  printf '%s' "$fails"
+  [ -z "$fails" ]
+}
+
+# The table read out of the document (C-7), before the hook is asked anything.
+assert_eq "AC-5: the table's tallies are C-7's thirteen lines" \
+  "$(sort <<'EOT'
+51 GREEN before older present unowed
+16 GREEN before older none unowed
+2 GREEN before older other unowed
+2 GREEN before older stale unowed
+7 GREEN before older none owed
+2 GREEN before older stale owed
+97 GATES before older present unowed
+1 GATES before older stale unowed
+1 GATES before older none unowed
+4 GATES before older none owed
+4 GATES before older stale owed
+2 GATES partial partial present unowed
+1 GATES partial partial none owed
+EOT
+)" "$(awk -F'\t' 'NR > 1 { n[$2 " " $3 " " $4 " " $5 " " $6]++ } END { for (k in n) print n[k], k }' "$H160_TSV" | sort)"
+assert_eq "AC-5: the owed rows are C-2's eighteen" \
+  "8 14 15 19 29 32 43 77 91 116 127 134 135 145 149 158 185 188" \
+  "$(awk -F'\t' 'NR > 1 && $6 == "owed" { printf "%s%s", s, $1; s = " " }' "$H160_TSV")"
+assert_eq "AC-5: the 190 rows are 9 distinct states, so the hook runs 9 times" \
+  9 "$(awk -F'\t' 'NR > 1 { k[$2 " " $3 " " $4 " " $5] = 1 } END { for (x in k) c++; print c }' "$H160_TSV")"
+
+RP_OUT="$(replay_table "$H160_TSV")"; RP_RC=$?
+assert_eq "AC-5: every owed row blocks, every GREEN before present row is said, every other row blocks" \
+  "" "$RP_OUT"
+assert_eq "AC-5: and replay_table exits 0 over the real table" 0 "$RP_RC"
+
+# The control: one owed row (row 8, the first) flipped to unowed. Its outcome
+# does not change - it blocks either way - so the count is what must catch it.
+awk -F'\t' -v OFS='\t' 'NR > 1 && $6 == "owed" && !d { $6 = "unowed"; d = 1 } { print }' \
+  "$H160_TSV" > "$TX/flipped.tsv"
+RP_OUT="$(replay_table "$TX/flipped.tsv")"; RP_RC=$?
+assert_eq "AC-5 control: a copy with row 8 flipped owed -> unowed fails replay_table" 1 "$RP_RC"
+assert_eq "AC-5 control: and it fails on the 18 and 172, and on nothing else" \
+  "count: 17 owed and 173 unowed, want 18 and 172" "$RP_OUT"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-160 AC-6: what it costs per stop"
+
+# h160_count <prefix> <hook> <input>   trace_externals' table for the hook at
+# <hook> run on <input> in FIX, counting nothing defined in it, its lib.sh or
+# run-lock.sh (C-4's instrument). The traced run's own stdout is kept in
+# $TX/<prefix>.out, so a cost labelled "said" can show it measured the said
+# path (HARNESS-160 R-1): the redirection is the calling shell's, not traced.
+h160_count() {
+  h160_input "$3" | CLAUDE_PROJECT_DIR="$FIX" traced_bash "$TX/$1" "$2" >"$TX/$1.out" 2>/dev/null
+  trace_externals "$TX/$1.trace" "$2" "$(dirname "$2")/lib.sh" "$REPO_ROOT/scripts/run-lock.sh"
+}
+
+# h160_cost <label> <exact|atmost> <n> <prefix>   The assertion: TOTAL is
+# exactly <n>, or at most <n>; on failure the whole table.
+h160_cost_verdict() { # <exact|atmost> <n> <table>
+  local got; got="$(ext_count "$3" TOTAL)"
+  case "$1" in
+    exact) [ "$got" = "$2" ] && return 0 ;;
+    atmost) [ -n "$got" ] && [ "$got" -le "$2" ] && return 0 ;;
+  esac
+  printf '%s %s, measured %s:\n%s' "$1" "$2" "$got" "$3"
+}
+h160_cost() { # <label> <exact|atmost> <n> <prefix>
+  local tab v
+  tab="$(h160_count "$4" "$REPO_ROOT/.claude/hooks/gate-reminder.sh" "$TP")"
+  v="$(h160_cost_verdict "$2" "$3" "$tab")"
+  if [ -z "$v" ]; then _ok "$1"; else _bad "$1" "$v"; fi
+}
+
+# Every trace below is fed the signal PRESENT: outside GREEN the function must
+# not be reached at all, so the fixture that would make it work hardest
+# proves the most.
+TP="$(h160_session cost)"; h160_good cost
+
+set_phase "$FIX" ""
+h160_cost "AC-6: no story active (no state file) starts exactly the baseline's 3 processes" exact 3 c-none
+: > "$STATE"; touch -t 202101010000 "$STATE"
+h160_cost "AC-6: no story active (a state file declaring none) starts exactly 3" exact 3 c-empty
+for ph in PLANNED RED REVIEW DONE; do
+  set_phase "$FIX" "$ph"; stamp_run pass; phase_moved
+  h160_cost "AC-6: $ph starts exactly the baseline's 3" exact 3 "c-$ph"
+done
+
+# C-4: GATES is held at exactly the baseline, state by state.
+set_phase "$FIX" GATES; rm -f "$LOCK" "$STAMP"; touch -t 202101010000 "$STATE"
+h160_cost "AC-6 (C-4): GATES, no stamp, exactly the baseline's 6" exact 6 c-gates-nostamp
+h160_gates_older
+h160_cost "AC-6 (C-4): GATES, stamp older, FULL=yes, no TREE, exactly the baseline's 8" exact 8 c-gates-older
+set_phase "$FIX" GATES; stamp_run pass no; phase_moved
+h160_cost "AC-6 (C-4): GATES, stamp older, FULL=no, exactly the baseline's 7" exact 7 c-gates-older-partial
+h160_gates_partial
+h160_cost "AC-6 (C-4): GATES, stamp newer, FULL=no (the partial block), exactly the baseline's 7" exact 7 c-gates-partial
+
+# GREEN, the relaxed phase: at most three more than the baseline's 6.
+set_phase "$FIX" GREEN; rm -f "$LOCK" "$STAMP"; touch -t 202101010000 "$STATE"
+h160_cost "AC-6: GREEN, no stamp, the signal present: at most 6 + 3" atmost 9 c-green-nostamp
+h160_green_older
+# HARNESS-160 R-1: the pair written above is 30 s old and eleven traced runs
+# have passed since; past 60 s these would measure the block path under a
+# "said" label. Re-write it immediately before each traced run, and assert
+# that the traced run itself said rather than blocked.
+h160_good cost
+h160_cost "AC-6: GREEN, stamp older, the signal present (said): at most 6 + 3" atmost 9 c-green-said
+assert_eq "AC-6: the traced run counted as 'the signal present (said)' was said" \
+  "$H160_SAID" "$(cat "$TX/c-green-said.out")"
+TP_SAVE="$TP"; TP="$(h160_esc "$TP")"
+h160_good cost
+h160_cost "AC-6: GREEN, stamp older, the signal present, transcript_path escaped: at most 6 + 3" atmost 9 c-green-escaped
+assert_eq "AC-6: the traced run counted as 'transcript_path escaped' was said" \
+  "$H160_SAID" "$(cat "$TX/c-green-escaped.out")"
+TP="$TP_SAVE"
+h160_pair cost "$H160_ID" "$(h160_meta feature-developer yes)" "$(h160_first)" 30
+h160_cost "AC-6: GREEN, stamp older, the signal in doubt (finished): at most 6 + 3" atmost 9 c-green-doubt
+
+# C-4: one pair and three pairs cost the same.
+h160_good cost
+H160_ONE="$(ext_count "$(h160_count c-one "$REPO_ROOT/.claude/hooks/gate-reminder.sh" "$TP")" TOTAL)"
+h160_pair cost b0000000000000002 "$(h160_meta feature-developer no)" "$(h160_first)" 30
+h160_pair cost c0000000000000003 "$(h160_meta feature-developer no)" "$(h160_first)" 30
+H160_THREE="$(ext_count "$(h160_count c-three "$REPO_ROOT/.claude/hooks/gate-reminder.sh" "$TP")" TOTAL)"
+assert_eq "AC-6 (C-4): in GREEN, three qualifying pairs start as many processes as one" "$H160_ONE" "$H160_THREE"
+
+# The control (C-4): a variant of the hook that reads the signal BEFORE the
+# phase test - developer_still_running's text, from its `name() {` line to the
+# closing `}` at column 0, and a call to it, inserted directly before the
+# `case "$PHASE"` line - beside a copy of lib.sh. With no story active (a
+# state file declaring none, so the phase-change clock exists for it to read)
+# it must start more than the baseline's 3, and the exactly-the-baseline
+# verdict over it must fail. In RED the function does not exist: the variant
+# equals the baseline and this is red.
+mkdir -p "$TX/variant/.claude/hooks"
+cp "$REPO_ROOT/.claude/hooks/lib.sh" "$TX/variant/.claude/hooks/lib.sh"
+H160_FN="$(awk '/^developer_still_running\(\)[[:space:]]*\{/ { on = 1 } on { print } on && /^}/ { exit }' \
+  "$REPO_ROOT/.claude/hooks/gate-reminder.sh")"
+H160_FN="$H160_FN" awk '/^case "\$PHASE" in/ && !d { print ENVIRON["H160_FN"]; print "developer_still_running"; d = 1 } { print }' \
+  "$REPO_ROOT/.claude/hooks/gate-reminder.sh" > "$TX/variant/.claude/hooks/gate-reminder.sh"
+h160_good cost
+: > "$STATE"; touch -t 202101010000 "$STATE"
+H160_V="$(h160_cost_verdict exact 3 "$(h160_count c-variant "$TX/variant/.claude/hooks/gate-reminder.sh" "$TP")")"
+if [ -n "$H160_V" ]; then _ok "AC-6 control: a variant that reads the signal before the phase test starts more than 3 with no story active, and the baseline assertion fails on it"
+else _bad "AC-6 control: a variant that reads the signal before the phase test starts more than 3 with no story active, and the baseline assertion fails on it" \
+  "the variant started exactly the baseline's 3 (developer_still_running extracted: ${#H160_FN} bytes)"; fi
+
+set_phase "$FIX" GREEN
+
 summary "gate-reminder"

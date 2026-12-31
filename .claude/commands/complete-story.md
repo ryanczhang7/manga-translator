@@ -5,11 +5,11 @@ argument-hint: <story-id>
 allowed-tools: Bash(bash scripts/phase.sh:*), Bash(bash scripts/gates.sh:*), Bash(bash scripts/attest.sh check:*), Bash(bash scripts/attest.sh -- bash scripts/gates.sh:*), Bash(bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(bash scripts/check-boundaries.sh:*), Bash(bash scripts/selftest.sh:*), Bash(bash scripts/selftest-needed.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh:*), Bash(SELFTEST_JOBS=4 bash scripts/selftest.sh --changed:*), Bash(bash scripts/ci-local.sh:*), Bash(bash scripts/task.sh:*), Bash(bash scripts/story.sh:*), Bash(bash scripts/run-status.sh:*), Bash(bash scripts/procedure.sh:*), Bash(git:*), Read, Grep, Glob, Edit, Write, Task
 ---
 
-Story: $1
+Story: $ARGUMENTS[0]
 
 Current harness state:
 !`bash scripts/phase.sh show`
-!`bash scripts/procedure.sh $1 --parts phase,returns,rules`
+!`bash scripts/procedure.sh $ARGUMENTS[0] --parts phase,returns,rules`
 
 Act as the **lead-po** orchestrator and run this story through every phase to
 REVIEW without stopping for approval between phases. Follow exactly the same
@@ -17,13 +17,27 @@ per-phase procedure as `/advance-story` — the phases, the dispatches, the
 verification and the rules are identical. That procedure's block for the
 current phase is printed above, and on entering each later phase, after
 `bash scripts/phase.sh set`, you read its block with
-`bash scripts/procedure.sh $1 --parts phase`. The only difference is that you
+`bash scripts/procedure.sh $ARGUMENTS[0] --parts phase`. The only difference is that you
 keep going. That includes how the story is read: never the whole file, but its
 frontmatter and the sections each phase needs, per the table
-`bash scripts/procedure.sh $1 --parts head` prints, with
-`bash scripts/story.sh section $1 <name>`. A block not shown above is
-`bash scripts/procedure.sh $1 --parts <PHASE>` (on a return to RED, the
+`bash scripts/procedure.sh $ARGUMENTS[0] --parts head` prints, with
+`bash scripts/story.sh section $ARGUMENTS[0] <name>`. A block not shown above is
+`bash scripts/procedure.sh $ARGUMENTS[0] --parts <PHASE>` (on a return to RED, the
 test-developer brief is in `PLANNED`).
+
+**Start where the story is.** The block printed above is the one that
+leaves the story's current phase, so a story at RED, GREEN or GATES is
+continued from there and not started again. First read what the story
+already records for the phase it is in, and do only what is missing.
+A dispatch whose result is in the story, and whose runs
+`bash scripts/attest.sh check` calls `fresh` with the `exit:` its block
+asks for, is not made again.
+A phase with no such record has not finished, whatever the frontmatter
+says: finish it before you leave it.
+A story at REVIEW or DONE is not driven: report its phase and its PR,
+relay `bash scripts/plan.sh <id>` as printed, and stop.
+
+To move one phase and stop, the user runs `/advance-story <id>` instead.
 
 Two steps in that procedure are ordered for a reason, and running without
 approval between phases is exactly when they get quietly reordered:
@@ -43,7 +57,8 @@ approval between phases is exactly when they get quietly reordered:
 - **The subagent runs them; you check the record.** RED runs the test command
   and `--fast` through `bash scripts/attest.sh --`; GREEN runs the full gate
   run, and the test command unless a configured gate already runs it word for
-  word. When a dispatch
+  word, and nothing in front of the full run on the closing tree, `--fast`
+  included. When a dispatch
   returns, `bash scripts/attest.sh check -- <the same words>` says whether that
   run was made on the tree as it is now. For a dispatch's runs you run only
   `check`, except the two runs GATES makes yours (below); run the command
@@ -52,7 +67,7 @@ approval between phases is exactly when they get quietly reordered:
   here, not that it passed, so read `exit:`, `last:` and the log it names.
 - **GATES → REVIEW opens with a review of the diff and its callers**, by the
   `diff-review` skill on a fresh `lead-po` dispatch on the DIFF-REVIEW row,
-  its model read from `bash scripts/plan.sh models $1`, and goes on only on
+  its model read from `bash scripts/plan.sh models $ARGUMENTS[0]`, and goes on only on
   `Verdict: Ship.`; each finding carries a `Route` label that you follow and
   check with `bash scripts/classify.sh`, never choose, as step 1 of
   advance-story's GATES → REVIEW says. `bash scripts/selftest-needed.sh` decides whether
@@ -60,7 +75,14 @@ approval between phases is exactly when they get quietly reordered:
   diff can break, runs at all - only when the diff touches a `harness`
   path; on `skip` its line goes into `## Notes` and the full self-test
   still runs in CI, on the PR or, where the step is `selftest.sh --ci`, on
-  its schedule. When it runs, it is started before the review is dispatched
+  its schedule.
+  On `run`, `bash scripts/selftest-needed.sh --where` says where: on `ci`
+  nothing is started here, its line goes into `## Notes`, the
+  `selftest-windows` job runs the suites on the pull request, and the pull
+  request is not ready until that check has succeeded on its head commit
+  and its log shows the suites ran, as REVIEW → DONE says; on `local` the
+  run is made here.
+  When it runs, it is started before the review is dispatched
   and runs detached beside the review, while the story is still at GATES;
   a fix the review routes leaves it running and is dispatched at once, and
   the runs that check it, `bash scripts/gates.sh` and then a new self-test,
@@ -120,8 +142,9 @@ approval between phases is exactly when they get quietly reordered:
 - **A required gate that reports `BLOCKED` (exit 3) is one of the reasons to
   stop and ask.** The environment would not let it start, so it has no verdict;
   do not retry it on a hunch, and do not treat it as a code defect. The path —
-  a PO decision recorded in the story, REVIEW with the gate *pending CI*, DONE
-  only once the PR's CI log for it is quoted — is in `/advance-story`.
+  a PO decision recorded in the story's `## Notes`, REVIEW with the gate
+  *pending CI*, DONE only once the PR's CI run for it is quoted there, on one
+  line carrying the gate id and the run URL — is in `/advance-story`.
 - **PLANNED → RED is a `lead-po` dispatch on the PLANNED row**, briefed with
   advance-story's checklist, not work you do inline. It cannot ask the user
   anything, so its questions come back to you and you put them to the user;
@@ -144,7 +167,11 @@ Stop and ask the user only when:
   has to close the gap;
 - the tests turn out to be wrong, so the story must return to RED;
 - the story is bigger than one cycle and needs splitting;
-- something outside the story is broken and fixing it would exceed this scope.
+- something outside the story is broken and fixing it would exceed this scope;
+- a diff-review finding is routed `AMEND`: the criterion is the user's to
+  change, under `## Amendments`;
+- an ADJUDICATE dispatch upholds a claim against an acceptance criterion:
+  the amendment is the user's to approve.
 
 Never resolve one of those by guessing in order to keep the loop running.
 
@@ -152,8 +179,20 @@ Between phases, state in one line which phase you are entering and why the
 previous one is genuinely complete — with the command output that proves it, not
 an assertion that it passed.
 
-At the end, report: the PR link, every acceptance criterion with the test that
-covers it, the full gate summary, anything you deliberately left out, and what
-to run next: the output of `bash scripts/plan.sh after $1`, relayed as printed.
+At the end, report the PR link first, then these five lines, each as short
+as what it reports allows:
+
+- **Tests:** the test files RED wrote or changed, the number of tests
+  in each, and for every acceptance criterion the test that covers it.
+- **Deferred verifications:** each entry's id, its owner phase and
+  `passed` or `WAIVED` with the reason, as the story records it.
+- **Changes of course:** every return to RED, adjudication, amendment
+  and contract block RED amended, each in half a line, or `none`.
+- **Review:** the diff review's verdict, and each finding with its
+  route and what was done.
+- **Gates:** the full gate summary, each gate that failed on the way
+  and what fixed it, and anything deliberately left out.
+
+Last, what to run next: the output of `bash scripts/plan.sh after $ARGUMENTS[0]`, relayed as printed.
 The story is at REVIEW by then, so it appears under `In flight:`. Report as
 `rules.md`, "Reporting to the user" says.

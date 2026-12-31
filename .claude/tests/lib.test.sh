@@ -847,7 +847,7 @@ wcand() {
 describe "HARNESS-010 AC-6 and C-4: the parser is a named function of lib.sh"
 
 # AC-6 says the parser lives in ONE place and every caller asks it rather than
-# re-deriving - the rule rules.md already states for classify.sh. The criterion
+# re-deriving - the rule agents/test-developer.md states for classify.sh. The criterion
 # is marked "verified by review", and review is the right owner of "every
 # caller"; this pins the half that is mechanical, so review reads a design
 # question rather than checking whether a function exists.

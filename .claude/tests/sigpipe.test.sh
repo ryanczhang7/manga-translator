@@ -541,7 +541,7 @@ else
   _bad "C-3: and the real tree has no findings at all" \
     "expected: 0 findings
 actual:   ${REAL_FINDINGS:-<no census line>}
-$(awk 'index($0, "check-sigpipe: ") != 1' <<<"$REAL_OUT")"
+$(awk 'index($0, "check-sigpipe: scanned ") != 1' <<<"$REAL_OUT")"
 fi
 assert_eq "C-3: so the guard exits 0 against it" "0" "$GUARD_RC"
 
@@ -574,14 +574,14 @@ describe "C-5: the twelve status-discarded lines in this tree are excluded by th
 # is vacuous, and vacuous is the failure mode this whole story is about: if the
 # line no longer holds the shape, this fails as a stale fixture rather than
 # reporting the guard correct.
-DISCARDED='scripts/check-boundaries.sh:486:res=$(printf
-scripts/check-boundaries.sh:525:rec=$(printf
-scripts/check-boundaries.sh:717:ph_at="$(git show
-scripts/ci-local.sh:208:dirty="$(git status
-scripts/doctor.sh:68:v="$(grep
-scripts/doctor.sh:140:BOOTSTRAPPED="$(grep
+DISCARDED='scripts/check-boundaries.sh:439:res=$(printf
+scripts/check-boundaries.sh:475:rec=$(printf
+scripts/check-boundaries.sh:712:ph_at="$(git show
+scripts/ci-local.sh:219:dirty="$(git status
+scripts/doctor.sh:159:v="$(grep
+scripts/doctor.sh:139:BOOTSTRAPPED="$(grep
 scripts/gates.sh:103:BOOTSTRAPPED="$(grep
-scripts/gates.sh:949:why="could not launch: $(
+scripts/gates.sh:956:why="could not launch: $(
 scripts/refresh-harness.sh:134:ph="$(sed
 scripts/refresh-harness.sh:135:sid="$(sed
 scripts/refresh-harness.sh:147:upstream_version="$(grep
@@ -642,7 +642,7 @@ assert_flagged "C-3: and the guard reports nothing in it, because its probe corp
 # CLAUDE.md already states the rule for the phase lock: quoted arguments and
 # heredoc bodies are data, not syntax. The guard honoured the heredoc half and
 # reimplemented the rest. It now reads through `mask_shell_quotes`, which
-# rules.md requires: a test that needs this answer asks for it.
+# agents/test-developer.md requires: a test that needs this answer asks for it.
 #
 # THE MASK IS NOT LINE-PRESERVING, which is why `unfold` exists and why the
 # fixture below opens with three continuations. mask_shell_quotes folds a
@@ -953,9 +953,14 @@ describe "AC-7: scripts/classify.sh - a valid category is still recognised at 1.
 C7="$(make_project_fixture)"
 classify_only() { ( cd "$C7" && bash scripts/classify.sh --only "$1" first/x 2>&1 ); }
 
+# Both files end in the two rules that make a paths.conf whole: classify.sh refuses
+# a damaged one (HARNESS-185), and a refusal does not say "unknown category", so the
+# two assertions that a known category is not called unknown would pass for nothing.
 # Small first, so the large-input assertions cannot be the first thing that has
 # ever run through this path.
-printf 'aaaa | first/**\nzzzz | other/**\n' > "$C7/.claude/harness/paths.conf"
+C7_WHOLE='test | t/**
+docs | **/*.md'
+printf 'aaaa | first/**\nzzzz | other/**\n%s\n' "$C7_WHOLE" > "$C7/.claude/harness/paths.conf"
 assert_eq "AC-7 small: a category that exists is not called unknown" \
   "0" "$(says "$(classify_only aaaa)" 'unknown category')"
 assert_eq "AC-7 small control: a category that does not exist is called unknown" \
@@ -968,6 +973,7 @@ awk 'BEGIN { printf "aaaa | first/**\n"
     s = ""; n = i
     for (j = 0; j < 9; j++) { s = sprintf("%c", 98 + (n % 25)) s; n = int(n / 25) }
     printf "z%s | other/**\n", s } }' > "$C7/.claude/harness/paths.conf"
+printf '%s\n' "$C7_WHOLE" >> "$C7/.claude/harness/paths.conf"
 big_enough "AC-7: the classify.sh fixture streams at least 1.5 MB of categories" \
   "$C7/.claude/harness/paths.conf"
 
@@ -1127,7 +1133,7 @@ b7_head() { # <required_gates value>
   printf -- '---\nid: T-1\ntitle: T\nslug: fixture\ntype: chore\nstatus: in-progress\nphase: REVIEW\nbranch: story/T-1-fixture\ndepends_on: []\nrequired_gates: %s\n---\n\n## Acceptance criteria\n\n- **AC-1** - it works.\n\n' "$1"
 }
 
-# --- check-boundaries.sh:483, the gate-marker matcher ---
+# --- check-boundaries.sh:429, the gate-marker matcher ---
 b7_story <<EOF
 $(b7_head '[]')
 ## Gate results
@@ -1174,8 +1180,8 @@ b7_commit big-nomarker
 assert_eq "AC-7 control: a 1.5 MB ## Gate results with the marker genuinely absent is still refused" \
   "1" "$(says "$(b7_run)" 'was not written by scripts/gates.sh')"
 
-# --- check-boundaries.sh:560, the required-gate PASS matcher ---
-# The marker is placed LAST here, deliberately: the 483 matcher above has to
+# --- check-boundaries.sh:503, the required-gate PASS matcher ---
+# The marker is placed LAST here, deliberately: the 429 matcher above has to
 # succeed before this one is reached at all, and a marker on the last line
 # leaves grep nothing to exit early on. The PASS line is first, which is the
 # earliest exit for THIS matcher - the one under test.
@@ -1202,7 +1208,7 @@ b7_commit big-nopass
 assert_eq "AC-7 control: a 1.5 MB ## Gate results with no PASS line at all is still refused" \
   "1" "$(says "$(b7_run)" "requires gate 'unit', but the recorded run has no PASS for it")"
 
-# --- check-boundaries.sh:326, the scaffold-inventory matcher ---
+# --- check-boundaries.sh:272, the scaffold-inventory matcher ---
 mkdir -p "$B7/src"
 printf 'export const a = 1\n' > "$B7/src/ac7.ts"
 { b7_head '[]'
@@ -1363,6 +1369,196 @@ assert_eq "HARNESS-061: the census is exact - one file, one with pipefail, six f
   "1" "$(count_prefix "$GUARD_OUT" \
         'check-sigpipe: scanned 1 shell file(s), 1 with pipefail, 6 finding(s)')"
 rm -rf "$S61"
+
+# =============================================================================
+# HARNESS-184. The guard asks classify.sh which files to read, and that answer
+# comes from paths.conf. With the file's rules gone the list is short or empty,
+# and the guard passed over it. A damaged file - no `test` rule, or not the rule
+# `docs | **/*.md` - is now refused with exit 2, and so is a scan of 0 files with
+# no argument given: the guard is itself a harness shell file.
+#
+# THE TREE holds the guard, classify.sh, lib.sh, paths.conf and one script with a
+# finding. A make_project_fixture copies all of scripts/, and every whole-tree
+# scan here would read all of it.
+#
+# EACH CONDITION DECIDES ALONE ONCE. `notest` still holds the docs rule and every
+# `harness` rule; `insidelast` still holds every `harness` and `test` rule;
+# `afterharness`, and `zero` with an argument, are not stopped by a count of 0;
+# `noharness` is whole; and only the argument tells AC-3's folder from AC-2.
+H184_G="check-sigpipe"
+H184_FOUND='scripts/probes/bad.sh:3: pipeline into an early-exit reader under pipefail; the writer can be killed by SIGPIPE and 141 becomes the status this line is judged by
+check-sigpipe: scanned 4 shell file(s), 3 with pipefail, 1 finding(s)'
+H184_NONE='check-sigpipe: scanned 0 shell file(s), 0 with pipefail, 0 finding(s)'
+H184_PC=".claude/harness/paths.conf"
+H184_LAST='docs | **/*.md'
+H184_W="$(mktemp -d 2>/dev/null || mktemp -d -t harness.XXXXXX)"
+H184_D="$H184_W/tree"; H184_F="$H184_W/files"
+mkdir -p "$H184_D/.claude/harness" "$H184_D/.claude/hooks" "$H184_D/scripts/probes" "$H184_F"
+cp "$REPO_ROOT/scripts/$H184_G.sh" "$REPO_ROOT/scripts/classify.sh" "$H184_D/scripts/"
+cp "$REPO_ROOT/.claude/hooks/lib.sh" "$H184_D/.claude/hooks/"
+cat > "$H184_D/scripts/probes/bad.sh" <<'SH'
+#!/usr/bin/env bash
+set -uo pipefail
+if cmd | grep -q x; then :; fi
+SH
+git -C "$H184_D" init -q >/dev/null 2>&1
+git -C "$H184_D" add -f . >/dev/null 2>&1
+
+# The files, made from this repository's own by what its lines say, never by
+# number. A project that takes this suite may hold the docs rule higher up;
+# `shipped` is then its file with that rule moved last. UTF-16 is what `>` writes
+# in Windows PowerShell 5.1: a mark, then a NUL after each byte.
+(
+  cd "$H184_F" || exit 1
+  tr -d '\r' < "$REPO_ROOT/$H184_PC" \
+    | awk '{ k = $0; gsub(/[ \t]/, "", k) } k != "docs|**/*.md"' > shipped
+  printf '%s\n' "$H184_LAST" >> shipped
+  : > zero
+  awk '/^[ \t]*harness[ \t]*\|/ { exit } { print }' shipped > beforeharness
+  awk '{ print } /^[ \t]*harness[ \t]*\|/ { exit }' shipped > afterharness
+  printf "$(od -An -v -tu1 shipped | awk 'BEGIN { printf "\\377\\376" }
+    { for (i = 1; i <= NF; i++) printf "\\%03o\\000", $i }')" > utf16
+  awk '!/^[ \t]*test[ \t]*\|/' shipped > notest
+  _t="$(cat shipped)"; printf '%s' "${_t%?}" > insidelast
+  awk '!/^[ \t]*harness[ \t]*\|/' shipped > noharness
+  crlf_copy shipped crlf
+  awk -v r="$H184_LAST" '$0 == r { next } /^[ \t]*test[ \t]*\|/ && !d { print r; d = 1 } { print }' shipped > above
+)
+# h184_facts <name>...   What each file holds beside `shipped`, read by a parser
+# of the test's own. Of the two files cut at a `harness` rule it does not say
+# which `test` rules are left: that is the project's order, and decides nothing.
+h184_facts() {
+  local n f
+  for n in "$@"; do
+    f="$H184_F/$n"
+    printf '%s: %s' "$n" "$(LC_ALL=C awk -F'|' -v n="$n" '
+      function w(k) { return (!c[k] ? "no " : c[k] == a[k] ? "all " : "some ") k }
+      FNR == 1 { part++ }
+      { sub(/\r$/, "") } /^[ \t]*(#|$)/ || NF < 2 { next }
+      { k = $1; g = $2; gsub(/[ \t]/, "", k); gsub(/[ \t]/, "", g); if (k !~ /^[a-z]+$/) next }
+      part == 1 { a[k]++; next }
+      { c[k]++; last = (k == "docs" && g == "**/*.md"); if (last) seen = 1 }
+      END { printf "%s%s, docs rule %s", w("harness"), (n ~ /^(before|after)harness$/ ? "" : ", " w("test")),
+              (!seen ? "gone" : last ? "last" : "not last") }' "$H184_F/shipped" "$f")"
+    [ "$(LC_ALL=C tr -d '\000' < "$f" | wc -c)" -eq "$(wc -c < "$f")" ] || printf ', NULs'
+    [ "$(LC_ALL=C tr -d '\r' < "$f" | wc -c)" -eq "$(wc -c < "$f")" ] || printf ', CRs'
+    case "$n" in
+      zero) printf ', %d bytes' "$(wc -c < "$f")" ;;
+      insidelast) printf ', ends in [%s]' "$(awk '{ l = $0 } END { print l }' "$f")" ;;
+    esac
+    printf '\n'
+  done
+}
+# h184_case <label> <file, or missing> <exit> <stdout> <stderr> [pathspec]
+# One run of the guard with that file in place. Stdout and stderr apart and
+# whole, line ends included; `<end>` stands after the last byte of each.
+# H184_READ gains a name when the file was another one after the run.
+# With H184_FROM set, the run starts in that folder, the guard by absolute path.
+H184_READ=""
+H184_FROM=""
+h184_case() {
+  local what="HARNESS-184 $1" n="$2" rc="$3" out="$4" err="$5" got
+  shift 5
+  rm -f "$H184_D/$H184_PC"
+  [ "$n" = missing ] || cp "$H184_F/$n" "$H184_D/$H184_PC"
+  ( cd "${H184_FROM:-$H184_D}" && bash "${H184_FROM:+$H184_D/}scripts/$H184_G.sh" "$@" ) > "$H184_W/out" 2> "$H184_W/err" < /dev/null
+  got=$?
+  assert_eq "$what: exits $rc" "$rc" "$got"
+  assert_eq "$what: stdout, whole" "$out<end>" "$(cat "$H184_W/out"; printf '<end>')"
+  assert_eq "$what: stderr, whole" "$err<end>" "$(cat "$H184_W/err"; printf '<end>')"
+  if [ "$n" = missing ]; then [ ! -e "$H184_D/$H184_PC" ]
+  else cmp -s "$H184_F/$n" "$H184_D/$H184_PC"; fi || H184_READ="$H184_READ$n "
+}
+
+describe "HARNESS-184 premise: what each made paths.conf holds"
+
+assert_eq "HARNESS-184 premise: the damaged files, each short of the docs rule or of every test rule" \
+  "zero: no harness, no test, docs rule gone, 0 bytes
+beforeharness: no harness, docs rule gone
+afterharness: some harness, docs rule gone
+utf16: no harness, no test, docs rule gone, NULs
+notest: all harness, no test, docs rule last
+insidelast: all harness, all test, docs rule gone, ends in [docs | **/*.m]" \
+  "$(h184_facts zero beforeharness afterharness utf16 notest insidelast)"
+assert_eq "HARNESS-184 premise: the whole files" \
+  "noharness: no harness, all test, docs rule last
+shipped: all harness, all test, docs rule last
+crlf: all harness, all test, docs rule last, CRs
+above: all harness, all test, docs rule not last" \
+  "$(h184_facts noharness shipped crlf above)"
+
+describe "HARNESS-184 AC-1: with a damaged paths.conf the guard refuses to judge, and says why"
+
+H184_WHY="$H184_G"': cannot judge: .claude/harness/paths.conf is missing, empty, cut short or unreadable: it must hold a `test` rule and the rule `docs | **/*.md`
+'
+while IFS='|' read -r _n _what; do
+  h184_case "AC-1: $_what" "$_n" 2 "" "$H184_WHY"
+done <<'EOF_KINDS'
+missing|the file missing
+zero|zero bytes
+beforeharness|cut before the first harness rule
+afterharness|cut after the first harness rule
+utf16|as UTF-16
+notest|without its test rules
+insidelast|cut inside its last rule
+EOF_KINDS
+h184_case "AC-1: zero bytes, the script's folder as argument" zero 2 "" "$H184_WHY" scripts/probes
+# The caller's folder holds a whole file under the same relative path, and the
+# guard must judge by its own tree's. Read from there, it would answer "clean".
+H184_FROM="$H184_W/elsewhere"
+mkdir -p "$H184_FROM/${H184_PC%/*}"
+cp "$H184_F/shipped" "$H184_FROM/$H184_PC"
+h184_case "AC-1: cut after the first harness rule, started from a folder with a whole one" afterharness 2 "" "$H184_WHY"
+H184_FROM=""
+
+describe "HARNESS-184 AC-2: a whole paths.conf without any harness rule: a scan of nothing is refused"
+
+h184_case "AC-2: no harness rule" noharness 2 "" \
+  "$H184_G"': cannot judge: no harness shell file found, not even this script: look at the `harness` rules in .claude/harness/paths.conf, and at whether git can list this tree
+'
+
+describe "HARNESS-184 AC-3 control: with a whole paths.conf the guard answers as before"
+
+while IFS='|' read -r _n _what; do
+  h184_case "AC-3: $_what" "$_n" 1 "$H184_FOUND
+" ""
+done <<'EOF_KINDS'
+shipped|the shipped file
+crlf|the shipped file with CRLF endings
+above|with the docs rule standing above the test rules
+EOF_KINDS
+h184_case "AC-3: a folder with no harness shell file as argument" shipped 0 "$H184_NONE
+" "" .claude/harness
+
+assert_eq "HARNESS-184 premise: in every run above the file on disk was the one the case names" "" "$H184_READ"
+rm -rf "$H184_W"
+
+# ---------------------------------------------------------------------------
+# HARNESS-185 AC-6. Without lib.sh the guard ran on and died of an unbound
+# variable with exit 1, which its header calls a finding. Now 2, with the reason.
+# The folder holds only the guard and the lib.sh of the case. Bash prints a line
+# of its own first, with a path in it, so only stderr's last line is compared.
+describe "HARNESS-185 AC-6: without a lib.sh that loads the guard cannot judge, and says so"
+
+H185_D="$(mktemp -d 2>/dev/null || mktemp -d -t harness.XXXXXX)"
+mkdir -p "$H185_D/scripts" "$H185_D/.claude/hooks"
+cp "$REPO_ROOT/scripts/check-sigpipe.sh" "$H185_D/scripts/"
+h185_guard() { # <what>
+  local got
+  ( cd "$H185_D" && bash scripts/check-sigpipe.sh ) > "$H185_D/out" 2> "$H185_D/err" < /dev/null
+  got=$?
+  assert_eq "HARNESS-185 AC-6: $1: exit 2, and nothing on stdout" "exit 2
+<end>" "exit $got
+$(cat "$H185_D/out"; printf '<end>')"
+  assert_eq "HARNESS-185 AC-6: $1: the last line on stderr" \
+    "check-sigpipe: cannot judge: cannot load .claude/hooks/lib.sh" "$(awk '{ l = $0 } END { print l }' "$H185_D/err")"
+}
+h185_guard "lib.sh missing"
+printf 'if then (\n' > "$H185_D/.claude/hooks/lib.sh"
+assert_eq "HARNESS-185 premise: the second lib.sh is not valid bash" "refused" \
+  "$(bash -n "$H185_D/.claude/hooks/lib.sh" 2>/dev/null && printf valid || printf refused)"
+h185_guard "lib.sh not valid bash"
+rm -rf "$H185_D"
 
 rm -rf "$FIX" "$FIX2" "$C7" "$G7" "$B7" "$AC7"
 summary "sigpipe"

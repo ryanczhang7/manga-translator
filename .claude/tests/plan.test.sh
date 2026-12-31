@@ -423,12 +423,19 @@ out="$(plan next T-10)"
 assert_contains "an ordinary story runs end to end" "complete-story" "$out"
 assert_contains "and says why" "T-10" "$out"
 
-# Mid-flight is not a recommendation about the whole cycle; it is the next
-# phase, and the answer is never complete-story.
+# HARNESS-165. A story in flight, at RED, GREEN or GATES, is run on to REVIEW;
+# only the exceptions below stay a phase at a time.
+#
+# WHOLE LINES, not needles: the in-flight reason names `/advance-story <id>` and
+# the one it replaced named complete-story, so a search for either word passes
+# before and after. nx adds the exit status to the line `next` prints.
+nx() { local o rc; o="$(plan next "$1")"; rc=$?; printf '%s|%s' "$o" "$rc"; }
+T="$(printf '\t')"
 ordinary T-11 feature GREEN
 out="$(plan next T-11)"
-assert_contains "a story already in flight advances one phase" "advance-story" "$out"
-assert_contains "and names the phase it would move to" "GATES" "$out"
+assert_eq "a story already in flight is run on to REVIEW" "complete-story" "$(cut -f1 <<<"$out")"
+assert_eq "and the reason names the phase it is in" \
+  "complete-story${T}T-11 is in GREEN; run it on to REVIEW from there. /advance-story T-11 moves it one phase and stops." "$out"
 
 # Bootstrap is the one type that writes production code with no failing test
 # in front of it. Look between the phases.
@@ -438,15 +445,18 @@ EOF
 out="$(plan next T-12)"
 assert_contains "a bootstrap story is driven one phase at a time" "advance-story" "$out"
 
-# A deferred verification names a control and the phase that must run it, so
-# something has to stop in that phase and look.
+# A deferred verification is not a reason to stop (HARNESS-165): the owning
+# phase runs it and check-boundaries.sh refuses a PR with no result. This entry
+# has no DV id, so the reason counts none and says so without a number.
 story_with T-13 feature PLANNED 2 <<'EOF'
 CONTRACT:`src/core/world.ts` exports `buildWorld`.
 DEFERRED:- AC-2's negative control cannot run until the renderer exists. Owner: GREEN
 EOF
 out="$(plan next T-13)"
-assert_contains "so is one carrying a deferred verification" "advance-story" "$out"
-assert_contains "and the reason names it" "Deferred" "$out"
+DV_TAIL='run by the owning phase and checked by check-boundaries.sh (a result or a waiver in the section), no dependency waiting. Run it end to end.'
+assert_eq "one carrying a deferred verification still runs end to end" "complete-story" "$(cut -f1 <<<"$out")"
+assert_eq "and the reason names it, with no number when the entry has no DV id" \
+  "complete-story${T}T-13 is an ordinary cycle: a contract to work from, 2 criteria, deferred verifications, $DV_TAIL" "$out"
 
 # Size is the crudest signal and the last one consulted, which is why it is a
 # threshold rather than a judgement.
@@ -513,6 +523,124 @@ case "$out" in
   *advance-story*|*complete-story*) _bad "a DONE story recommends no command" "it recommended one: $out" ;;
   *) _ok "a DONE story recommends no command" ;;
 esac
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-165: a story in flight runs on to REVIEW, and only the exceptions stop between phases"
+
+# Q-* is this block's own backlog, deleted at the end: later blocks walk the
+# whole directory. The types and the phases are paired, not multiplied.
+# Q-red also carries a deferred verification, which C-1's line does not mention.
+story_with Q-red feature RED 2 <<'EOF'
+DEFERRED:**DV-1. The defect put back.** Owner: GATES.
+EOF
+story_with Q-green fix GREEN 5 </dev/null
+story_with Q-gates chore GATES 2 </dev/null
+on_from() { printf 'complete-story\t%s is in %s; run it on to REVIEW from there. /advance-story %s moves it one phase and stops.|0' "$1" "$2" "$1"; }
+assert_eq "HARNESS-165 AC-1: a feature at RED is recommended complete-story, a deferred verification or not" \
+  "$(on_from Q-red RED)" "$(nx Q-red)"
+q_five="$(nx Q-green)"
+assert_eq "HARNESS-165 AC-1: a fix at GREEN is recommended complete-story" "$(on_from Q-green GREEN)" "$q_five"
+assert_eq "HARNESS-165 AC-1: a chore at GATES is recommended complete-story" "$(on_from Q-gates GATES)" "$(nx Q-gates)"
+
+# AC-2, the exceptions in flight. Q-boot2 has 6 criteria as well: the type is
+# asked before the count. Q-odd's phase is one no file defines.
+story_with Q-boot1 bootstrap SCAFFOLD 2 </dev/null
+story_with Q-boot2 bootstrap GATES 6 </dev/null
+story_with Q-six1 feature RED 6 </dev/null
+story_with Q-six2 fix GREEN 6 </dev/null
+story_with Q-six3 feature GATES 7 </dev/null
+story_with Q-six4 chore SCAFFOLD 6 </dev/null
+story_with Q-chore chore SCAFFOLD 5 </dev/null
+story_with Q-odd chore PARKED 2 </dev/null
+boot_in() { printf 'advance-story\t%s is a bootstrap story in %s; advance it to %s. SCAFFOLD has no failing test in front of it, so it is driven a phase at a time.|0' "$1" "$2" "$3"; }
+many_in() { printf 'advance-story\t%s is in %s and has %s acceptance criteria (6 or more); advance it to %s. A cycle this wide is worth seeing between phases.|0' "$1" "$2" "$3" "$4"; }
+other_in() { printf 'advance-story\t%s is in %s; advance it to %s. /complete-story continues a story from RED, GREEN or GATES only.|0' "$1" "$2" "$3"; }
+assert_eq "HARNESS-165 AC-2: a bootstrap story at SCAFFOLD is advanced one phase, to GATES" \
+  "$(boot_in Q-boot1 SCAFFOLD GATES)" "$(nx Q-boot1)"
+assert_eq "HARNESS-165 AC-2: a bootstrap story at GATES is advanced one phase, as a bootstrap story even with 6 criteria" \
+  "$(boot_in Q-boot2 GATES REVIEW)" "$(nx Q-boot2)"
+assert_eq "HARNESS-165 AC-2: a story with 6 criteria at RED is advanced one phase" "$(many_in Q-six1 RED 6 GREEN)" "$(nx Q-six1)"
+q_six="$(nx Q-six2)"
+assert_eq "HARNESS-165 AC-2: a story with 6 criteria at GREEN is advanced one phase" "$(many_in Q-six2 GREEN 6 GATES)" "$q_six"
+assert_eq "HARNESS-165 AC-2: a story with 7 criteria at GATES is advanced one phase" "$(many_in Q-six3 GATES 7 REVIEW)" "$(nx Q-six3)"
+assert_eq "HARNESS-165 AC-2: a chore with 6 criteria at SCAFFOLD is answered by its count" \
+  "$(many_in Q-six4 SCAFFOLD 6 GATES)" "$(nx Q-six4)"
+assert_eq "HARNESS-165 AC-2: a chore with 5 criteria at SCAFFOLD is advanced one phase, to GATES" \
+  "$(other_in Q-chore SCAFFOLD GATES)" "$(nx Q-chore)"
+assert_eq "HARNESS-165 AC-2: a phase no file defines is advanced to the next phase, in those words" \
+  "$(other_in Q-odd PARKED 'the next phase')" "$(nx Q-odd)"
+# Two fixes at GREEN, alike but for one criterion.
+assert_eq "HARNESS-165 AC-2 control: at GREEN, 5 criteria and 6 get different commands" "complete-story|advance-story" \
+  "$(cut -f1 <<<"$q_five")|$(cut -f1 <<<"$q_six")"
+
+story_with Q-rev1 feature REVIEW 2 </dev/null
+story_with Q-rev2 bootstrap REVIEW 2 </dev/null
+story_with Q-rev3 feature REVIEW 6 </dev/null
+at_review() { printf 'advance-story\t%s is at REVIEW: its PR is open. Once it is merged, advance it to DONE.|0' "$1"; }
+assert_eq "HARNESS-165 AC-2: a story at REVIEW is advanced to DONE once its PR is merged" "$(at_review Q-rev1)" "$(nx Q-rev1)"
+assert_eq "HARNESS-165 AC-2: a bootstrap story at REVIEW gets the same answer" "$(at_review Q-rev2)" "$(nx Q-rev2)"
+assert_eq "HARNESS-165 AC-2: a story with 6 criteria at REVIEW gets the same answer" "$(at_review Q-rev3)" "$(nx Q-rev3)"
+
+# AC-3, the count. T-13 above is the numberless form. Q-dv1 has one entry; the
+# DV ids in its Contract and in mid-sentence are not entries. Q-dv2 has two,
+# one dashed and one indented inside a fence; the third is in a comment.
+story_with Q-dv1 fix PLANNED 5 <<'EOF'
+CONTRACT:**DV-8. Not in the section.**
+DEFERRED:**DV-1. The defect put back.** Owner: GATES.
+DEFERRED:It is the sibling of **DV-9** in another story.
+EOF
+story_with Q-dv2 feature PLANNED 2 <<'EOF'
+DEFERRED:- **DV-1** The encoder, broken. Owner: GATES.
+DEFERRED:<!--
+DEFERRED:**DV-2** The template's example.
+DEFERRED:-->
+DEFERRED:```
+DEFERRED:  **DV-3** The decoder, broken. Owner: GATES.
+DEFERRED:```
+EOF
+story_with Q-dv6 feature PLANNED 6 <<'EOF'
+DEFERRED:**DV-1** The encoder, broken. Owner: GATES.
+EOF
+assert_eq "HARNESS-165 AC-3: one entry reads as 1 deferred verification, and the story runs end to end" \
+  "complete-story${T}Q-dv1 is an ordinary cycle: a contract to work from, 5 criteria, 1 deferred verification, $DV_TAIL|0" "$(nx Q-dv1)"
+assert_eq "HARNESS-165 AC-3: two entries are counted under either heading, one inside a comment is not" \
+  "complete-story${T}Q-dv2 is an ordinary cycle: a contract to work from, 2 criteria, 2 deferred verifications, $DV_TAIL|0" "$(nx Q-dv2)"
+assert_eq "HARNESS-165 AC-3: with 6 criteria too, the count is the reason, not the deferred verification" \
+  "advance-story${T}Q-dv6 has 6 acceptance criteria (6 or more). Size is the crudest signal here, but a cycle this wide is worth seeing between phases.|0" "$(nx Q-dv6)"
+
+# The lines that must not change (Contract C-0), in one assertion over every
+# call: they passed on arrival, and one mutation of one line earned them.
+# Q-wait1 is DONE and Q-wait2 at GREEN, each with an unmet dependency; the
+# dependency is asked first. Q-note's section holds only a comment with a DV
+# entry in it; Q-nophase's `phase:` is empty.
+story_with Q-wait1 feature DONE 2 <<'EOF'
+DEPENDS:Q-red, Q-nofile
+EOF
+story_with Q-wait2 feature GREEN 2 <<'EOF'
+DEPENDS:Q-red
+EOF
+story_with Q-done feature DONE 2 </dev/null
+story_with Q-boot bootstrap PLANNED 6 <<'EOF'
+DEFERRED:**DV-1** The encoder, broken. Owner: GATES.
+EOF
+story_with Q-six feature PLANNED 6 </dev/null
+story_with Q-plain chore PLANNED 1 </dev/null
+story_with Q-note feature PLANNED 5 <<'EOF'
+DEFERRED:<!-- Which control, and which phase runs it.
+DEFERRED:**DV-1** An example. -->
+EOF
+story_with Q-nophase feature "" 2 </dev/null
+assert_eq "HARNESS-165 AC-2, AC-3: blocked, DONE, bootstrap, many-criteria and ordinary stories get the lines they always had" \
+"blocked${T}Q-wait1 is blocked: depends_on is not DONE — Q-red Q-nofile(missing). Finish it first, or drop the dependency.|0
+blocked${T}Q-wait2 is blocked: depends_on is not DONE — Q-red. Finish it first, or drop the dependency.|0
+none${T}Q-done is DONE. Nothing to drive; start the next story.|0
+advance-story${T}Q-boot is a bootstrap story: SCAFFOLD writes source, tests and config with no failing test in front of any of it. Drive it a phase at a time.|0
+advance-story${T}Q-six has 6 acceptance criteria (6 or more). Size is the crudest signal here, but a cycle this wide is worth seeing between phases.|0
+complete-story${T}Q-plain is an ordinary cycle: a contract to work from, 1 criteria, nothing deferred, no dependency waiting. Run it end to end.|0
+complete-story${T}Q-note is an ordinary cycle: a contract to work from, 5 criteria, nothing deferred, no dependency waiting. Run it end to end.|0
+complete-story${T}Q-nophase is an ordinary cycle: a contract to work from, 2 criteria, nothing deferred, no dependency waiting. Run it end to end.|0" \
+  "$(for q in wait1 wait2 done boot six plain note nophase; do printf '%s\n' "$(nx "Q-$q")"; done)"
+rm -f "$FIX"/docs/backlog/stories/Q-*.md
 
 # ---------------------------------------------------------------------------
 describe "the plan is written into the story, not left to be looked up"
@@ -2416,7 +2544,8 @@ describe "after: closing a story names what to run next, and what can run alongs
 
 # WHY. Every closing report used to be reconstructed by hand from five commands
 # - `next`, `waves`, `conflicts --pairs`, the epic rule in advance-story.md and
-# the worktree recipe in CLAUDE.md - and came out different every time. `after`
+# the worktree recipe now in .claude/skills/parallel-stories/SKILL.md - and
+# came out different every time. `after`
 # is the whole answer in one report, and `phase.sh set <id> DONE` prints it.
 #
 # LAST IN THE FILE, like the blocks above it: every fixture starts from `fresh`.
@@ -2464,7 +2593,7 @@ LST='             '   # 13 spaces: a listed command or worktree line
 #   C  PLANNED,  epic E1, touches src/c.ts          -> Next, /complete-story
 #   D  RED,      touches src/d.ts, src/d2.ts        -> In flight; a member
 #   E  PLANNED,  touches src/e.ts, src/a.ts, Deferred verification
-#                -> Alongside, with ITS OWN command /advance-story; src/a.ts
+#                -> Alongside, with /complete-story; src/a.ts
 #                   is A's, and A is DONE, so DONE stories are not members
 #   F  PLANNED,  touches src/c.ts                   -> shares with Next (C)
 #   G  PLANNED,  touches src/e.ts                   -> shares with E, a story
@@ -2523,7 +2652,7 @@ AFTER_A_BODY="Next:      /complete-story C
 ${IND}$C_REASON
 
 Alongside: can start now, in parallel with C - no two of these, and no story in flight, declare a shared path:
-${LST}/advance-story E
+${LST}/complete-story E
 ${LST}/complete-story J
 ${IND}To run them together, give each its own worktree (one worktree, one story):
 ${LST}git worktree add ../$REPO_BASE-E -b story/E-fixture
@@ -2534,13 +2663,29 @@ ${IND}G shares src/e.ts with E
 ${IND}H shares src/d.ts src/d2.ts with D
 ${IND}I declares no paths, so it cannot be judged - UNKNOWN is not clear
 
-In flight: D (RED)  /advance-story D
+In flight: D (RED)  /complete-story D
 
 Blocked:   B  depends_on C (PLANNED), Z (missing)"
+# HARNESS-152. When the id given names a story file and a story is startable,
+# the Next block gains a third line: start the next story in a new session.
+# AFTER_A_BODY stays as it was, because the no-id and no-such-story calls below
+# compare against it and must stay without the line (AC-2); the after A call
+# compares against AFTER_A_CLOSED_BODY, which is AFTER_A_BODY with its first two
+# lines (the Next block) replaced by the three-line block.
+h152_line() { printf '%sStart it in a new session: this one re-sends what it read for %s on every turn. A recommendation; nothing checks it.' "$IND" "$1"; }
+H152_NEXT_A="Next:      /complete-story C
+${IND}$C_REASON
+$(h152_line A)"
+AFTER_A_CLOSED_BODY="$H152_NEXT_A
+${AFTER_A_BODY#*$'\n'*$'\n'}"
 assert_eq "AC-1..AC-4: after A prints exactly the Contract's report for this backlog" \
   "After A:
 
-$AFTER_A_BODY" "$a_out"
+$AFTER_A_CLOSED_BODY" "$a_out"
+assert_eq "HARNESS-152 AC-1: the Next block of after A is three lines, the new-session line last, before the blank line" \
+  "$H152_NEXT_A" "$(awk 'p && $0 == "" { exit } index($0, "Next:") == 1 { p = 1 } p { print }' <<<"$a_out")"
+assert_eq "HARNESS-152 AC-1: the new-session line occurs exactly once, as a whole line" "1|1" \
+  "$(aline "$(h152_line A)")|$(acount 'new session')"
 assert_eq "after exits 0 and writes nothing to stderr on an ordinary run" "0||1" \
   "$a_rc|$a_err|$(aline 'Next:      /complete-story C')"
 
@@ -2554,8 +2699,8 @@ assert_eq "AC-1 control: the blocked story B, first in backlog order, is not nam
   "0|0|1" "$(alabel 'Next:      /complete-story B')|$(alabel 'Next:      /advance-story B')|$(aline 'Next:      /complete-story C')"
 assert_eq "AC-1: there is exactly one Next line" "1" "$(alabel 'Next:')"
 
-assert_eq "AC-2: a disjoint startable story is listed under Alongside with its own command (advance-story, from its Deferred verification)" \
-  "1" "$(aline "${LST}/advance-story E")"
+assert_eq "AC-2: a disjoint startable story is listed under Alongside with its command (complete-story, its Deferred verification notwithstanding)" \
+  "1" "$(aline "${LST}/complete-story E")"
 assert_eq "AC-2: a second disjoint story is listed too, its paths read from a Contract **Writes:** line" \
   "1" "$(aline "${LST}/complete-story J")"
 assert_eq "AC-2: each listed story gets one git worktree add line, on its frontmatter branch" \
@@ -2565,7 +2710,7 @@ assert_eq "AC-2: and one worktree line per listed story, no more" \
 assert_eq "AC-2: the report says to run each command from inside its worktree" \
   "1" "$(aline "${IND}then run its command from inside that worktree.")"
 assert_eq "AC-2: a story whose only overlap is with a DONE story is listed (DONE is not a member)" \
-  "1|0" "$(aline "${LST}/advance-story E")|$(acount 'shares src/a[.]ts')"
+  "1|0" "$(aline "${LST}/complete-story E")|$(acount 'shares src/a[.]ts')"
 assert_eq "AC-2: a story whose only overlap is with a BLOCKED story is listed (blocked is not a member)" \
   "1|0|1" "$(aline "${LST}/complete-story J")|$(acount 'shares src/j[.]ts')|$(aline 'Blocked:   B  depends_on C (PLANNED), Z (missing)')"
 
@@ -2581,24 +2726,33 @@ assert_eq "AC-2 control: a story declaring no paths is not listed, and is named 
 assert_eq "AC-2 control: no worktree line for any story left out, while the listed ones have theirs" "0|0|0|0|2" \
   "$(acount "$REPO_BASE-F ")|$(acount "$REPO_BASE-G ")|$(acount "$REPO_BASE-H ")|$(acount "$REPO_BASE-I ")|$(acount 'git worktree add')"
 
-assert_eq "AC-4: an in-flight story is named with its phase and /advance-story" \
-  "1" "$(aline 'In flight: D (RED)  /advance-story D')"
+assert_eq "AC-4: an in-flight story is named with its phase and /complete-story" \
+  "1" "$(aline 'In flight: D (RED)  /complete-story D')"
 assert_eq "AC-4: a blocked story is named with every dependency that is not DONE, missing ones as missing" \
   "1" "$(aline 'Blocked:   B  depends_on C (PLANNED), Z (missing)')"
 assert_eq "AC-4: the in-flight story is offered neither as Next nor Alongside" "0|0|1" \
-  "$(alabel 'Next:      /advance-story D')|$(aline "${LST}/advance-story D")|$(aline 'In flight: D (RED)  /advance-story D')"
+  "$(alabel 'Next:      /complete-story D')|$(aline "${LST}/complete-story D")|$(aline 'In flight: D (RED)  /complete-story D')"
 
 assert_eq "AC-5 control: closing A, whose epic E1 still holds C (PLANNED), recommends no audit" \
   "0|0|1" "$(alabel 'Epic:')|$(acount 'audit-mutations')|$(aline 'Next:      /complete-story C')"
 
 # Without a closed id, or with one that names no story: the same report minus
 # the header (and the epic check), still exit 0.
+# HARNESS-152 first: `after D` (D is in flight, at RED) names D in the line, not
+# A and not the Next story C - the closed id is the argument, in any phase.
+after_run D
+assert_eq "HARNESS-152 AC-1: the new-session line names the id given (D, at RED), exit 0, empty stderr" "1|1|0|1|0|" \
+  "$(aline 'After D:')|$(aline "$(h152_line D)")|$(aline "$(h152_line A)")|$(acount 'new session')|$a_rc|$a_err"
 after_run
 assert_eq "after with no id prints the same report without the header, exit 0" \
   "$AFTER_A_BODY|0" "$a_out|$a_rc"
+assert_eq "HARNESS-152 AC-2: no id, no new-session line, exit 0, empty stderr" "0|1|0|" \
+  "$(acount 'new session')|$(aline 'Next:      /complete-story C')|$a_rc|$a_err"
 after_run NOPE
 assert_eq "after with an id that names no story prints the report without a header, exit 0" \
   "$AFTER_A_BODY|0" "$a_out|$a_rc"
+assert_eq "HARNESS-152 AC-2: an id that names no story, no new-session line, exit 0, empty stderr" "0|1|0|" \
+  "$(acount 'new session')|$(aline 'Next:      /complete-story C')|$a_rc|$a_err"
 
 # --- AC-3: nothing can join -------------------------------------------------
 #
@@ -2661,7 +2815,7 @@ after_run
 assert_eq "AC-2: an in-flight story with no paths means nothing is listed alongside, and it is named" \
   "1|0|0" "$(aline 'Alongside: nothing - R declares no paths, so nothing can be judged against it.')|$(alabel "${LST}/")|$(acount 'git worktree add')"
 assert_eq "AC-4: several in-flight stories are one line each, continuation lines indented 11" \
-  "1|1" "$(aline 'In flight: R (RED)  /advance-story R')|$(aline "${IND}U (REVIEW)  /advance-story U")"
+  "1|1" "$(aline 'In flight: R (RED)  /complete-story R')|$(aline "${IND}U (REVIEW)  /advance-story U")"
 assert_eq "AC-1: in-flight stories earlier in backlog order are never Next" \
   "1|1" "$(aline 'Next:      /complete-story S')|$(alabel 'Next:')"
 
@@ -2704,6 +2858,8 @@ ${IND}Add work with /plan-story.
 Blocked:   V  depends_on W9 (missing)
 
 Epic:      E1 has no open story left - /audit-mutations E1 is recommended; nothing runs it automatically." "$a_out"
+assert_eq "HARNESS-152 AC-2: nothing startable, no new-session line, exit 0, empty stderr" "0|1|1|0|" \
+  "$(acount 'new session')|$(aline 'After X1:')|$(aline 'Next:      no new story is startable.')|$a_rc|$a_err"
 assert_eq "AC-5: with nothing startable, after still exits 0" "0|1" "$a_rc|$(aline 'Next:      no new story is startable.')"
 assert_eq "AC-5: the Epic line names E1, not E10, whose open story V is not in E1" \
   "1" "$(aline 'Epic:      E1 has no open story left - /audit-mutations E1 is recommended; nothing runs it automatically.')"
@@ -2723,9 +2879,43 @@ EPIC:E1
 EOF
 after_run X1
 assert_eq "AC-5 control: with another story in E1 not DONE (W, GREEN), no audit is recommended" \
-  "0|0|1" "$(alabel 'Epic:')|$(acount 'audit-mutations')|$(aline 'In flight: W (GREEN)  /advance-story W')"
+  "0|0|1" "$(alabel 'Epic:')|$(acount 'audit-mutations')|$(aline 'In flight: W (GREEN)  /complete-story W')"
 assert_eq "AC-5: with nothing startable but a story in flight, Next says none is startable and does not send you to /plan-story" \
   "1|0" "$(aline 'Next:      no new story is startable.')|$(acount 'plan-story')"
+
+# HARNESS-165 AC-5. Each story in flight is given the command `next` gives it:
+# W is run on, Y is at REVIEW, Z has 6 criteria. K2, alongside, has 6 as well,
+# so /advance-story under Alongside is its own command and not a constant.
+fresh
+story_with K1 feature PLANNED 1 <<'EOF'
+TOUCHES:src/k1.ts
+EOF
+story_with K2 feature PLANNED 6 <<'EOF'
+TOUCHES:src/k2.ts
+EOF
+story_with W feature GREEN 1 <<'EOF'
+TOUCHES:src/w.ts
+EOF
+story_with Y feature REVIEW 1 <<'EOF'
+TOUCHES:src/y.ts
+EOF
+story_with Z feature GREEN 6 <<'EOF'
+TOUCHES:src/z.ts
+EOF
+after_run
+assert_eq "HARNESS-165 AC-5: after gives each story in flight, and each one alongside, the command plan.sh next gives it" \
+  "Next:      /complete-story K1
+${IND}$(reason_of K1)
+
+Alongside: can start now, in parallel with K1 - no two of these, and no story in flight, declare a shared path:
+${LST}/advance-story K2
+${IND}To run them together, give each its own worktree (one worktree, one story):
+${LST}git worktree add ../$REPO_BASE-K2 -b story/K2-fixture
+${IND}then run its command from inside that worktree.
+
+In flight: W (GREEN)  /complete-story W
+${IND}Y (REVIEW)  /advance-story Y
+${IND}Z (GREEN)  /advance-story Z" "$a_out"
 
 # CONTROL: an empty epic. Every story is DONE and has `epic:` empty, so an
 # implementation that skipped the non-empty check would print an Epic line for
@@ -2759,5 +2949,124 @@ ${IND}Add work with /plan-story.|0" "$a_out|$a_rc"
 help_out="$( cd "$FIX" && bash scripts/plan.sh --help 2>&1 )"
 assert_eq "plan.sh --help lists the after subcommand" "1" \
   "$(grep -cE '^  bash scripts/plan\.sh after( |$)' <<<"$help_out")"
+
+# ---------------------------------------------------------------------------
+# HARNESS-185. An `unenforced` row fires when every path a story writes is one the
+# lock does not freeze, and paths.conf says which those are. With its rules gone
+# every path is `source`, so RED was planned on the wrong model with no word why.
+# plan.sh now refuses to plan models by a damaged file; `next` never asks.
+#
+# EACH HALF DECIDES ALONE ONCE: `notest` still holds the docs rule, `nomanifest`
+# every `test` rule. With those two the plan was right today and is refused all
+# the same: one definition of damaged for every reader.
+#
+# The files are made from this repository's own by what its lines say, never by
+# number. `moved` is its file in the older layout: the `manifest` rules directly
+# below the last `test` rule, the docs rule last. A project that takes this suite
+# may hold them in either order, and in this order the cut before `manifest`
+# leaves every `test` rule standing.
+H185_WHY='.claude/harness/paths.conf is missing, empty, cut short or unreadable: it must hold a `test` rule and the rule `docs | **/*.md`'
+H185_F="$FIX/.git/h185"   # goes with the fixture, and git does not look there
+h185_make() {
+  mkdir -p "$H185_F" && (
+    cd "$H185_F" || exit 1
+    tr -d '\r' < "$REPO_ROOT/.claude/harness/paths.conf" > whole
+    awk '{ k = $0; gsub(/[ \t]/, "", k) }
+      k == "docs|**/*.md" { next }
+      /^[ \t]*manifest[ \t]*\|/ { m = m $0 "\n"; next }
+      { l[++n] = $0 } /^[ \t]*test[ \t]*\|/ { t = n }
+      END { for (i = 1; i <= n; i++) { print l[i]; if (i == t) printf "%s", m }
+            print "docs | **/*.md" }' whole > moved
+    : > zero
+    awk '!/^[ \t]*test[ \t]*\|/' moved > notest
+    awk '/^[ \t]*manifest[ \t]*\|/ { exit } { print }' moved > nomanifest
+  )
+}
+# h185_facts <name>...   How many of `moved`'s rules each file still holds, by a
+# parser of the test's own.
+h185_facts() {
+  local n
+  for n in "$@"; do
+    printf '%s: %s\n' "$n" "$(LC_ALL=C awk -F'|' '
+      function w(k) { return (!c[k] ? "no " : c[k] == a[k] ? "every " : "some ") k }
+      FNR == 1 { part++ }
+      /^[ \t]*(#|$)/ || NF < 2 { next }
+      { k = $1; g = $2; gsub(/[ \t]/, "", k); gsub(/[ \t]/, "", g) }
+      part == 1 { a[k]++; next }
+      { c[k]++; if (k == "docs" && g == "**/*.md") d = 1 }
+      END { printf "%s, %s, docs rule %s", w("test"), w("manifest"), (d ? "there" : "gone") }' \
+      "$H185_F/moved" "$H185_F/$n")"
+  done
+}
+# h185_put <name, or missing> <root>   Puts that file in place as <root>'s
+# paths.conf, and says so loudly if it could not.
+h185_put() {
+  local to="$2/.claude/harness/paths.conf"
+  rm -f "$to"
+  if [ "$1" = missing ]; then [ ! -e "$to" ]
+  else cp "$H185_F/$1" "$to" && cmp -s "$H185_F/$1" "$to"; fi \
+    || _bad "HARNESS-185 premise: the $1 paths.conf is in place" "it is not, at $to"
+}
+H185_FACTS='zero: no test, no manifest, docs rule gone
+notest: no test, every manifest, docs rule there
+nomanifest: every test, no manifest, docs rule gone'
+h185_make
+fresh
+story_with H185 feature PLANNED 2 <<'EOF_STORY'
+CONTRACT:**Writes:** `scripts/plan.sh`, `docs/notes.md`
+EOF_STORY
+H185_S="$FIX/docs/backlog/stories/H185.md"
+cp "$H185_S" "$H185_F/story"
+# h185_run <file, or missing> [plan args...]   From the story as made. $rc, stdout
+# and stderr in the files out and err, and whether the story changed in $h185_st.
+h185_run() {
+  h185_put "$1" "$FIX"; shift
+  cp "$H185_F/story" "$H185_S"
+  ( cd "$FIX" && bash scripts/plan.sh "$@" ) > "$H185_F/out" 2> "$H185_F/err" < /dev/null
+  rc=$?
+  if cmp -s "$H185_F/story" "$H185_S"; then h185_st="story as before"; else h185_st="story changed"; fi
+}
+
+describe "HARNESS-185 premise: the made files, and a story the unenforced row fires for"
+
+assert_eq "HARNESS-185 premise: the damaged files, each short of the docs rule or of every test rule" \
+  "$H185_FACTS" "$(h185_facts zero notest nomanifest)"
+h185_run moved models H185
+assert_eq "HARNESS-185 premise: with a whole paths.conf RED is on the model of its unenforced row" \
+  "exit 0
+RED	test-developer	opus	the lock freezes none of the paths this story names, so the contract is the only enforcement there is" \
+  "exit $rc
+$(awk -F'\t' '$1 == "RED"' "$H185_F/out")"
+
+describe "HARNESS-185 AC-4: with a damaged paths.conf plan.sh refuses to plan models, and says why"
+
+while IFS='|' read -r _n _what; do
+  for _cmd in "models H185" "H185" "write H185"; do
+    h185_run "$_n" $_cmd
+    assert_eq "HARNESS-185 AC-4: $_what, plan.sh $_cmd: exit 2, the story file unchanged, and nothing on stdout" \
+      "exit 2, story as before
+<end>" "exit $rc, $h185_st
+$(cat "$H185_F/out"; printf '<end>')"
+    assert_eq "HARNESS-185 AC-4: $_what, plan.sh $_cmd: stderr, whole" "plan: cannot plan the models: $H185_WHY
+<end>" "$(cat "$H185_F/err"; printf '<end>')"
+  done
+done <<'EOF_KINDS'
+missing|the file missing
+zero|zero bytes
+notest|without its test rules
+nomanifest|cut before the first manifest rule
+EOF_KINDS
+
+h185_run moved next H185
+cp "$H185_F/out" "$H185_F/out.whole"; cp "$H185_F/err" "$H185_F/err.whole"; h185_rc=$rc
+assert_eq "HARNESS-185 premise: with a whole paths.conf next names a command and exits 0" \
+  "exit 0, complete-story" "exit $rc, $(cut -f1 "$H185_F/out")"
+h185_run zero next H185
+assert_eq "HARNESS-185 AC-4: zero bytes, plan.sh next: exit and stdout as with a whole file" \
+  "exit $h185_rc
+$(cat "$H185_F/out.whole"; printf '<end>')" "exit $rc
+$(cat "$H185_F/out"; printf '<end>')"
+assert_eq "HARNESS-185 AC-4: zero bytes, plan.sh next: stderr as with a whole file" \
+  "$(cat "$H185_F/err.whole"; printf '<end>')" "$(cat "$H185_F/err"; printf '<end>')"
 
 summary "plan"

@@ -19,6 +19,10 @@
 # block, a marker missing, repeated or out of order - it prints
 # `procedure: printing every block: <reason>` and then the whole file. It
 # never prints fewer blocks than the whole when it cannot be sure which.
+# Before any of that, a trailing run of `,` `.` `;` `:` is removed from the id
+# (HARNESS-170), unless the id as typed is valid and has a story file; when
+# nothing would be left the id stays as typed. Every case after it judges, and
+# fills `$1` with, the id that is left.
 #
 # Exit: 0 printed; 1 no procedure file; 2 usage (an unknown part or option, or
 # `all` combined with another part). Reads only; writes nothing.
@@ -38,8 +42,9 @@ usage() {
 }
 
 # Arguments. A first argument of `--parts` means no id was given: that is what
-# `bash scripts/procedure.sh $1 --parts ...` becomes when `$1` expands to
-# nothing, and it must print everything rather than a usage error.
+# `bash scripts/procedure.sh $ARGUMENTS[0] --parts ...` becomes when
+# `$ARGUMENTS[0]` expands to nothing, and it must print everything rather
+# than a usage error.
 id=""
 if [ "$#" -gt 0 ] && [ "$1" != "--parts" ]; then id="$1"; shift; fi
 list=""
@@ -49,6 +54,13 @@ while [ "$#" -gt 0 ]; do
     *) usage ;;
   esac
 done
+
+# An id typed with sentence punctuation after it (HARNESS-170).
+if [ -n "$id" ] && ! { valid_story_id "$id" && [ -f "$ROOT/docs/backlog/stories/$id.md" ]; }; then
+  bare="$id"
+  while :; do case "$bare" in *[,.\;:]) bare="${bare%?}" ;; *) break ;; esac; done
+  [ -z "$bare" ] || id="$bare"
+fi
 
 # 1. Every name in the list is known; `all` stands alone.
 if [ -n "$list" ]; then

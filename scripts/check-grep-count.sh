@@ -67,7 +67,7 @@
 # What they must not do is keep two copies of the shared part. `masked_lines`
 # and `harness_shell_files` live in .claude/hooks/lib.sh and both guards call
 # them, so the two cannot drift about what a file's text is or what the
-# population is - which is the failure rules.md names, and which this pair would
+# population is - which is the failure .claude/agents/test-developer.md names, and which this pair would
 # have walked straight into.
 #
 # SCOPE, QUOTING AND HEREDOCS. Identical to check-sigpipe.sh and for the same
@@ -80,6 +80,14 @@
 # non-empty reason. A bare marker does not suppress - a hatch that does not make
 # somebody write down why is a hatch nobody reviews. Read from the RAW file: the
 # masker masks the spaces inside a comment body.
+#
+# EXIT STATUS. 0 no finding, 1 a finding, 2 could not judge (HARNESS-184): the
+# reason on stderr and no census line. Two checks, because a damaged paths.conf
+# can leave a partial scan, and a whole one without `harness` rules leaves none.
+# With no argument this script is itself in the population, so 0 files is never
+# a clean tree; with one it can be, for a folder that holds no harness script.
+# It is then also the answer for a mistyped folder or a tree git cannot list:
+# with an argument, read the census line.
 
 set -uo pipefail
 
@@ -88,7 +96,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # masked_lines, harness_shell_files. CLAUDE_PROJECT_DIR is what lib.sh resolves
 # against; check-boundaries.sh and check-sigpipe.sh set it the same way.
 export CLAUDE_PROJECT_DIR="$ROOT"
-. "$ROOT/.claude/hooks/lib.sh"
+cannot() { printf 'check-grep-count: cannot judge: %s\n' "$1" >&2; exit 2; }
+. "$ROOT/.claude/hooks/lib.sh" || cannot 'cannot load .claude/hooks/lib.sh'
 
 NL='
 '
@@ -315,11 +324,15 @@ analyze() { # <abs path>   The report for one file, on stdout.
 }
 
 # --- enumerate, through classify.sh --------------------------------------------
+rules_whole "$HARNESS_DIR/paths.conf" \
+  || cannot '.claude/harness/paths.conf is missing, empty, cut short or unreadable: it must hold a `test` rule and the rule `docs | **/*.md`'
 FILES=()
 while IFS= read -r p; do
   [ -n "$p" ] || continue
   FILES+=("$p")
 done <<< "$(harness_shell_files "$@")"
+[ "$#" -gt 0 ] || [ "${#FILES[@]}" -gt 0 ] \
+  || cannot 'no harness shell file found, not even this script: look at the `harness` rules in .claude/harness/paths.conf, and at whether git can list this tree'
 
 # --- report --------------------------------------------------------------------
 findings=0

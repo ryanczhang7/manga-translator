@@ -636,4 +636,123 @@ usage_case "AC-5 check with a stray argument" push check extra
 usage_case "AC-5 record with a stray argument" pull_request record extra
 usage_case "AC-5 no subcommand at all" pull_request
 
+# ---------------------------------------------------------------------------
+# HARNESS-183. The script asked only whether paths.conf can be read. With its
+# `manifest` rules gone a manifest change was `source`, and the push run that
+# refills the dependency cache was skipped. A damaged file - no `test` rule, or
+# not the rule `docs | **/*.md` - is a reason for full, as a missing one is.
+#
+# The commits are the ones above, and the stub calls each proven. The damage goes
+# into a copy of the repository, beside the commit: the script reads the file on
+# disk. The answers are the story's C-3, whole.
+#
+# Each half of the check decides alone once. Without its `test` rules the file
+# still holds the docs rule; cut inside the last rule it still holds every `test`
+# rule. Both files still classify package.json, so only the reason tells there.
+H183_PC=".claude/harness/paths.conf"
+H183_LAST='docs | **/*.md'
+H183_F="$W/h183"; mkdir -p "$H183_F"
+H183_D="$W/h183-repo"; cp -r "$R" "$H183_D"
+git -C "$H183_D" config core.autocrlf false
+H183_ROOT="$(cd "$H183_D" && pwd)"
+
+# The files, made from the fixture's own copy by what its lines say, never by
+# number. A project that takes this suite may hold the rule higher up; `shipped`
+# is then its file with the rule moved last. UTF-16 is what `>` writes in Windows
+# PowerShell 5.1: a mark, then a NUL after each byte.
+(
+  cd "$H183_F" || exit 1
+  tr -d '\r' < "$H183_D/$H183_PC" > shipped
+  if [ "$(awk '!/^[ \t]*(#|$)/ { l = $0 } END { print l }' shipped)" != "$H183_LAST" ]; then
+    { grep -vxF "$H183_LAST" shipped; printf '%s\n' "$H183_LAST"; } > moved; mv moved shipped
+  fi
+  : > zero
+  awk '/^[ \t]*manifest[ \t]*\|/ { exit } { print }' shipped > beforemanifest
+  printf "$(od -An -v -tu1 shipped | awk 'BEGIN { printf "\\377\\376" }
+    { for (i = 1; i <= NF; i++) printf "\\%03o\\000", $i }')" > utf16
+  awk '!/^[ \t]*test[ \t]*\|/' shipped > notest
+  _t="$(awk '{ l[NR] = $0 } !/^[ \t]*(#|$)/ { n = NR } END { for (i = 1; i <= n; i++) print l[i] }' shipped)"
+  printf '%s' "${_t%?}" > insidelast
+  crlf_copy shipped crlf
+  awk -v r="$H183_LAST" '$0 == r { next } /^[ \t]*test[ \t]*\|/ && !d { print r; d = 1 } { print }' shipped > above
+)
+# h183_facts <name>   What that file holds beside the shipped one, read by a
+# parser of the test's own: which of its rules, where the docs rule stands, and
+# what its bytes and its end are like. Of the file cut before its first `manifest`
+# rule it says only that a `test` rule is left: a project may hold more below it.
+h183_facts() {
+  local f="$H183_F/$1"
+  printf '%s: %s' "$1" "$(LC_ALL=C awk -F'|' -v n="$1" '
+    function w(k) { return (!c[k] ? "no " : k == "test" && n == "beforemanifest" ? "at least one " : c[k] == a[k] ? "all " : "some ") k }
+    FNR == 1 { part++ }
+    { sub(/\r$/, "") } /^[ \t]*(#|$)/ || NF < 2 { next }
+    { k = $1; g = $2; gsub(/[ \t]/, "", k); gsub(/[ \t]/, "", g); if (k !~ /^[a-z]+$/) next }
+    part == 1 { a[k]++; next }
+    { c[k]++; last = (k == "docs" && g == "**/*.md"); if (last) seen = 1 }
+    END { printf "%s, %s, docs rule %s", w("manifest"), w("test"), (!seen ? "gone" : last ? "last" : "not last") }' "$H183_F/shipped" "$f")"
+  [ "$(tr -d '\000' < "$f" | wc -c)" -eq "$(wc -c < "$f")" ] || printf ', NULs'
+  [ "$(tr -d '\r' < "$f" | wc -c)" -eq "$(wc -c < "$f")" ] || printf ', CRs'
+  case "$1" in
+    zero) printf ', %d bytes' "$(wc -c < "$f")" ;;
+    beforemanifest) printf ', cut at [%s]' "$(awk -v n="$(awk 'END { print NR }' "$f")" 'NR == n + 1 { sub(/[ \t]*\|.*/, ""); print }' "$H183_F/shipped")" ;;
+    insidelast) printf ', ends in [%s]' "$(awk '{ l = $0 } END { print l }' "$f")"
+      [ -z "$(tail -c 1 "$f")" ] || printf ' and no newline' ;;
+  esac
+  printf '\n'
+}
+# h183_pt <name> <commit> <head>   One check of that commit with that file on
+# disk. H183_READ gains a line when the file was another by the end of the run.
+H183_READ=""
+h183_pt() {
+  stub_proven "$2" "$(tree_of "$2")" "$3"
+  cp "$H183_F/$1" "$H183_D/$H183_PC"
+  pt "$H183_D" "$2" -- check
+  cmp -s "$H183_F/$1" "$H183_D/$H183_PC" || H183_READ="$H183_READ$1 "
+}
+
+describe "HARNESS-183 premise: what the damaged and the whole files hold"
+
+assert_eq "HARNESS-183 AC-2 premise: what each damaged file holds" "zero: no manifest, no test, docs rule gone, 0 bytes
+beforemanifest: no manifest, at least one test, docs rule gone, cut at [manifest]
+utf16: no manifest, no test, docs rule gone, NULs
+notest: all manifest, no test, docs rule last
+insidelast: all manifest, all test, docs rule gone, ends in [docs | **/*.m] and no newline" \
+  "$(for _n in zero beforemanifest utf16 notest insidelast; do h183_facts "$_n"; done)"
+assert_eq "HARNESS-183 AC-3 premise: what each whole file holds" "shipped: all manifest, all test, docs rule last
+crlf: all manifest, all test, docs rule last, CRs
+above: all manifest, all test, docs rule not last" \
+  "$(for _n in shipped crlf above; do h183_facts "$_n"; done)"
+
+describe "HARNESS-183 AC-2: with a damaged paths.conf the package.json merge is full, and says why"
+
+while IFS='|' read -r _n _what; do
+  h183_pt "$_n" "$M_PKG" "$H_PKG"
+  expect "HARNESS-183 AC-2: $_what" \
+    "$FULL cannot classify the changed paths: $H183_ROOT/$H183_PC is empty, cut short or unreadable: it must hold a \`test\` rule and the rule \`docs | **/*.md\`" \
+    "$FALSE" ""
+done <<'EOF_KINDS'
+zero|zero bytes
+beforemanifest|cut just before the first manifest rule
+utf16|as UTF-16
+notest|without its test rules
+insidelast|cut inside its last rule
+EOF_KINDS
+
+describe "HARNESS-183 AC-3 control: with a whole paths.conf the answers are the ordinary ones"
+
+while IFS='|' read -r _n _what; do
+  h183_pt "$_n" "$M_PKG" "$H_PKG"
+  expect "HARNESS-183 AC-3: $_what: the package.json merge is full, a manifest" \
+    "$FULL always-full path package.json: a manifest" "$FALSE" ""
+  h183_pt "$_n" "$M_A" "$H_A"
+  expect "HARNESS-183 AC-3: $_what: the source-only merge is proven" \
+    "proven-tree: proven $D tree $T_A, pull_request run $RUN_ID" "$TRUE" \
+    "$(L_PULLS "$M_A"; L_MARK "$T_A"; L_RUN "$RUN_ID")"
+done <<'EOF_KINDS'
+shipped|the shipped file
+crlf|the shipped file with CRLF endings
+above|with the docs rule standing above the test rules
+EOF_KINDS
+assert_eq "HARNESS-183 AC-2/AC-3 premise: in every run above the file on disk was the one the case names" "" "$H183_READ"
+
 summary "proven-tree"

@@ -23,7 +23,7 @@ in here is ever committed; only this file and `.gitkeep` are tracked.
 | `run.lock.<pid>` | `scripts/run-lock.sh` | `ln`, while it takes the lock | yes |
 | `run.queued` | `scripts/run-queue.sh`, while a run waits in the machine-wide queue | `scripts/run-status.sh` | yes |
 | `selftest.<pid>/*.out` | `scripts/selftest.sh`, with `SELFTEST_JOBS` above 1 | `scripts/selftest.sh`, to print each suite in order | yes |
-| `check-boundaries/*` | `scripts/check-boundaries.sh` | nothing; scratch for a `git show` result | yes |
+| `check-boundaries/*` | `scripts/check-boundaries.sh`, and `scripts/phase.sh set <id> DONE` | nothing; scratch for a `git show` result, and for the text of one deferred verification while it is judged | yes |
 | `proven-tree/proven-tree-*` | `scripts/proven-tree.sh record`, in a `pull_request` run | the workflow's upload step, which uploads it as the artifact of the same name | yes |
 
 ## The `Hand-editable` column is enforced
@@ -175,6 +175,15 @@ that queues. If the recorded pid has
 since been reused by a live process, the waiting run waits behind it: deleting
 the file by hand is the remedy, and the queued message names it.
 `HARNESS_RUN_QUEUE=off` switches the queue off; the harness's own suites set it.
+
+**Neither is the guard's stamp.** Beside the queue lock, in
+`guard-alive/<session id>` under the same directory, the phase guard
+(`.claude/hooks/phase-guard.sh`) leaves one empty file per Claude Code
+session and touches it on every call. `bash scripts/phase.sh set` and
+`bash scripts/doctor.sh` read its age to tell whether the guard ran in
+the session they were started from (HARNESS-163). It is hand-editable:
+yes. Deleting one is safe, and the next guarded call writes it again;
+they are never removed, and each is empty.
 
 `selftest.<pid>/` exists only during a run of `scripts/selftest.sh` with
 `SELFTEST_JOBS` of 2 or more over two or more suites: each suite's output goes

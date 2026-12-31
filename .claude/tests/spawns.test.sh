@@ -609,6 +609,80 @@ h129_bound "AC-4: Write src/main.ts" writesrc Write file_path 'src/main.ts' 4 sr
 h129_bound "AC-4: Write docs/x.md" writedocs Write file_path 'docs/x.md' 2 ""
 
 # ===========================================================================
+# HARNESS-163 AC-1. The guard leaves a stamp for the session on every run, and
+# it costs no process once the stamp's directory exists. Every input above has
+# no session id, so none of them reaches the write: by themselves those counts
+# would say nothing about it. Each path is therefore run again here with one,
+# `session_id` first as the client writes it.
+#
+# The numbers are not new: each is the one this suite already holds that path
+# to (0, 0, 10, 12, 4 and 2, above), and the run with the session id has to
+# spawn exactly as many as the same input without it. The stamp is in the same
+# answer as the count, so a guard that never reached the write cannot pass by
+# spending nothing on it. RED ON ARRIVAL: every line that names a stamp.
+describe "HARNESS-163 AC-1  the stamp costs no process"
+
+H163_Q="$WORK/h163-q"
+# h163_twin <label> <trace> <payload> <bound> <deny path | "">
+h163_twin() {
+  local tf="$WORK/h163-$2" base n said=within
+  spawn_trace_payload "$FIXG" "$3" "$tf-base"
+  base="$(spawn_count "$(spawn_tally "$tf-base")" TOTAL)"
+  rm -rf "$H163_Q"; mkdir -p "$H163_Q/guard-alive"
+  spawn_trace_payload "$FIXG" "{\"session_id\":\"h163-twin\",${3#\{}" "$tf" HARNESS_RUN_QUEUE_DIR="$H163_Q"
+  _t="$(spawn_tally "$tf")"
+  n="$(spawn_count "$_t" TOTAL)"
+  if [ -n "$5" ]; then
+    assert_contains "HARNESS-163 AC-1: $1, with a session id: denies $5" \
+      "path:     $5\\n  category:" "$(cat "$tf.out")"
+  else
+    assert_eq "HARNESS-163 AC-1: $1, with a session id: is allowed - prints nothing" "" "$(cat "$tf.out")"
+  fi
+  [ "$n" -le "$4" ] || said="over: $(tally_detail "$_t")"
+  assert_eq "HARNESS-163 AC-1: $1: with a session id it leaves a stamp, and spawns what it does without one, at most $4" \
+    "$base processes, within $4, a stamp" \
+    "$n processes, $said $4, $(if [ -f "$H163_Q/guard-alive/h163-twin" ]; then printf 'a stamp'; else printf 'no stamp'; fi)"
+}
+
+set_phase "$FIXG" ""
+h163_twin "Bash git status, no story active" idle "$(h128_payload Bash command 'git status')" 0 ""
+set_phase "$FIXG" RED
+h163_twin "Bash git status, story active (the fast path)" fast "$(h128_payload Bash command 'git status')" 0 ""
+h163_twin "Bash echo hi > docs/x.md (parsed, allowed)" docsredir "$(h128_payload Bash command 'echo hi > docs/x.md')" 10 ""
+h163_twin "Bash echo hi > src/main.ts (parsed, denied)" srcredir "$(h128_payload Bash command 'echo hi > src/main.ts')" 12 src/main.ts
+h163_twin "Write src/main.ts" writesrc "$(h128_payload Write file_path 'src/main.ts')" 4 src/main.ts
+h163_twin "Write docs/x.md" writedocs "$(h128_payload Write file_path 'docs/x.md')" 2 ""
+
+# The first call of a machine's first session: the directory is made, once.
+rm -rf "$H163_Q"
+_p="$(h128_payload Bash command 'git status')"
+spawn_trace_payload "$FIXG" "{\"session_id\":\"h163-first\",${_p#\{}" "$WORK/h163-first" HARNESS_RUN_QUEUE_DIR="$H163_Q"
+assert_eq "HARNESS-163 AC-1: with no guard-alive directory yet, git status costs one mkdir and nothing else" \
+  "1 mkdir, 1 in all, a stamp" \
+  "$(_t="$(spawn_tally "$WORK/h163-first")"; printf '%s mkdir, %s in all, ' "$(spawn_count "$_t" mkdir)" "$(spawn_count "$_t" TOTAL)")$(if [ -f "$H163_Q/guard-alive/h163-first" ]; then printf 'a stamp'; else printf 'no stamp'; fi)"
+
+# ===========================================================================
+# HARNESS-174 AC-8. A command that holds a `cd` is judged piece by piece. The
+# bounds are the criterion's own (settled, not tuned here): what each command
+# cost before the story plus 3 for one more scan of the command, and for the
+# two rows whose writes are in two directories, and are parsed twice, the 26
+# that is the most this suite allows any call. h129_bound's classify assertion
+# is the control: a guard that judged nothing cannot pass by spending nothing.
+describe "HARNESS-174 AC-8  a command that changes directory costs a bounded number of processes"
+
+set_phase "$FIXG" RED
+h129_bound "HARNESS-174 AC-8: cd src && echo x > main.ts" h174-redir Bash command \
+  'cd src && echo x > main.ts' 16 src/main.ts
+h129_bound "HARNESS-174 AC-8: cd src && cd ../docs && cd ../src && rm main.ts" h174-walk Bash command \
+  'cd src && cd ../docs && cd ../src && rm main.ts' 18 src/main.ts
+h129_bound "HARNESS-174 AC-8: rm src/main.ts; cd docs" h174-before Bash command \
+  'rm src/main.ts; cd docs' 16 src/main.ts
+h129_bound "HARNESS-174 AC-8: ( cd docs && echo a > notes.md ); rm src/main.ts" h174-sub Bash command \
+  '( cd docs && echo a > notes.md ); rm src/main.ts' 26 src/main.ts
+h129_bound "HARNESS-174 AC-8: cd docs && echo a > notes.md; cd ../src && touch new.ts" h174-two Bash command \
+  'cd docs && echo a > notes.md; cd ../src && touch new.ts' 26 src/new.ts
+
+# ===========================================================================
 describe "HARNESS-129 AC-7  to_rel leaves the shell as it found it"
 
 # In-process, in THIS shell, with lib.sh as sourced above (against $FIX). Every

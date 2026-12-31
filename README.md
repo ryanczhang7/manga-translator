@@ -188,6 +188,34 @@ only place they part. When no story is active the
 lock is off entirely: it protects a cycle in flight, it is not a general
 permission system.
 
+**When the guard cannot run.** The lock is a hook, and a hook that cannot
+start, times out or crashes used to let the call go ahead. `.claude/settings.json`
+gives the guard `"onFailure": "block"`, so Claude Code refuses the call
+instead, and the guard itself refuses when it cannot load its library or
+its path rules. This holds with no story active too: a guard that cannot
+run cannot tell whether one is.
+
+- `timed out; blocking because onFailure is "block"` on one call: the guard
+  took more than 15 seconds, usually on a busy machine. Run the call again.
+  If the same call times out again, treat it as the next case.
+- `failed; blocking because onFailure is "block"` on every Write, Edit and
+  Bash call: the guard cannot start. Nothing inside the session can repair
+  it, because the repair is itself a refused call. From your own terminal,
+  `bash scripts/doctor.sh` names a missing or broken hook file; then
+  restart Claude Code. If doctor reports nothing missing or broken, the
+  folder the session started in may be gone (a removed worktree), and
+  restarting Claude Code from a folder that exists is the repair. If it
+  goes on, put `"disableAllHooks": true` in `.claude/settings.local.json`
+  by hand, repair, and take the line out again. While it is there the
+  phase lock is off.
+- `phase-guard: could not load ...`: the message names the file, in the tree
+  it belongs to. Restore that file; the rest is the same. A `paths.conf` that
+  is there but empty or cut short is refused with the same words, for writes
+  only and only while a story is active;
+  `git checkout HEAD -- .claude/harness/paths.conf` puts the committed copy
+  back. If the damaged copy was itself committed, name the last good commit
+  in place of `HEAD`.
+
 The lock has its own regression suite, since it is the mechanism everything
 else rests on, and so do the gate machinery and the stack profiles - the
 profile suite asserts that every shipped profile obeys the rules

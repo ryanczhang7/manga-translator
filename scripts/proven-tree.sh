@@ -25,7 +25,8 @@
 #            1. the event is push; GITHUB_REPOSITORY, GITHUB_SHA and
 #               GITHUB_WORKFLOW_REF are set; HEAD is GITHUB_SHA; GITHUB_OUTPUT
 #               is writable (checked without creating anything);
-#            2. HEAD^1 resolves, and no path changed against it is always-full:
+#            2. HEAD^1 resolves, and `paths.conf` is whole (`rules_whole`, lib.sh),
+#               and no path changed against it is always-full:
 #               under .github/, a `manifest` by paths.conf, a toolchain file,
 #               or a match for a pattern in PROVEN_TREE_FULL_ON (C-4). For a
 #               rebase merge HEAD^1 is the previous landed commit, so this reads
@@ -136,6 +137,8 @@ LIB="$SELF_ROOT/.claude/hooks/lib.sh"
 declare -F classify_stdin >/dev/null || full "$LIB defines no classify_stdin"
 RULES="${HARNESS_DIR:-$SELF_ROOT/.claude/harness}/paths.conf"
 [ -r "$RULES" ] || full "cannot classify the changed paths: no $RULES"
+rules_whole "$RULES" \
+  || full "cannot classify the changed paths: $RULES is empty, cut short or unreadable: it must hold a \`test\` rule and the rule \`docs | **/*.md\`"
 
 # -z: no name is C-quoted. The `tr` sits inside the substitution so that
 # pipefail carries git's failure to the reason.

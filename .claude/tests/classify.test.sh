@@ -435,4 +435,165 @@ awk -v n="$h144_lastno" 'NR == n { print "test | e2e/**" } { print }' "$h144_f" 
 h144_out="$( cd "$H144" && bash scripts/classify.sh e2e/c.md e2e/c.json 2>&1 )"
 assert_eq "HARNESS-144 AC-2(b): a project rule directly above the last rule decides e2e/c.md (test/test, md/json)" \
   "test/test" "$(h144_line e2e/c.md | cut -f1)/$(h144_line e2e/c.json | cut -f1)"
+
+# ---------------------------------------------------------------------------
+# HARNESS-185. A path no rule matches is `source`, so with the rules of
+# paths.conf gone every path was `source`, exit 0 and no word why. A damaged file
+# - no `test` rule, or not the rule `docs | **/*.md` - is now refused with exit 1.
+#
+# EACH HALF DECIDES ALONE ONCE. `notest` still holds the docs rule; `nomanifest`
+# and `insidelast` still hold every `test` rule. Stdout, stderr and the status are
+# taken apart and compared whole; the status stands beside stdout in one value,
+# because an empty stdout alone is also what a refused category gives.
+#
+# The files are made from this repository's own by what its lines say, never by
+# number. `moved` is its file in the older layout: the `manifest` rules directly
+# below the last `test` rule, the docs rule last. A project that takes this suite
+# may hold them in either order, and in this order the cut before `manifest`
+# leaves every `test` rule standing.
+H185_WHY='.claude/harness/paths.conf is missing, empty, cut short or unreadable: it must hold a `test` rule and the rule `docs | **/*.md`'
+H185_F="$FIX/.git/h185"   # goes with the fixture, and git does not look there
+h185_make() {
+  mkdir -p "$H185_F" && (
+    cd "$H185_F" || exit 1
+    tr -d '\r' < "$REPO_ROOT/.claude/harness/paths.conf" > whole
+    awk '{ k = $0; gsub(/[ \t]/, "", k) }
+      k == "docs|**/*.md" { next }
+      /^[ \t]*manifest[ \t]*\|/ { m = m $0 "\n"; next }
+      { l[++n] = $0 } /^[ \t]*test[ \t]*\|/ { t = n }
+      END { for (i = 1; i <= n; i++) { print l[i]; if (i == t) printf "%s", m }
+            print "docs | **/*.md" }' whole > moved
+    : > zero
+    awk '!/^[ \t]*test[ \t]*\|/' moved > notest
+    awk '/^[ \t]*manifest[ \t]*\|/ { exit } { print }' moved > nomanifest
+  )
+}
+# h185_facts <name>...   How many of `moved`'s rules each file still holds, by a
+# parser of the test's own.
+h185_facts() {
+  local n
+  for n in "$@"; do
+    printf '%s: %s\n' "$n" "$(LC_ALL=C awk -F'|' '
+      function w(k) { return (!c[k] ? "no " : c[k] == a[k] ? "every " : "some ") k }
+      FNR == 1 { part++ }
+      /^[ \t]*(#|$)/ || NF < 2 { next }
+      { k = $1; g = $2; gsub(/[ \t]/, "", k); gsub(/[ \t]/, "", g) }
+      part == 1 { a[k]++; next }
+      { c[k]++; if (k == "docs" && g == "**/*.md") d = 1 }
+      END { printf "%s, %s, docs rule %s", w("test"), w("manifest"), (d ? "there" : "gone") }' \
+      "$H185_F/moved" "$H185_F/$n")"
+  done
+}
+# h185_put <name, or missing> <root>   Puts that file in place as <root>'s
+# paths.conf, and says so loudly if it could not.
+h185_put() {
+  local to="$2/.claude/harness/paths.conf"
+  rm -f "$to"
+  if [ "$1" = missing ]; then [ ! -e "$to" ]
+  else cp "$H185_F/$1" "$to" && cmp -s "$H185_F/$1" "$to"; fi \
+    || _bad "HARNESS-185 premise: the $1 paths.conf is in place" "it is not, at $to"
+}
+H185_FACTS='zero: no test, no manifest, docs rule gone
+notest: no test, every manifest, docs rule there
+nomanifest: every test, no manifest, docs rule gone'
+h185_make
+(
+  cd "$H185_F" || exit 1
+  awk '/^[ \t]*harness[ \t]*\|/ { exit } { print }' moved > beforeharness
+  # UTF-16 is what `>` writes in Windows PowerShell 5.1: a mark, then a NUL after
+  # each byte.
+  printf "$(od -An -v -tu1 moved | awk 'BEGIN { printf "\\377\\376" }
+    { for (i = 1; i <= NF; i++) printf "\\%03o\\000", $i }')" > utf16
+  _t="$(cat moved)"; printf '%s' "${_t%?}" > insidelast
+  crlf_copy whole crlf
+  awk '$0 == "docs | **/*.md" { next }
+       /^[ \t]*test[ \t]*\|/ && !d { print "docs | **/*.md"; d = 1 } { print }' moved > above
+)
+# h185_cls <label> <file, or missing> <status> <stdout> <stderr> [args...]
+# Paths on stdin when H185_IN holds any; from the folder H185_FROM when it is set.
+H185_IN=""; H185_FROM=""
+h185_cls() {
+  local what="HARNESS-185 $1" n="$2" rc="$3" out="$4" err="$5" got
+  shift 5
+  h185_put "$n" "$FIX"
+  ( cd "${H185_FROM:-$FIX}" && printf '%s' "$H185_IN" | bash "$FIX/scripts/classify.sh" "$@" ) \
+    > "$H185_F/out" 2> "$H185_F/err"
+  got=$?
+  assert_eq "$what: exit $rc, and stdout whole" "exit $rc
+$out<end>" "exit $got
+$(cat "$H185_F/out"; printf '<end>')"
+  assert_eq "$what: stderr, whole" "$err<end>" "$(cat "$H185_F/err"; printf '<end>')"
+}
+H185_PATHS="scripts/x.sh tests/a.test.ts docs/x.md package.json src/a.ts"
+
+describe "HARNESS-185 premise: what each made paths.conf holds"
+
+assert_eq "HARNESS-185 premise: the damaged files, each short of the docs rule or of every test rule" \
+  "$H185_FACTS
+beforeharness: 0 harness rules, docs rule gone
+utf16: a NUL after each byte, behind a two-byte mark
+insidelast: every test, every manifest, docs rule gone, ends in [docs | **/*.m]" \
+  "$(h185_facts zero notest nomanifest
+     printf 'beforeharness: %s harness rules, docs rule %s\n' \
+       "$(awk '/^[ \t]*harness[ \t]*\|/ { n++ } END { print n + 0 }' "$H185_F/beforeharness")" \
+       "$(awk '$0 == "docs | **/*.md" { h = 1 } END { print (h ? "there" : "gone") }' "$H185_F/beforeharness")"
+     [ "$(wc -c < "$H185_F/utf16")" -eq $((2 * $(wc -c < "$H185_F/moved") + 2)) ] \
+       && [ "$(LC_ALL=C tr -d '\000' < "$H185_F/utf16" | wc -c)" -eq $(($(wc -c < "$H185_F/moved") + 2)) ] \
+       && printf 'utf16: a NUL after each byte, behind a two-byte mark\n'
+     printf '%s, ends in [%s]\n' "$(h185_facts insidelast)" "$(awk '{ l = $0 } END { print l }' "$H185_F/insidelast")")"
+assert_eq "HARNESS-185 premise: the whole files" \
+  "whole: every test, every manifest, docs rule there
+crlf: a CR on every line, and otherwise the whole file
+above: every test, every manifest, docs rule there, 0 test rules above it" \
+  "$(h185_facts whole
+     tr -d '\r' < "$H185_F/crlf" | cmp -s - "$H185_F/whole" \
+       && [ "$(wc -c < "$H185_F/crlf")" -eq $(($(wc -c < "$H185_F/whole") + $(wc -l < "$H185_F/whole"))) ] \
+       && printf 'crlf: a CR on every line, and otherwise the whole file\n'
+     printf '%s, %s test rules above it\n' "$(h185_facts above)" \
+       "$(awk '$0 == "docs | **/*.md" { d = 1 } !d && /^[ \t]*test[ \t]*\|/ { n++ } END { print n + 0 }' "$H185_F/above")")"
+
+describe "HARNESS-185 AC-1: with a damaged paths.conf classify.sh refuses, and says why"
+
+H185_NO="classify: cannot classify: $H185_WHY
+"
+while IFS='|' read -r _n _what; do
+  h185_cls "AC-1: $_what" "$_n" 1 "" "$H185_NO" $H185_PATHS
+done <<'EOF_KINDS'
+missing|the file missing
+zero|zero bytes
+notest|without its test rules
+nomanifest|cut before the first manifest rule
+beforeharness|cut before the first harness rule
+utf16|as UTF-16
+insidelast|cut inside its last rule
+EOF_KINDS
+H185_IN="scripts/x.sh
+tests/a.test.ts
+"
+h185_cls "AC-1: zero bytes, paths on stdin" zero 1 "" "$H185_NO"
+H185_IN=""
+h185_cls "AC-1: zero bytes, --only source PATH" zero 1 "" "$H185_NO" --only source src/a.ts
+h185_cls "AC-1: zero bytes, --list harness" zero 1 "" "$H185_NO" --list harness
+# The caller's folder holds a whole file under the same relative path, and the
+# script must judge by its own tree's.
+H185_FROM="$H185_F/elsewhere"
+mkdir -p "$H185_FROM/.claude/harness" && cp "$H185_F/whole" "$H185_FROM/.claude/harness/paths.conf"
+h185_cls "AC-1: zero bytes, started from a folder with a whole one" zero 1 "" "$H185_NO" $H185_PATHS
+H185_FROM=""
+
+describe "HARNESS-185 AC-5 control: with a whole paths.conf classify.sh answers as before"
+
+while IFS='|' read -r _n _what; do
+  h185_cls "AC-5: $_what" "$_n" 0 "harness	scripts/x.sh
+test	tests/a.test.ts
+docs	docs/x.md
+manifest	package.json
+source	src/a.ts
+" "" $H185_PATHS
+done <<'EOF_KINDS'
+whole|the shipped file
+crlf|the shipped file with CRLF endings
+above|with the docs rule standing above the test rules
+EOF_KINDS
+
 summary "classify"

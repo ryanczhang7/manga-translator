@@ -347,11 +347,14 @@ Three things follow from that shape, and each was learned the expensive way:
   earning of assertions that passed on arrival is not a story entry; it goes to
   `/audit-mutations`.
 
-`check-boundaries.sh` refuses a PR whose `## Deferred verifications` names no
-phase, or that reaches REVIEW with neither a pasted result nor an explicit
-`WAIVED` and a reason. That is deliberate: the pattern worked the first time
-because an orchestrator had written the promise into its own report twice, and
-prose does not fail a build.
+`check-boundaries.sh` refuses a PR in which an entry of `## Deferred
+verifications` names no phase, or that reaches REVIEW with an entry that has
+neither a pasted result nor an explicit `WAIVED` and a reason. An entry owned by
+REVIEW may wait for the open pull request: it is noted there, and
+`phase.sh set <id> DONE` refuses the story while any entry has neither a result
+nor a waiver. That is deliberate: the pattern worked the first time because an
+orchestrator had written the promise into its own report twice, and prose does
+not fail a build.
 
 ### A round trip proves the application self-consistent, not the file sufficient
 

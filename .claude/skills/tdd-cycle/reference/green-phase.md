@@ -25,7 +25,11 @@ Run the tests after each meaningful change, not once at the end. A red-to-green
 transition you can attribute to one edit is a debugging session you never have
 to hold in your head.
 
-When they pass, run the whole suite. The story did not mention what you broke.
+When they pass, the next run is the full gate run that closes GREEN, and it runs
+the whole suite: you may have broken something the story did not mention, and
+that run is where it shows. Run the whole-suite test command yourself first only
+when `bash scripts/gates.sh --list` shows that no configured gate runs it word
+for word.
 
 ## Confirm the negative controls, not just their tests
 

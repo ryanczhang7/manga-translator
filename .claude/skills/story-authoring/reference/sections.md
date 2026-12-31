@@ -60,6 +60,13 @@ tildes (a fence), or a line indented by exactly four spaces. Prose does not
 count, nor inline code in backticks, nor a tab, nor anything inside an HTML
 comment.
 
+Head each entry with a line that begins `**DV-<n>` (or `- **DV-<n>`), and paste
+its result inside that entry, or below a later line that begins the same way.
+check-boundaries.sh judges each entry by itself: an owner, a result or a waiver
+under another entry's heading, or above the first one, counts for nothing. An
+entry owned by REVIEW may wait for the open pull request: it is noted, not
+refused, while the story is at REVIEW, and refused once the story is DONE.
+
 Prefer GATES as the owner where you have the choice: source is writable there, so
 the mutation needs no exemption, and a story that bounced back to RED mid-cycle
 earns its corrected assertions from the same experiment. How many entries is the

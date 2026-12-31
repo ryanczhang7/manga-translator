@@ -5,11 +5,12 @@
 #   bash scripts/ci-local.sh origin/dev   against another base
 #   bash scripts/ci-local.sh --dry-run    print the steps, run none of them
 #
-# The two workflows in .github/workflows are five bash commands between them, so
+# The workflows a pull request runs are a few bash commands between them, so
 # there is no reason to need a runner to find out whether they pass. This script
 # is that sequence, and `.claude/tests/ci-local.test.sh` derives the expected
 # list FROM the workflow files: add a step to gates.yml without adding it here
-# and the selftest fails. That test is the only thing that keeps a green local
+# and the selftest fails. A workflow whose first line says it is not replayed is
+# left out, by name, in both. That test is the only thing that keeps a green local
 # run honest, because the script's whole claim is "the same sequence".
 #
 # WHAT IT DOES NOT REPLACE, and this matters more than what it does:
@@ -42,7 +43,7 @@ BASE=""
 for a in "$@"; do
   case "$a" in
     --dry-run) DRY=1 ;;
-    -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) printf '[ci-local] unknown option %s\n' "$a" >&2; exit 2 ;;
     *) BASE="$a" ;;
   esac
@@ -86,12 +87,22 @@ export PR_HEAD_SHA
 # as its header says, would have had its `push`-to-main deploy steps run from a
 # developer's machine (HARNESS-100, from clean_calendar's HARNESS-052). A
 # workflow whose `on:` does not name `pull_request` is dropped, and said so.
+#
+# NOR ONE THAT SAYS IT IS NOT TO BE REPLAYED (HARNESS-166 C-5): a first line of
+# exactly `# ci-local: not replayed (<reason>)`, a trailing carriage return
+# aside. On any other line it means nothing.
 workflow_files() {
-  local first="$WFDIR/gates.yml" f n=0
+  local first="$WFDIR/gates.yml" f n=0 line
   for f in "$first" "$WFDIR"/*.yml; do
     n=$((n + 1))
     [ -e "$f" ] || continue
     [ "$n" -gt 1 ] && [ "$f" = "$first" ] && continue
+    line=""; IFS= read -r line < "$f"; line="${line%$'\r'}"
+    case "$line" in
+      '# ci-local: not replayed ('?*')')
+        printf 'note: not running %s: %s\n' "$(basename "$f")" "${line#'# ci-local: '}" >&2
+        continue ;;
+    esac
     if triggers_on_pull_request "$f"; then
       printf '%s\n' "$f"
     else

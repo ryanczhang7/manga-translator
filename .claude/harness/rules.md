@@ -19,13 +19,7 @@ record against the tree.
 SCAFFOLD - is one indivisible derivation: the test runner, the configuration,
 the scaffold and the gate commands all depend on each other, and none of them
 can be written test-first before the others exist. So the Lead PO drives it and
-writes source, tests and config directly, under SCAFFOLD. That is the only time
-the Lead PO writes outside docs and `project.conf`, and it is not free: every
-production file written must be named in the story's `## Scaffold inventory`,
-with the test that covers it, and `check-boundaries.sh` refuses the PR if a
-changed source file is missing from that list. A table that quietly contradicts
-the command that invokes it teaches agents the table is advisory; this
-paragraph is here so that it does not.
+writes source, tests and config directly, under SCAFFOLD.
 
 **`.gitignore` has no single owner.** It classifies as `harness`, so the lock
 permits it in every phase, and that is deliberate: whoever introduces a tool
@@ -44,76 +38,15 @@ that depends on it fails on a machine where python is genuinely installed.
 Node is available only once a stack has chosen it, which the harness cannot
 assume.
 
-Categories are decided by `.claude/harness/paths.conf`, not by intuition. To see
-how a path is classified:
-
-```bash
-bash scripts/classify.sh src/app/main.ts
-```
-
-**A test that needs this answer asks for it; it does not reimplement it.** A
-guard asserting a property of every source module - no module-level constant of
-some shape, no import crossing some boundary - needs to know which files count,
-and the answer is the one the phase lock uses:
-
-```bash
-bash scripts/classify.sh --list source src     # every source file under src/
-bash scripts/classify.sh --only test PATH...   # filter a list you already have
-```
-
-It enumerates through git, so a module written five minutes ago and not yet
-committed is still returned, and build output is not. The alternative is each
-guard carrying its own regex for "a source module", and that is not
-hypothetical (the case: `tdd-cycle`, `reference/cases.md`, "Four private copies
-of "a source module"").
-
-Probes are why `paths.conf` has a `__probe_` convention. A guard that tests a
-*rule* rather than today's code has to write an offending module and run the real
-tool over it, under the **real** path, because lint overrides are path-scoped and
-a probe linted from a temp directory is linted under the wrong rules. Name it
-`__probe_*.*` or `__*_probe.*` and one rule makes both the scanner and the lock
-agree: the scanner skips it, and RED may write it, because it classifies as
-`test`. The leading `__` is deliberate - matching `*_probe.*` would make a real
-`heat_probe.ts` invisible to every guard, which is the same defect pointing the
-other way.
-
 # The model each agent runs on
 
 Every definition in `.claude/agents/` declares `model:`, so which model a role
 runs on is a fact of the harness rather than of whoever's session dispatched it.
-The roles split by kind of work, a decision rather than a default. The user's
-split of 2026-11-11: `/advance-story`, `/complete-story` and `/security-audit`
-declare `opus`, as do `test-developer`, `feature-developer` and
-`mutation-tester`; the planning commands, `lead-po` and `lead-designer` declare
-`fable`. Inside a story `fable` is reached by dispatch, on the PLANNED,
-DIFF-REVIEW, REVIEW and ADJUDICATE rows: a `lead-po` plans, reviews the diff,
-reads PR feedback, judges a contract claim. The reason is usage: an orchestrating
-session re-sends its whole context every turn and mostly runs a script, checks
-a record and dispatches, so that high-volume work moves to `opus` and `fable`
-keeps the highest-leverage judgement (release 78 had the orchestrating
-commands on `fable`; `models.conf`'s header has the earlier history). What
-survives every change is the asymmetry: GREEN and GATES stay on the model
-judged stronger at the work, because a weaker model's failure there, reaching
-green by weakening a test, is the one this harness exists to prevent.
 
-Change it deliberately, per role, and record the decision and the outcome. What
-you may not do is leave it unstated: a session setting or an explicit override
-can still win, and the orchestrator cannot see which did (the case: `tdd-cycle`,
-`reference/cases.md`, ""The default model" against itself"). Hence the other
-half of the rule: **`lead-po` records the resolved model of every dispatch, by
-name, in the story.**
-
-**The per-phase plan is `.claude/harness/models.conf`, not a judgement made
-fresh each story.** `bash scripts/plan.sh write <id>` renders it into the
-story's `## Model guidance` at the end of PLANNED, once the contract exists. Its
-rows split by kind of work, as above: PLANNED, DIFF-REVIEW, REVIEW, ADJUDICATE
-on `fable`, each a `lead-po` dispatch, every phase that writes or tests code on
-`opus`, with no row moving with the story. GREEN and GATES never move to a
-model judged weaker at the work, because a weaker model's failure there is
-reaching green by weakening a test. A story that wants a different answer says
-so in its own `## Model guidance` with a success condition that could come out
-either way - it does not edit the policy file. And the plan is still not the
-record: what each dispatch RESOLVED to goes in underneath it, by name.
+The per-phase plan is `.claude/harness/models.conf`, and the orchestrator
+records the model each dispatch resolved to, by name, in the story. How the
+roles split, and how a story departs from the plan, is in the procedure's
+rules and in `.claude/agents/lead-po.md`.
 
 # Phase permissions
 
@@ -131,36 +64,9 @@ record: what each dispatch RESOLVED to goes in underneath it, by name.
 No active story means no restrictions. The lock protects a cycle in flight; it
 is not a general permission system.
 
-**RED may declare a test dependency, and only a test dependency.** A failing
-test routinely needs one — a temp-directory crate, an async `pytest` plugin, a
-snapshot matcher — and every ecosystem declares it in the same file as the
-production dependencies. So dependency manifests are their own category,
-`manifest`, and RED can write them; `config` stays frozen, because a build
-config or a container definition is production surface.
-
-The lock cannot tell a test dependency from a production one — it sees a path,
-never a diff — so `check-boundaries.sh` reads the commit instead. For every
-commit whose committed story says `phase: RED`, it deletes the dev-dependency
-block from both sides of the manifest and requires what is left to be identical.
-A production dependency added in RED is refused, and so is bumping one: that
-changes what production code resolves to, from the phase that may not write
-production code. It has to be per-commit, because by the time a PR exists the
-story says REVIEW and the merged diff cannot say which phase added which line.
-
-Two limits worth knowing before you meet them:
-
-- **Lockfiles are permitted unchecked.** They have no dev/production split to
-  read. That is sound only because the manifest they follow from *is* checked: a
-  dependency nobody declared cannot be used.
-- **Some ecosystems have no in-file split at all** — `go.mod`, `requirements.txt`,
-  `*.csproj`. They stay `config`, so RED cannot add a test dependency there.
-  That is the documented excursion below, not a bug to route around.
-
-**When RED needs something the manifest cannot carry, it stops and says so.**
-The orchestrator changes phase deliberately, the dependency goes in, and the
-story records why. What RED does *not* do is meet a refusal and reach for a
-different tool — that is law 5, and a refusal with no sanctioned next step is
-exactly the condition under which an agent invents one.
+What RED may add to a dependency manifest is in
+`.claude/agents/test-developer.md`. What it does when the manifest cannot carry
+what a test needs is there too, and in the RED part of the procedure.
 
 **A gate failure whose only legal fix is a write the current phase forbids is a
 return to RED, not a reason to route around the lock.** The return is usually

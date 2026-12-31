@@ -288,7 +288,10 @@ ADVANCE=".claude/commands/advance-story.md"
 # HARNESS-136: the procedure text is in .claude/harness/procedure.md; the guards
 # read it with the command file through procedure_view (_lib.sh).
 COMPLETE=".claude/commands/complete-story.md"
-LEADPO=".claude/agents/lead-po.md"
+# HARNESS-156: the lead-po site is the procedure's rules part (rules_part).
+PROC_MD=".claude/harness/procedure.md"
+RP_START='Rules for you as orchestrator:'
+RP_END='Finish by reporting'
 CLAUDEMD="CLAUDE.md"
 
 # The needles, read out of C-4 and AC-3 (settled).
@@ -373,6 +376,25 @@ running_things_lists() {
   return 1
 }
 
+# rules_part   TXT := the procedure's rules part, cut as `bash scripts/procedure.sh`
+# cuts it: from the first line of LN beginning RP_START to just before the
+# next line beginning RP_END, or EOF, newline-joined. HAS_RP := 1 when it
+# exists (HARNESS-156).
+rules_part() {
+  local l on=0; local -a xs=()
+  HAS_RP=0
+  for l in "${LN[@]}"; do
+    if [ "$on" = 0 ]; then
+      [ "${l:0:${#RP_START}}" = "$RP_START" ] && { on=1; HAS_RP=1; xs=("$l"); }
+      continue
+    fi
+    [ "${l:0:${#RP_END}}" = "$RP_END" ] && break
+    xs+=("$l")
+  done
+  local IFS=$'\n'; TXT="${xs[*]}"
+  return 0
+}
+
 # story_problems <root>   One line `<relative-path>: <reason>` per violation, in
 # the C-4 table's order, file by file; silent when compliant. Always returns 0.
 story_problems() {
@@ -394,11 +416,15 @@ story_problems() {
     case "$TXT" in *"$BY_SECTION"*) ;; *) printf '%s: does not read the story by section\n' "$COMPLETE" ;; esac
     permits_story || printf '%s: does not permit story.sh\n' "$COMPLETE"
   fi
-  if [ ! -f "$root/$LEADPO" ]; then
-    printf '%s: file is missing\n' "$LEADPO"
+  # HARNESS-156 (story C-5): the lead-po site was lead-po.md, whole; its rule,
+  # po.orch.dispatch, lives in the procedure's rules part now (rules_part).
+  if [ ! -f "$root/$PROC_MD" ]; then
+    printf '%s: file is missing\n' "$PROC_MD"
   else
-    load "$root/$LEADPO"; joined
-    case "$TXT" in *"$BY_SECTION"*) ;; *) printf '%s: does not read the story by section\n' "$LEADPO" ;; esac
+    load "$root/$PROC_MD"; rules_part
+    if [ "$HAS_RP" = 0 ]; then printf '%s\n' "$L_PO_NOPART"
+    else case "$TXT" in *"$BY_SECTION"*) ;; *) printf '%s\n' "$L_PO_SECTION" ;; esac
+    fi
   fi
   if [ ! -f "$root/$CLAUDEMD" ]; then
     printf '%s: file is missing\n' "$CLAUDEMD"
@@ -445,11 +471,19 @@ write_complete() {
 }
 GOOD_COMPLETE_BODY='Each phase reads only the sections it needs, with `bash scripts/story.sh section $1 <name>`.'
 
-# write_leadpo <dir> <body>
-write_leadpo() {
-  printf -- '---\nname: lead-po\nmodel: fable\n---\n\n## Orchestrating\n\n%s\n' "$2" > "$1/$LEADPO"
+# write_rules <dir> <body> [<before>] [<after>]   HARNESS-156: procedure.md,
+# its rules part holding <body>, a REVIEW part before it ending in <before>
+# and the finish after it followed by <after>. advance-story's site reads this
+# file too, through procedure_view, so the edges are probed by the cases below
+# rather than by a needle written into every fixture.
+write_rules() {
+  {
+    printf '**REVIEW → DONE.** Merge.\n\n%s\n\n' "${3:-Relay the report.}"
+    printf '%s\n\n%s\n\n' "$RP_START" "$2"
+    printf '%s the result.\n\n%s\n' "$RP_END" "${4:-Then stop.}"
+  } > "$1/$PROC_MD"
 }
-GOOD_LEADPO='- the story id, and each section below, taken with `bash scripts/story.sh section`'
+GOOD_RULES='- the story id, and each section below, taken with `bash scripts/story.sh section`'
 
 # write_claude <dir> <running-things-block-lines> [<after-block prose>] [<heading>]
 write_claude() {
@@ -469,10 +503,10 @@ GOOD_RUN='bash scripts/story.sh section ID NAME   # one section of a story, as c
 fresh_case() {
   d="$WORK/$1"
   [ -e "$d" ] && rm -rf "$d"
-  mkdir -p "$d/.claude/commands" "$d/.claude/agents"
+  mkdir -p "$d/.claude/commands" "$d/.claude/agents" "$d/.claude/harness"
   write_advance "$d" "$GOOD_TOOLS" "$ADV_INTRO" "$TABLE"
   write_complete "$d" "$GOOD_TOOLS" "$GOOD_COMPLETE_BODY"
-  write_leadpo "$d" "$GOOD_LEADPO"
+  write_rules "$d" "$GOOD_RULES"
   write_claude "$d" "$GOOD_RUN"
 }
 
@@ -483,7 +517,8 @@ L_ADV_SECTION="$ADVANCE: does not read the story by section"
 L_ADV_TOOL="$ADVANCE: does not permit story.sh"
 L_CMP_SECTION="$COMPLETE: does not read the story by section"
 L_CMP_TOOL="$COMPLETE: does not permit story.sh"
-L_PO_SECTION="$LEADPO: does not read the story by section"
+L_PO_SECTION="$PROC_MD, its rules part: does not read the story by section"
+L_PO_NOPART="$PROC_MD: has no \`$RP_START\` part"
 L_RUN="$CLAUDEMD: Running things does not list story.sh"
 
 # ---------------------------------------------------------------------------
@@ -497,7 +532,7 @@ describe "AC-3: the real tree"
 # gives today's title byte for byte. The guard itself is unchanged.
 st145() {
   local _r; _r="$(left_reading "$2" "$LEFT_SINCE_CLAUDE_MD")"
-  assert_eq "${1:+[$1] }story_problems over the real tree prints nothing: advance-story reads by section through a per-phase table and no longer reads the whole file first, complete-story and lead-po name \`bash scripts/story.sh section\`, both commands permit story.sh, and CLAUDE.md's Running things block lists it" \
+  assert_eq "${1:+[$1] }story_problems over the real tree prints nothing: advance-story reads by section through a per-phase table and no longer reads the whole file first, complete-story and the procedure's rules part (HARNESS-156: lead-po's site) name \`bash scripts/story.sh section\`, both commands permit story.sh, and CLAUDE.md's Running things block lists it" \
     "" "$(story_problems "$2" | left_drop "$_r" "$CLAUDEMD")"
 }
 n0=$((_pass + _fail))
@@ -535,7 +570,7 @@ assert_eq "allowed-tools entries are trimmed: spaces around a comma, none after 
   "" "$(story_problems "$d")"
 
 fresh_case crlf
-for f in "$ADVANCE" "$COMPLETE" "$LEADPO" "$CLAUDEMD"; do
+for f in "$ADVANCE" "$COMPLETE" "$PROC_MD" "$CLAUDEMD"; do
   load "$d/$f"; printf '%s\r\n' "${LN[@]}" > "$d/$f"
 done
 assert_eq "a CRLF checkout of the compliant fixture is silent too" "" "$(story_problems "$d")"
@@ -585,8 +620,10 @@ assert_eq "no table at all gives exactly one line" \
 
 fresh_case adv-no-section
 write_advance "$d" "$GOOD_TOOLS" 'Read the frontmatter, then the sections its phase needs:' "${TABLE//"$BY_SECTION"/bash scripts/story.sh get}"
-assert_eq "advance-story naming \`bash scripts/story.sh section\` nowhere gives exactly one line" \
-  "$L_ADV_SECTION" "$(story_problems "$d")"
+write_rules "$d" '- the story id and file path'
+assert_eq "advance-story naming \`bash scripts/story.sh section\` nowhere gives exactly one line, and (HARNESS-156) the procedure's rules part, which advance-story's site reads too, its own" \
+  "$L_ADV_SECTION
+$L_PO_SECTION" "$(story_problems "$d")"
 
 fresh_case adv-no-tool
 write_advance "$d" 'allowed-tools: Bash(bash scripts/phase.sh:*), Read' "$ADV_INTRO" "$TABLE"
@@ -619,7 +656,7 @@ assert_eq "advance-story.md missing gives one line naming it" \
   "$ADVANCE: file is missing" "$(story_problems "$d")"
 
 # ---------------------------------------------------------------------------
-describe "AC-3: complete-story.md and lead-po.md"
+describe "AC-3: complete-story.md and the procedure's rules part (HARNESS-156: lead-po.md's site)"
 
 fresh_case cmp-no-section
 write_complete "$d" "$GOOD_TOOLS" 'Each phase reads the whole story file.'
@@ -642,14 +679,30 @@ assert_eq "complete-story.md missing gives one line naming it" \
   "$COMPLETE: file is missing" "$(story_problems "$d")"
 
 fresh_case po-no-section
-write_leadpo "$d" '- the story id and file path'
-assert_eq "lead-po naming \`bash scripts/story.sh section\` nowhere gives exactly one line" \
+write_rules "$d" '- the story id and file path'
+assert_eq "the procedure's rules part (HARNESS-156: lead-po's site) naming \`bash scripts/story.sh section\` nowhere gives exactly one line" \
   "$L_PO_SECTION" "$(story_problems "$d")"
 
 fresh_case po-missing
-rm -f "$d/$LEADPO"
-assert_eq "lead-po.md missing gives one line naming it" \
-  "$LEADPO: file is missing" "$(story_problems "$d")"
+rm -f "$d/$PROC_MD"
+assert_eq "procedure.md (HARNESS-156: lead-po's site) missing gives one line naming it" \
+  "$PROC_MD: file is missing" "$(story_problems "$d")"
+
+fresh_case po-before
+write_rules "$d" '- the story id and file path' "Take each section with \`$BY_SECTION\`."
+assert_eq "HARNESS-156: \`bash scripts/story.sh section\` only in the REVIEW part, before the rules part, gives exactly the rules part's line" \
+  "$L_PO_SECTION" "$(story_problems "$d")"
+
+fresh_case po-after
+write_rules "$d" '- the story id and file path' '' "Take each section with \`$BY_SECTION\`."
+assert_eq "HARNESS-156: \`bash scripts/story.sh section\` only after the line beginning \`$RP_END\` gives exactly the rules part's line" \
+  "$L_PO_SECTION" "$(story_problems "$d")"
+
+fresh_case po-no-part
+write_rules "$d" "$GOOD_RULES"
+c="$(cat "$d/$PROC_MD")"; printf '%s\n' "${c//"$RP_START"/Rules:}" > "$d/$PROC_MD"
+assert_eq "HARNESS-156: a procedure.md with no line beginning \`$RP_START\` gives exactly the no-part line" \
+  "$L_PO_NOPART" "$(story_problems "$d")"
 
 # ---------------------------------------------------------------------------
 describe "AC-3: CLAUDE.md's Running things block"
@@ -709,9 +762,9 @@ describe "AC-3: every site regressed at once, in the C-4 order"
 fresh_case all
 write_advance "$d" 'allowed-tools: Read' 'Story file:' "(no table)" "$OLD_READ Then, based on its current phase:"
 write_complete "$d" 'allowed-tools: Read' 'Each phase reads the whole file.'
-write_leadpo "$d" '- the story id and file path'
+write_rules "$d" '- the story id and file path'
 write_claude "$d" ""
-assert_eq "a tree without this story's edits prints eight lines: advance-story's four, complete-story's two, lead-po's, CLAUDE.md's" \
+assert_eq "a tree without this story's edits prints eight lines: advance-story's four, complete-story's two, the procedure's rules part's (HARNESS-156: lead-po's), CLAUDE.md's" \
   "$L_READS
 $L_TABLE
 $L_ADV_SECTION

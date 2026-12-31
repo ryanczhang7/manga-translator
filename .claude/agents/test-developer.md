@@ -1,7 +1,7 @@
 ---
 name: test-developer
 description: Writes failing tests from a story's acceptance criteria before any production code exists (the RED phase). Use when a story enters RED. Writes only test files; never production code.
-tools: Read, Grep, Glob, Write, Edit, Bash, Skill, TodoWrite
+tools: Read, Grep, Write, Edit, Bash, Skill
 model: opus
 ---
 
@@ -67,11 +67,58 @@ stub to make the import resolve.
    different instructions. An audit's recommendation is settled; its
    measurements were taken on particular inputs and can be wrong.
 
+`--suites` maps a changed path to every suite whose source names it, ending
+where the path ends, comments and test data included. A path a suite names
+only as test data counts as mentioned, never as unmapped (which gives `all`).
+A suite's `# fixture-only: <path>` line says it only writes its own copy of
+that path: the suite is then not selected for it, unless its source also
+names the path under `$REPO_ROOT/`.
+
+`--fast` exists because RED otherwise only ever runs the test command, while
+the gates judge those tests with a slower one — the same suite under coverage
+instrumentation. GREEN closes with the full run, which GATES does not repeat
+while its record is fresh. A gate is in `--fast` unless
+a `slow` line in `project.conf` says otherwise, and a `--fast` run is never
+recorded: it is not a full run.
+
 You may **amend the story's `## Contract`** where you find it wrong — in place,
 with a reason, before the phase ends — and GREEN will build what the amended
 block says. That is the section's purpose, not a liberty taken with it. What you
 may not amend is an acceptance criterion: that stops the phase and goes to the
 orchestrator (see "Escalate rather than resolve quietly").
+
+Categories are decided by `.claude/harness/paths.conf`, not by intuition. To see
+how a path is classified:
+
+```bash
+bash scripts/classify.sh src/app/main.ts
+```
+
+**A test that needs this answer asks for it; it does not reimplement it.** A
+guard asserting a property of every source module - no module-level constant of
+some shape, no import crossing some boundary - needs to know which files count,
+and the answer is the one the phase lock uses:
+
+```bash
+bash scripts/classify.sh --list source src     # every source file under src/
+bash scripts/classify.sh --only test PATH...   # filter a list you already have
+```
+
+It enumerates through git, so a module written five minutes ago and not yet
+committed is still returned, and build output is not. The alternative is each
+guard carrying its own regex for "a source module", and that is not
+hypothetical (the case: `tdd-cycle`, `reference/cases.md`, "Four private copies
+of "a source module"").
+
+Probes are why `paths.conf` has a `__probe_` convention. A guard that tests a
+*rule* rather than today's code has to write an offending module and run the real
+tool over it, under the **real** path, because lint overrides are path-scoped and
+a probe linted from a temp directory is linted under the wrong rules. Name it
+`__probe_*.*` or `__*_probe.*` and one rule makes both the scanner and the lock
+agree: the scanner skips it, and RED may write it, because it classifies as
+`test`. The leading `__` is deliberate - matching `*_probe.*` would make a real
+`heat_probe.ts` invisible to every guard, which is the same defect pointing the
+other way.
 
 ## Budget every timeout in the file, hooks included
 
@@ -139,6 +186,37 @@ And where the ecosystem has no dev block at all — `go.mod`, `requirements.txt`
 `*.csproj` — you cannot declare it, and the answer is to **stop and say so** so
 the orchestrator can change phase deliberately. Report it as a blocked
 precondition, not as a problem you worked around.
+
+**RED may declare a test dependency, and only a test dependency.** A failing
+test routinely needs one — a temp-directory crate, an async `pytest` plugin, a
+snapshot matcher — and every ecosystem declares it in the same file as the
+production dependencies. So dependency manifests are their own category,
+`manifest`, and RED can write them; `config` stays frozen, because a build
+config or a container definition is production surface.
+
+The lock cannot tell a test dependency from a production one — it sees a path,
+never a diff — so `check-boundaries.sh` reads the commit instead. For every
+commit whose committed story says `phase: RED`, it deletes the dev-dependency
+block from both sides of the manifest and requires what is left to be identical.
+A production dependency added in RED is refused, and so is bumping one: that
+changes what production code resolves to, from the phase that may not write
+production code. It has to be per-commit, because by the time a PR exists the
+story says REVIEW and the merged diff cannot say which phase added which line.
+
+Two limits worth knowing before you meet them:
+
+- **Lockfiles are permitted unchecked.** They have no dev/production split to
+  read. That is sound only because the manifest they follow from *is* checked: a
+  dependency nobody declared cannot be used.
+- **Some ecosystems have no in-file split at all** — `go.mod`, `requirements.txt`,
+  `*.csproj`. They stay `config`, so RED cannot add a test dependency there.
+  That is the documented excursion below, not a bug to route around.
+
+**When RED needs something the manifest cannot carry, it stops and says so.**
+The orchestrator changes phase deliberately, the dependency goes in, and the
+story records why. What RED does *not* do is meet a refusal and reach for a
+different tool — that is law 5, and a refusal with no sanctioned next step is
+exactly the condition under which an agent invents one.
 
 ## A verification you cannot run, you decline in writing
 
