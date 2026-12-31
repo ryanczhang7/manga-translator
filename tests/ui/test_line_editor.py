@@ -41,7 +41,7 @@ import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QVBoxLayout, QWidget
 
 from mangatl.domain.line import Line
 from mangatl.ui.line_editor import SAVE_DEBOUNCE_MS, LineEditor
@@ -207,7 +207,7 @@ def test_the_editor_is_editable_whatever_the_status(
 ) -> None:
     """MT-016 PO-1 is superseded; a failed line is editable too (PO-5)."""
     rig = _rig(qtbot, _line(status))
-    assert isinstance(rig.editor, QLineEdit)
+    assert isinstance(rig.editor, QPlainTextEdit)
     assert not rig.editor.isReadOnly()
 
 

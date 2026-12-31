@@ -438,10 +438,17 @@ QLabel#rowGutter[status="excluded"] {
 }
 
 /* MT-120 AC-1: a removed row's text is text.secondary. The base QWidget */
-/* and QLineEdit rules beat setPalette, so it needs its own rule; keyed  */
-/* on the editor's status property, re-polished as the gutter is.         */
-QLineEdit#rowEditor[status="excluded"] {
+/* and QPlainTextEdit rules beat setPalette, so it needs its own rule;   */
+/* keyed on the editor's status property, re-polished as the gutter is.  */
+QPlainTextEdit#rowEditor[status="excluded"] {
     color: #B4B4B4;
+}
+
+/* MT-196: the widget adds its own 4px document margin, so the padding is */
+/* what is left of the single-line field's inset. The vertical pixel is   */
+/* the one the 2px focus ring takes beyond the 1px border.                */
+QPlainTextEdit#rowEditor {
+    padding: 1px 4px;
 }
 
 /* ====================================================================== */

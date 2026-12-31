@@ -98,6 +98,7 @@ from PySide6.QtGui import (
     QShowEvent,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QBoxLayout,
     QDialog,
@@ -202,6 +203,9 @@ COLUMN_DEFAULT_NARROW = 300
 COLUMN_DEFAULT_WIDE = 380
 COLUMN_MIN_WIDTH = 280
 COLUMN_MAX_WIDTH = 560
+#: What one scroll step of the column moves, in px: about one short row, so a
+#: wheel notch moves three of them (MT-196).
+_LIST_STEP = 50
 CANVAS_MIN_WIDTH = 520
 HEADER_HEIGHT = 48
 FOOTER_HEIGHT = 44
@@ -758,7 +762,8 @@ class TranslationRow(QWidget):
         # The row must hint no wider than the column (C-8's RED amendment): the
         # editor takes whatever width is left and claims none, and the caption
         # sits under the line at the row's full width, clipped rather than
-        # widening the row.
+        # widening the row. The editor's height is its hint, which follows its
+        # text (MT-196 C-5); everything beside it stays at the top (D-4).
         self.editor.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.error_caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         line_layout = QHBoxLayout()
@@ -771,6 +776,8 @@ class TranslationRow(QWidget):
         line_layout.addWidget(self.retry_button)
         line_layout.addWidget(self.exclude_button)
         line_layout.addWidget(self.restore_button)
+        for index in range(line_layout.count()):
+            line_layout.itemAt(index).setAlignment(Qt.AlignmentFlag.AlignTop)
         layout = QVBoxLayout(self)
         layout.setSpacing(2)
         layout.addLayout(line_layout)
@@ -779,7 +786,16 @@ class TranslationRow(QWidget):
         self.editor.statusChanged.connect(self._render)
         self.editor.saveFailed.connect(self._on_save_failed)
         self.editor.saveSucceeded.connect(self._on_save_succeeded)
+        self.editor.heightChanged.connect(self._fit_cells)
+        self._fit_cells()
         self._render()
+
+    def _fit_cells(self) -> None:
+        """Keep the glyph and the ordinal beside the first visual line: each is
+        centred in a cell as tall as a one-line editor (MT-196 D-4)."""
+        height = self.editor.first_line_height()
+        self.gutter.setFixedHeight(height)
+        self.badge.setFixedHeight(height)
 
     def _action(self, label: str, act: Callable[[], None]) -> QPushButton:
         button = QPushButton(label)
@@ -911,11 +927,25 @@ class TranslationColumn(QWidget):
         self.list = QListWidget()
         self.list.setObjectName("translationList")
         self.list.setAccessibleName("Lines")
+        # A row may be taller than the list, and item by item its lower part is
+        # never in view (MT-196 C-5).
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        # Qt's own step is the first row's height, however tall that row is.
+        self.list.verticalScrollBar().setSingleStep(_LIST_STEP)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.header)
         layout.addWidget(self.list)
         self._rows: list[TranslationRow] = []
+        # A row whose text or width changed needs another height. Never fitted
+        # from the editor's own resize, which leaves its text area at the old
+        # size (MT-196 C-5): once, when the event loop is next idle.
+        self._refit = QTimer(self)
+        self._refit.setInterval(0)
+        self._refit.setSingleShot(True)
+        self._refit.timeout.connect(self._fit_items)
+        #: The editor whose own change asked for the pending fit, if it had focus.
+        self._following: LineEditor | None = None
         self.list.currentRowChanged.connect(self._show_selected)
         # §4.7 / A-07: Ctrl+E toggles the focused row's exclusion. The shortcut
         # reaches a focused editor too (measured in RED), so the slot checks.
@@ -955,6 +985,7 @@ class TranslationColumn(QWidget):
         with QSignalBlocker(self.list):
             self.list.clear()
             self._rows = []
+            self._following = None
             total = len(regions)
             given = lines if lines is not None else [None] * total
             savers = saves if saves is not None else [None] * total
@@ -971,6 +1002,8 @@ class TranslationColumn(QWidget):
                 self.list.setItemWidget(item, row)
                 self._rows.append(row)
                 self._describe(item, row, region.ordinal, total, ja)
+                for changed in (row.editor.heightChanged, row.editor.cursorPositionChanged):
+                    changed.connect(partial(self._on_editor_changed, row.editor))
                 row.rendered.connect(
                     lambda item=item, row=row, ordinal=region.ordinal, ja=ja: self._on_rendered(
                         item, row, ordinal, total, ja
@@ -1005,6 +1038,41 @@ class TranslationColumn(QWidget):
         # Recomputed on every render: the caption coming or going changes the
         # row's height.
         item.setSizeHint(row.sizeHint())
+
+    def _on_editor_changed(self, editor: LineEditor) -> None:
+        """An editor's height changed or its caret moved: fit the rows, and
+        remember who asked if the list is to follow its caret."""
+        if editor.hasFocus():
+            self._following = editor
+        self._refit.start()
+
+    def _fit_items(self) -> None:
+        """Each item as tall as its row needs now, then the caret in view if the
+        focused editor was among those that asked. No other row's change scrolls
+        the list: the user may have scrolled away (MT-196 C-5)."""
+        for index, row in enumerate(self._rows):
+            self.list.item(index).setSizeHint(row.sizeHint())
+        editor = self._following
+        if editor is None:
+            return
+        self.list.doItemsLayout()  # until then every position is the old one
+        if self._refit.isActive():
+            return  # the scroll bar came or went and re-wrapped rows: fit those first
+        self._following = None
+        if editor.hasFocus():
+            self._show_caret(editor)
+
+    def _show_caret(self, editor: LineEditor) -> None:
+        """Bring `editor`'s caret into the list's view by the least scroll."""
+        view = self.list.viewport()
+        caret = editor.cursorRect()
+        top = editor.viewport().mapTo(view, caret.topLeft()).y()
+        below = top + caret.height() - view.height()
+        bar = self.list.verticalScrollBar()
+        if top < 0:
+            bar.setValue(bar.value() + top)
+        elif below > 0:
+            bar.setValue(bar.value() + below)
 
     def flush(self) -> None:
         """Write every row's pending save now. A field being typed in is left
