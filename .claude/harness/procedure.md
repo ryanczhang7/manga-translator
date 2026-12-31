@@ -96,10 +96,12 @@ fail; RED cannot run this; owner: GATES"* — and expect RED to *decline* it in 
 handoff rather than claim it. Prefer GATES as the owner: source is writable there,
 and a story that bounces back to RED mid-cycle then earns its corrected
 assertions from the same experiment for free. `check-boundaries.sh` refuses a PR
-whose block names no phase, or that reaches REVIEW with neither a pasted result
-nor an explicit `WAIVED`; before that check existed the one story that ran its
-deferred control ran it because it had written the promise into its own report
-twice.
+in which an entry names no phase, or that reaches REVIEW with an entry that has
+neither a pasted result nor an explicit `WAIVED`. An entry owned by REVIEW may
+wait for the open pull request: it is noted there, and `phase.sh set <id> DONE`
+refuses the story while any entry has neither a result nor a waiver. Before that
+check existed the one story that ran its deferred control ran it because it had
+written the promise into its own report twice.
 
 **Check the epic's done-when against these criteria.** If the epic promises
 something no story between the last one and this one delivers — "the app opens on
@@ -170,7 +172,9 @@ unverified claim. Set the phase, then dispatch the **feature-developer** subagen
 with the story path, the handoff, and the test command, and tell it to confirm
 each recorded control value against the shipped module, to `git add` every
 file it created, and to end with the full gate run,
-`bash scripts/attest.sh -- bash scripts/gates.sh`. It runs the test command
+`bash scripts/attest.sh -- bash scripts/gates.sh`. It runs nothing in front of
+that run on the tree it closes: no `--fast` run, and no whole-suite test
+command that a configured gate runs word for word. It runs the test command
 through `bash scripts/attest.sh --` as well unless that command is, word for
 word, a configured gate's command in `bash scripts/gates.sh --list` - then the
 full run already ran it, and it names the gate in its report. When it returns,
@@ -180,6 +184,27 @@ read the files it wrote, then `bash scripts/attest.sh check -- bash scripts/gate
 command yourself, directly, only when its answer is not `fresh`, and say in the
 story which it was; a `fresh` record still has to show `exit: 0` and a passing
 verdict.
+
+If any entry of the latest return in `## Regressions` has a
+`Carried to GREEN:` line (read every entry of that return, not only the
+newest), a diff review routed `GATES` findings to this GREEN. Read
+`## Diff review` with `bash scripts/story.sh section $1 "Diff review"` and
+paste the findings that line names, from the round it names, whole, into
+the feature-developer's brief, beside the handoff.
+This GREEN is dispatched even when the returned tests already pass.
+
+`--fast` exists because RED otherwise only ever runs the test command, while
+the gates judge those tests with a slower one — the same suite under coverage
+instrumentation. GREEN closes with the full run, which GATES does not repeat
+while its record is fresh. A gate is in `--fast` unless
+a `slow` line in `project.conf` says otherwise, and a `--fast` run is never
+recorded: it is not a full run.
+
+**When RED needs something the manifest cannot carry, it stops and says so.**
+The orchestrator changes phase deliberately, the dependency goes in, and the
+story records why. What RED does *not* do is meet a refusal and reach for a
+different tool — that is law 5, and a refusal with no sanctioned next step is
+exactly the condition under which an agent invents one.
 
 **GREEN → GATES.** GREEN closed with the full gate run; GATES runs it again
 only when that record no longer describes the tree. In this order:
@@ -229,6 +254,13 @@ and the verdict line in the log it names, `All required gates passed ...` or
 tip printed after the verdict, not the verdict. `stale`, `void` or `none`
 means the tree moved while it ran, or it never ran: find what changed, run it
 again, and say so in `## Notes`.
+
+The full gate run is GREEN's closing run,
+`bash scripts/attest.sh -- bash scripts/gates.sh`, made by the GREEN dispatch;
+at GATES you run it again only when
+`bash scripts/attest.sh check -- bash scripts/gates.sh` is not `fresh` with
+`exit: 0` or the story's `## Gate results` shows no passing run on that tree -
+a record that is fresh and passing already judged the code GATES holds.
 
 A required gate that failed (`exit: 1`, `N required gate(s) failed.`) goes to
 a **feature-developer** on the GATES row of `models.conf`. Its brief: the
@@ -290,10 +322,17 @@ rebuilds. Instead:
 4. The story **may not** reach DONE until the PR's CI run for that gate is quoted
    in `## Notes` — one line carrying **the gate id and the run URL**. CI is a
    different machine under a different policy, and that is the entire reason this
-   path exists rather than a waiver. `check-boundaries.sh` enforces this at DONE.
+   path exists rather than a waiver. `phase.sh set <id> DONE` enforces this.
 
 Any workaround you write into `environment.md` states **what was measured and on
 what**. A workaround is evidence, not a decision.
+
+`--fast` exists because RED otherwise only ever runs the test command, while
+the gates judge those tests with a slower one — the same suite under coverage
+instrumentation. GREEN closes with the full run, which GATES does not repeat
+while its record is fresh. A gate is in `--fast` unless
+a `slow` line in `project.conf` says otherwise, and a `--fast` run is never
+recorded: it is not a full run.
 
 **GATES → REVIEW.** Only when every required gate passes. If this story added or
 changed a gate, `## Gate probes` must record it having been observed to fail —
@@ -328,11 +367,27 @@ Then, **in this order**:
    fresh dispatch on the DIFF-REVIEW row, with the classification pasted, to
    be relabelled - never relabelled by you. Where the paths classify as
    `harness` the lock permits both phases and the check passes; the label
-   decides. A `GATES` finding (a Must fix in the code) is made in GATES by a
-   feature-developer dispatch; the tree has changed, so
-   `bash scripts/gates.sh` runs again and these steps start over, with a
-   review of the fix. A `RED` finding, a test added or changed, is a return
-   to RED, with a `## Regressions` entry. An `AMEND` finding, an acceptance
+   decides. Take a report as one round: all of its `GATES` findings go in one
+   feature-developer dispatch, and all of its `RED` findings in one return
+   to RED, each `RED` finding with its own `## Regressions` entry and the
+   output that earns its test. With no `RED` finding, the `GATES` findings
+   (each a Must fix in the code) are made in GATES by that dispatch; the
+   tree has changed, so `bash scripts/gates.sh` runs again and these steps
+   start over, with a review of the fix. A `RED` finding, a test added or
+   changed, is a return to RED, with a `## Regressions` entry. With both,
+   the return to RED comes first and the `GATES` findings are not
+   dispatched in GATES: paste them whole into the brief of the GREEN
+   dispatch that follows the return, and record which they are where
+   that dispatch is built from: a line of its own in the return's
+   `## Regressions` entry, the last one when the return has several:
+   `Carried to GREEN: round <r>, findings <n>, <m>`, numbered as that
+   round of `## Diff review` has them. Those `GATES` findings are the ones
+   being fixed: not a Nice-to-have, not a Should-fix you decline. With none
+   being fixed, no `Carried to GREEN:` line is written and the return is
+   an ordinary one. A GREEN that carries findings is never the no-op the
+   return section allows, since it has fixes to make; it closes with the
+   full gate run, and these steps then start over once, with one review of
+   every fix. An `AMEND` finding, an acceptance
    criterion in question, is an `## Amendments` question for the user. Go on
    only once the report's last line is `Verdict: Ship.`. A fix the review
    routes while the self-test runs leaves that run running; step 2 says how.
@@ -347,7 +402,30 @@ Then, **in this order**:
    and go on to step 3. A skipped run is deferred to CI, not lost: the full
    self-test still runs there, on the PR, or on the workflow's schedule
    where the step is `selftest.sh --ci`, which skips the upstream suites
-   on the same answer. On `run`,
+   on the same answer.
+   On `run`, ask where it runs before anything else:
+   `bash scripts/selftest-needed.sh --where`. On `ci` (exit 1, a line
+   beginning `selftest-where: ci`) start no self-test here, the `--floors`
+   suites included: the `selftest-windows` job runs the selection on the
+   pull request. Paste its line into `## Notes` as
+   `- Self-test left to CI at GATES → REVIEW (<date>): selftest-where: ci — ...`
+   and go on to step 3 on step 1's `Verdict: Ship.` alone; step 7 reads
+   the job. Anything else is `local`: the rest of this step, as written.
+   Cases (b) and (c) below stay local whatever it answers.
+   On `run`, first ask
+   `bash scripts/selftest-needed.sh --floors`: it names the suites whose
+   floor line this story's diff changed, and `floors`, the suite that
+   checks the copied table, when the change is in `floors.conf`. Run each
+   suite it names on its own, `bash scripts/selftest.sh <suite>`, one after
+   another, each detached as the `--changed` run below is and each ended
+   before the next starts, and all of them before the `--changed` run
+   starts. A single suite does not wait in the machine queue, and it
+   enforces its own floor. Paste each run's last line into `## Notes`. A
+   suite that fails there would fail the `--changed` run too, much later:
+   it takes GATES' own routes now (the feature-developer, or RED if a test
+   is wrong), and you do not start the `--changed` run on that tree. When
+   `--floors` names none (exit 1), go straight on. The `--changed` run
+   still selects and runs these suites; nothing is taken out of it. Then
    `SELFTEST_JOBS=4 bash scripts/selftest.sh --changed` — the suites this
    story's diff can break, once, while the story is still at GATES.
    `selftest-needed.sh --suites` chooses them: a suite that mentions a
@@ -442,6 +520,9 @@ Then, **in this order**:
    `gates.sh` cannot stand in for. Fix anything it reports before pushing.
 6. Push the branch and open a PR whose body links the story file and lists the
    acceptance criteria with the test that covers each.
+7. Where the last self-test line in `## Notes` says it was left to CI, the
+   pull request is not ready until REVIEW → DONE's `selftest-windows`
+   paragraph is done: `bash scripts/procedure.sh $1 --parts REVIEW` prints it.
 
 The phase is set **before** the commit, and the order is not cosmetic:
 `check-boundaries.sh` reads the phase out of the *committed* story frontmatter,
@@ -455,6 +536,32 @@ read from the workflow files, and ends with step 5's check. It judges the
 commit, so it can only run after step 4. It runs the self-test twice and the
 gates again, so it is the better check where it is fast and never a
 substitute for step 2 where it is not.
+
+`--suites` maps a changed path to every suite whose source names it, ending
+where the path ends, comments and test data included. A path a suite names
+only as test data counts as mentioned, never as unmapped (which gives `all`).
+A suite's `# fixture-only: <path>` line says it only writes its own copy of
+that path: the suite is then not selected for it, unless its source also
+names the path under `$REPO_ROOT/`.
+
+Verification is a ladder, and every rung is something you run, or have run
+under `scripts/attest.sh` and check - never something you are told:
+
+- **A report of success is a claim.** Read the files the subagent says it
+  wrote. Its tests and its gate run - `--fast` in RED, the full run in
+  GREEN - ran through `bash scripts/attest.sh --`, and
+  `bash scripts/attest.sh check -- <the same words>` is how you check that
+  claim without paying for the run twice: `fresh` means it ran on the tree as it
+  is now, and you read its `exit:`, `last:` and log; `stale`, `void` or `none`
+  means you run it, directly - you run only `check`, never `attest.sh --`
+  yourself, except for the full gates at GATES and the self-test, which are
+  yours (above). The full gate run is still run, never assumed, before
+  anything is declared done.
+- **A claim about what a runner discovers is checked by running the runner.**
+  Never by reading its configuration. Ask `vitest list`, `pytest
+  --collect-only`, `cargo test --workspace --no-run` what they can see, and
+  record the answer as a `discovery` line in `project.conf`. `quality-gates`
+  has the case where a coverage threshold covered a directory no project ran.
 
 **REVIEW → DONE.** Only once the PR is merged. Set the phase to DONE, clear the
 lock with `bash scripts/phase.sh clear`, and relay the report that
@@ -480,7 +587,21 @@ commit with identical code, both timed out. Check the hooks as well as the tests
 for anything driving a GPU the cost lands in teardown, where the local machine
 reports nothing at all. A gate that reached REVIEW marked *pending CI* is checked
 here too, and its CI run quoted into `## Notes` on a line carrying the gate id
-and the run URL, or `check-boundaries.sh` refuses to call the story DONE.
+and the run URL, or `phase.sh` refuses to call the story DONE.
+
+Where the last self-test line in `## Notes` says it was left to CI, the pull
+request is not ready until the `selftest-windows` check has concluded
+`success` on its head commit and that run's log holds
+`N harness suite(s) passed.`. Wait with one command that returns when the
+check concludes, not a poll. `skipped`, `cancelled`, a check that never
+reports, and a `success` whose log lacks that line (the job ran no suite)
+are not success: each is a CI failure on the open pull request, as below.
+Write
+`- selftest-windows (<date>): success on <head commit>, <run URL>, <duration>, <that line>`
+in `## Notes`, uncommitted until the story's next commit, a fix or the
+REVIEW → DONE commit: a commit of its own would start the job again. After
+a fix, read the check again on the new head. This procedure requires the
+check; GitHub requires it only if the repository has a rule that does.
 
 While the story is at REVIEW, feedback on the open PR that asks for a change -
 a reviewer's comment, a CI failure - is not yours to judge inline. Dispatch a
@@ -491,13 +612,21 @@ feedback, the story id and its
 `Acceptance criteria` and `Contract` sections; it reads each item against the
 contract, changes no file, and labels each item that needs a change with a
 `Route`, `GATES`, `RED` or `AMEND`, exactly as the `diff-review` skill defines
-them. You follow and check each label as GATES → REVIEW step 1 says - ask
+them. Paste its report into `## Diff review` as a further round, so its
+findings have numbers a `Carried to GREEN:` line can name. You follow and
+check each label as GATES → REVIEW step 1 says - ask
 `bash scripts/classify.sh` about each path its fix names, and send a label
 you cannot follow back to a fresh REVIEW-row dispatch to be relabelled -
 then leave REVIEW deliberately, with `bash scripts/phase.sh set $1 GATES` or
 `RED`, or put the `AMEND` question to the user. Setting the phase, clearing
 the lock, reading the CI timings and relaying `bash scripts/plan.sh after $1`
 stay yours.
+
+When a story closes, and at the end of every run, the report of what comes next
+is the output of `bash scripts/plan.sh after <id>` (which `phase.sh set <id>
+DONE` prints for you), relayed to the user as printed - never reconstructed
+from memory. Your messages to the user follow `rules.md`, "Reporting to the user";
+story files and handoffs do not, and stay complete.
 
 **Returning to RED from GREEN or GATES.** A test that is wrong sends the story
 back to RED; it is never edited into passing. The trigger is wider than that,
@@ -618,6 +747,63 @@ Rules for you as orchestrator:
 - Stop and ask the user on any product ambiguity. Do not invent scope. A
   subagent that escalates a scope question instead of resolving it quietly has
   done the right thing; answer it rather than sending it back.
+
+For each phase, dispatch the specialist as a subagent and give it everything it
+needs in the prompt — it starts with an empty context. Take each section below
+with `bash scripts/story.sh section <id> <name>` and paste it, rather than
+reading the whole story file:
+
+- the story id and file path
+- the acceptance criteria, restated (`Acceptance criteria`)
+- the story's `## Contract` (`Contract`) - module paths, exact signatures, the
+  semantics behind each number, the accessible markup, the oracle partition,
+  and the callers of any existing export whose signature changes. The PLANNED
+  dispatch writes it before RED; RED may amend a block in place with a reason,
+  and GREEN builds what the amended block says. See `story-authoring`
+- the relevant wiki constraints
+- the exact command to run its tests or gates
+
+Dispatch each one on the model `## Model guidance` plans for that phase, passed
+explicitly - it can differ from the agent's own `model:`: `lead-po` is declared
+`fable` and SCAFFOLD runs it on `opus`.
+
+**Record the resolved model of every dispatch in the story**, by name, under
+`## Model guidance`, never the word "default": a subagent that was overridden
+is asked to say so, and you write down what actually ran.
+
+The roles split by kind of work, a decision rather than a default. The user's
+split of 2026-11-11: `/advance-story`, `/complete-story` and `/security-audit`
+declare `opus`, as do `test-developer`, `feature-developer` and
+`mutation-tester`; the planning commands, `lead-po` and `lead-designer` declare
+`fable`. Inside a story `fable` is reached by dispatch, on the PLANNED,
+DIFF-REVIEW, REVIEW and ADJUDICATE rows: a `lead-po` plans, reviews the diff,
+reads PR feedback, judges a contract claim. The reason is usage: an orchestrating
+session re-sends its whole context every turn and mostly runs a script, checks
+a record and dispatches, so that high-volume work moves to `opus` and `fable`
+keeps the highest-leverage judgement (release 78 had the orchestrating
+commands on `fable`; `models.conf`'s header has the earlier history). What
+survives every change is the asymmetry: GREEN and GATES stay on the model
+judged stronger at the work, because a weaker model's failure there, reaching
+green by weakening a test, is the one this harness exists to prevent.
+
+Change it deliberately, per role, and record the decision and the outcome. What
+you may not do is leave it unstated: a session setting or an explicit override
+can still win, and the orchestrator cannot see which did (the case: `tdd-cycle`,
+`reference/cases.md`, ""The default model" against itself"). Hence the other
+half of the rule: **`lead-po` records the resolved model of every dispatch, by
+name, in the story.**
+
+**The per-phase plan is `.claude/harness/models.conf`, not a judgement made
+fresh each story.** `bash scripts/plan.sh write <id>` renders it into the
+story's `## Model guidance` at the end of PLANNED, once the contract exists. Its
+rows split by kind of work, as above: PLANNED, DIFF-REVIEW, REVIEW, ADJUDICATE
+on `fable`, each a `lead-po` dispatch, every phase that writes or tests code on
+`opus`, with no row moving with the story. GREEN and GATES never move to a
+model judged weaker at the work, because a weaker model's failure there is
+reaching green by weakening a test. A story that wants a different answer says
+so in its own `## Model guidance` with a success condition that could come out
+either way - it does not edit the policy file. And the plan is still not the
+record: what each dispatch RESOLVED to goes in underneath it, by name.
 
 Finish by reporting, as `rules.md`, "Reporting to the user" says: the phase you
 moved from and to, what changed, the real command output that justifies it, and

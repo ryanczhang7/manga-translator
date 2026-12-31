@@ -84,60 +84,6 @@ has_content() {
        }'
 }
 
-# has_pasted_output   True if stdin contains a fenced or indented block, which
-# is what a pasted command output looks like in a story file. It cannot tell
-# real output from prose in a fence, and does not try: it separates "here is
-# what happened" from "trust me, it happened", which is the distinction the
-# non-negotiables are actually about.
-# has_waiver   True if stdin, comments removed, says the word "waived". The
-# third instance of the same pipeline, and the one that would have been missed
-# by fixing only the two named helpers - `printf | strip_comments | grep -qiE`,
-# with the same buffering writer and the same early-exiting reader.
-has_waiver() {
-  awk '{ s = s $0 "\n" }
-       END {
-         while ((i = index(s, "<!--")) > 0) {
-           r = substr(s, i); j = index(r, "-->")
-           if (j == 0) { s = substr(s, 1, i - 1); break }
-           s = substr(s, 1, i - 1) substr(r, j + 3)
-         }
-         exit (tolower(s) ~ /(^|[^a-z])waived([^a-z]|$)/) ? 0 : 1
-       }'
-}
-
-# has_owner   True if stdin, comments removed, declares `Owner: <PHASE>`. The
-# FOURTH instance of the pipeline, and the one that makes the case for removing
-# the pipe rather than `pipefail`: it is not one of the named helpers, so fixing
-# only those would have left a large ## Deferred verifications refused for
-# naming no owner while naming one in its first line.
-has_owner() {
-  awk '{ s = s $0 "\n" }
-       END {
-         while ((i = index(s, "<!--")) > 0) {
-           r = substr(s, i); j = index(r, "-->")
-           if (j == 0) { s = substr(s, 1, i - 1); break }
-           s = substr(s, 1, i - 1) substr(r, j + 3)
-         }
-         exit (tolower(s) ~ /(^|[^a-z])owner[^a-z]*:?[^a-z]*(red|green|gates|review|done)([^a-z]|$)/) ? 0 : 1
-       }'
-}
-
-# One awk, for the reason spelled out on has_content above.
-has_pasted_output() {
-  awk '{ s = s $0 "\n" }
-       END {
-         while ((i = index(s, "<!--")) > 0) {
-           r = substr(s, i); j = index(r, "-->")
-           if (j == 0) { s = substr(s, 1, i - 1); break }
-           s = substr(s, 1, i - 1) substr(r, j + 3)
-         }
-         n = split(s, lines, "\n")
-         for (k = 1; k <= n; k++)
-           if (lines[k] ~ /^[[:space:]]*(```|~~~)/ || lines[k] ~ /^    [^[:space:]]/) exit 0
-         exit 1
-       }'
-}
-
 # story_field <file|-> <key>   A frontmatter value.
 story_field() { frontmatter_value "$1" "$2"; }   # lib.sh
 
@@ -247,6 +193,13 @@ fi
 # --- 3. The diff, and the story it belongs to --------------------------------
 if ! git rev-parse --verify "$BASE" >/dev/null 2>&1; then
   note "base ref '$BASE' not available; skipped diff checks"
+  exit $fail
+fi
+
+# Everything below reads the diff by category: with the `manifest` rules cut
+# off, 3i finds nothing to check and says nothing (HARNESS-185).
+if ! rules_whole "$HARNESS_DIR/paths.conf"; then
+  problem 'cannot judge the diff: .claude/harness/paths.conf is missing, empty, cut short or unreadable: it must hold a `test` rule and the rule `docs | **/*.md`'
   exit $fail
 fi
 
@@ -501,25 +454,22 @@ case "$ph:$story_type" in
           # `## Gate results` is excluded implicitly: gates.sh writes the BLOCKED
           # line there and nothing else, and it carries neither phrase.
           ok "recorded gate result: $res"
-          bgates=$(printf '%s\n' "$gr" | sed -nE 's/^[[:space:]]*BLOCKED[[:space:]]+([^ (]+).*/\1/p' | sort -u)
-          if [ -z "$bgates" ]; then
-            problem "story $sid: the record says blocked but no BLOCKED line names a gate. Re-run 'bash scripts/gates.sh'."
-          fi
-          for g in $bgates; do
-            if [ "$ph" = "REVIEW" ]; then
-              if grep -qiE "$g.*pending CI|pending CI.*$g" "$sfile"; then
-                ok "blocked gate '$g' is recorded as pending CI"
-              else
-                problem "story $sid: gate '$g' was BLOCKED - the environment would not launch it - and nothing in the story says so. Record the PO decision on one line naming the gate and 'pending CI': which gate, the log line quoted, and what makes this the environment rather than the code. See /advance-story, GATES."
-              fi
-            else
-              if grep -qiE "$g.*https?://|https?://.*$g" "$sfile"; then
-                ok "blocked gate '$g' was verified on CI"
-              else
-                problem "story $sid: gate '$g' was BLOCKED locally and has not been verified on CI, so this story is not DONE. Quote the PR's CI run for it in the story - one line carrying the gate id and the run URL - or re-run the gates somewhere they are not blocked."
-              fi
-            fi
-          done ;;
+          # The reading is blocked_gate_verdicts, in lib.sh.
+          while IFS=$'\t' read -r kind g said ran; do
+            if [ "$kind" = gate ]; then bgates="${bgates:+$bgates$'\n'}$g"; fi
+            case "$kind:$ph:$said:$ran" in
+              unnamed:*)
+                problem "story $sid: the record says blocked but no BLOCKED line names a gate. Re-run 'bash scripts/gates.sh'." ;;
+              gate:REVIEW:pending:*)
+                ok "blocked gate '$g' is recorded as pending CI" ;;
+              gate:REVIEW:*)
+                problem "story $sid: gate '$g' was BLOCKED - the environment would not launch it - and nothing in the story says so. Record the PO decision in ## Notes, on one line naming the gate and 'pending CI': which gate, the log line quoted, and what makes this the environment rather than the code. See /advance-story, GATES." ;;
+              gate:DONE:*:run)
+                ok "blocked gate '$g' was verified on CI" ;;
+              gate:DONE:*)
+                problem "story $sid: gate '$g' was BLOCKED locally and has not been verified on CI, so this story is not DONE. Quote the PR's CI run for it in ## Notes - one line carrying the gate id and the run URL - or re-run the gates somewhere they are not blocked." ;;
+            esac
+          done <<< "$(blocked_gate_verdicts "$sfile")" ;;
         *) problem "story $sid: recorded gate result is '$res'" ;;
       esac
       rec=$(printf '%s\n' "$gr" | sed -nE 's/^[[:space:]]*tree:[[:space:]]*([0-9a-f]+).*/\1/p' | head -1)
@@ -610,31 +560,76 @@ done
 # prose does not fail a build. The story that ran its deferred control ran it
 # because it had written the promise into its own report twice.
 #
-# So the block has two obligations, and each is one line of grep: it names the
-# phase that owns the entry, and by the time a PR exists it carries either the
-# output of having run it or an explicit waiver. A waiver is a decision the
-# next person can argue with; silence is not.
-dv="$(section "$sfile" "Deferred verifications")"
-if printf '%s\n' "$dv" | has_content; then
+# So each entry has two obligations: it names the phase that owns it, and by the
+# time a PR exists it carries either the output of having run it or an explicit
+# waiver. A waiver is a decision the next person can argue with; silence is not.
+#
+# Entry by entry, because judged whole one result discharged every promise in
+# the section. An entry is headed by a line that begins `**DV-<n>`, and runs to
+# the next such line; what is above the first is no entry's. One owned by REVIEW
+# with no result is noted at REVIEW, where the result may need the open pull
+# request, and refused at DONE. A section with no such heading is judged whole.
+#
+# A line inside a closed fence is content, so a pasted heading starts no entry:
+# the rest of the fence, its closing line included, would be that entry's result.
+# A fence never closed is refused where the section has a heading, because which
+# lines are inside it, and so whose they are, cannot be told.
+#
+# dv_verdicts (lib.sh) reads the section, for this block and for phase.sh when a
+# story is set to DONE. What is printed about each verdict is here; after unsplit, nothing.
+dv="$(dv_verdicts "$sfile")"
+dv_owner_ok=1; dv_ok=1; dv_n=0
+while IFS=$'\t' read -r dv_kind id dv_owner dv_result dv_review; do
+  case "$dv_kind" in
+    unsplit) problem "story $sid: could not split ## Deferred verifications into its entries"; dv=""; break ;;
+    fence)
+      problem "story $sid: ## Deferred verifications: a fence in the section is never closed, or another is opened inside it, so whose a line is cannot be told and no entry was judged. A fence is opened by a line that begins, indented or not, with three or more backticks or tildes, and closed by a later line of nothing but the same character, at least as many of them. A line that begins '## ' ends the section, inside a fence too: put a space in front of a pasted one. Close the fence; where the pasted text has fence lines of its own, put it in a longer fence."
+      ;;
+    entry)
+      dv_n=$((dv_n+1))
+      [ "$dv_owner" = unowned ] || continue
+      dv_owner_ok=0
+      problem "story $sid: ## Deferred verifications: $id does not declare an owner. Write 'Owner: GATES' (or RED, GREEN, REVIEW) in that entry, on or below a line that begins **$id. An owner declared in another entry, or above the first entry, does not count: each entry is judged by itself."
+      ;;
+  esac
+done <<< "$dv"
+if [ "$dv_n" -gt 0 ]; then
+  [ "$dv_owner_ok" -eq 0 ] || ok "## Deferred verifications names the phase that owns each entry"
+  while IFS=$'\t' read -r dv_kind id dv_owner dv_result dv_review; do
+    [ "$dv_kind" = entry ] && [ "$dv_result" = none ] || continue
+    dv_ok=0
+    if [ "$ph" = "REVIEW" ] && [ "$dv_review" = review ]; then
+      note "## Deferred verifications: $id is owned by REVIEW and has no result yet. That is not refused while the story is at REVIEW, where the result may need the open pull request; it is refused once the story is DONE. Paste the result below a line that begins **$id, or write WAIVED with the reason in that entry, in the story's next commit."
+    else
+      problem "story $sid: ## Deferred verifications: $id has no result and no waiver. What counts as a result is the shape, not the words: a line beginning with three backticks or three tildes (a fence), or a line indented by exactly four spaces - a tab does not count, nor does inline code in backticks, nor anything inside an HTML comment. Paste the output as such a block below a line that begins **$id - what was mutated and what failed - or write WAIVED with the reason in that entry. A result or a waiver in another entry, or above the first entry, does not count: each entry is judged by itself."
+    fi
+  done <<< "$dv"
+  if [ "$dv_ok" -eq 1 ]; then
+    if [ "$dv_n" -eq 1 ]; then dv_n="its 1 entry"; else dv_n="each of its $dv_n entries"; fi
+    ok "## Deferred verifications carries a result or a waiver for $dv_n"
+  fi
+fi
+while IFS=$'\t' read -r dv_kind dv_owner dv_result; do
+  [ "$dv_kind" = whole ] || continue
   # `Owner: <PHASE>`, declared - not a phase word loose in the prose. The first
   # version grepped the whole block for any phase name, and the story template
   # asks the author to write "why the phase that wants it cannot run it", so the
   # very sentence the template prompts ("RED cannot run this") satisfied the
   # check with no owner named. A check that its own boilerplate discharges is
   # not a check.
-  if printf '%s\n' "$dv" | has_owner; then
+  if [ "$dv_owner" = owned ]; then
     ok "## Deferred verifications names the phase that owns each entry"
   else
     problem "story $sid: ## Deferred verifications does not declare an owner. Write 'Owner: GATES' (or RED, GREEN, REVIEW) beside what it verifies. A phase merely NAMED in the prose is not an owner - the template asks you to say why the phase that wants it cannot run it, so 'RED cannot run this' would otherwise discharge this check while naming nobody."
   fi
-  if printf '%s\n' "$dv" | has_pasted_output; then
+  if [ "$dv_result" = block ]; then
     ok "## Deferred verifications carries its result"
-  elif printf '%s\n' "$dv" | has_waiver; then
+  elif [ "$dv_result" = waiver ]; then
     ok "## Deferred verifications carries an explicit waiver"
   else
     problem "story $sid: ## Deferred verifications has no result and no waiver. The phase that owned it has passed and nothing says what happened. What counts as a result is the shape, not the words: a line beginning with three backticks or three tildes (a fence), or a line indented by exactly four spaces - a tab does not count, nor does inline code in backticks, nor anything inside an HTML comment. Paste the output as such a block - what was mutated and what failed - or write WAIVED with the reason. This is the control that makes a threshold or a round trip mean anything; skipping it silently is the failure it was filed against."
   fi
-fi
+done <<< "$dv"
 
 
 # 3i. A RED commit may declare a test dependency, and nothing else

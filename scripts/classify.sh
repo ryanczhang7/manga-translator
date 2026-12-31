@@ -31,6 +31,9 @@
 # ones would hand the caller build output. Probe artifacts are excluded by their
 # CLASSIFICATION - see the `__probe_` convention in paths.conf - never by
 # whether they happen to be committed yet.
+#
+# EXIT STATUS. 0 answered, 1 could not classify (no lib.sh, or a damaged
+# paths.conf: HARNESS-185), 2 a wrong call.
 
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -67,6 +70,11 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
+
+# Without its rules every path is `source`, which reads like an answer
+# (HARNESS-185). 1, as for a lib.sh that does not load: 2 is a wrong call.
+rules_whole "$HARNESS_DIR/paths.conf" \
+  || { printf 'classify: cannot classify: %s\n' '.claude/harness/paths.conf is missing, empty, cut short or unreadable: it must hold a `test` rule and the rule `docs | **/*.md`' >&2; exit 1; }
 
 # The category has to be one the classifier can actually return. A typo'd
 # `--only sources` otherwise returns nothing at all, which reads exactly like

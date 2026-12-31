@@ -2192,10 +2192,12 @@ H136_MARKS_J="$(IFS='|'; printf '%s' "${H136_MARKS[*]}")"
 H136_PHASES=(PLANNED RED GREEN GATES REVIEW)
 H136_OPEN='procedure: printing every block: '
 # C-4's two command lines and complete-story's (AC-4, AC-6), whole lines.
+# HARNESS-150 (Contract C-3) moves the three that name the story to
+# `$ARGUMENTS[0]`: the client counts `$N` from 0, so `$1` was the second word.
 H136_SHOW_LINE='!`bash scripts/phase.sh show`'
-H136_PROC_LINE='!`bash scripts/procedure.sh $1`'
-H136_CS_LINE='!`bash scripts/procedure.sh $1 --parts phase,returns,rules`'
-H136_CS_SPAN='`bash scripts/procedure.sh $1 --parts phase`'
+H136_PROC_LINE='!`bash scripts/procedure.sh $ARGUMENTS[0]`'
+H136_CS_LINE='!`bash scripts/procedure.sh $ARGUMENTS[0] --parts phase,returns,rules`'
+H136_CS_SPAN='`bash scripts/procedure.sh $ARGUMENTS[0] --parts phase`'
 H136_CS_SET='bash scripts/phase.sh set'
 
 # The frontmatter of advance-story.md on a655175 (release 155), read out
@@ -2209,15 +2211,16 @@ allowed-tools: Bash(bash scripts/phase.sh:*), Bash(bash scripts/gates.sh:*), Bas
 ---
 EOF
 )"
-# C-4's body, which the AC-5 fixtures below use as the short command file.
+# C-4's body, which the AC-5 fixtures below use as the short command file;
+# HARNESS-150 (C-3) names the story in it as `$ARGUMENTS[0]`.
 H136_SHORT_BODY="$(cat <<'EOF'
-Story: $1
+Story: $ARGUMENTS[0]
 
 Current harness state:
 !`bash scripts/phase.sh show`
 
 The procedure for the phase this story is in:
-!`bash scripts/procedure.sh $1`
+!`bash scripts/procedure.sh $ARGUMENTS[0]`
 EOF
 )"
 
@@ -2637,6 +2640,163 @@ done
 h136_use "$H136_SYN"
 
 # ---------------------------------------------------------------------------
+# HARNESS-170. The story commands hand the script the first word typed, and
+# people type `/advance-story HARNESS-150, please`. A trailing run of `,` `.`
+# `;` `:` is removed from the id before anything judges it, unless the id as
+# typed is valid and has a story file (Contract C-1). The fixture is
+# HARNESS-136's, over the synthetic procedure file: F-GREEN is a `feature`
+# story at GREEN, and no story file named F-GREEN plus a character of the set
+# exists. Byte equality between two runs of the script is blind on its own -
+# two fail-open prints of one file are nearly equal - so every describe that
+# compares against the bare id first asserts, on the bare run itself, that it
+# is a phase print (Contract C-3, `## Context`'s measurement trap).
+H170_ID=F-GREEN
+H170_MODES=("" "--parts phase,returns,rules")
+# h170_dollar1   How many stdout lines hold a literal `$1`.
+h170_dollar1() { awk 'index($0, "$1") { c++ } END { print c + 0 }' "$H136_OUT"; }
+# h170_blocks <id>   The phases, of the five, whose block's first line (with
+# `$1` as <id>) is a whole stdout line, space-separated.
+h170_blocks() {
+  local p first out=""
+  for p in "${H136_PHASES[@]}"; do
+    first="$(h136_cut "$H136_SYN" "$1" "$p" | awk 'NR == 1 { sub(/\r$/, ""); print }')"
+    [ -n "$first" ] && [ "$(h136_has_line "$first")" != 0 ] && out="$out $p"
+  done
+  printf '%s' "${out# }"
+}
+# h170_bare <label> <save-to> [args...]   AC-1's control, on the bare id's own
+# run: its print is not a fail-open print, holds the GREEN block's first line
+# and no other phase's, and holds no `$1`. Its stdout is kept in <save-to>.
+h170_bare() {
+  local label="$1" save="$2" first; shift 2
+  h136_run "$@"
+  first="$(h136_first)"
+  assert_eq "$label: control, the bare id's print does not begin \`procedure:\`" "a phase print" \
+    "$(case "$first" in procedure:*) printf 'a reason line: %s' "$first" ;; *) printf 'a phase print' ;; esac)"
+  assert_eq "$label: control, the bare id's print holds the first line of the GREEN block and of no other phase's" \
+    GREEN "$(h170_blocks "$H170_ID")"
+  assert_eq "$label: control, the bare id's print holds no \`\$1\`" 0 "$(h170_dollar1)"
+  cp "$H136_OUT" "$save"
+}
+# h170_same_as <label> <saved> [args...]   Exit 0, and stdout byte for byte
+# the bare id's print kept in <saved>.
+h170_same_as() {
+  local label="$1" saved="$2"; shift 2
+  h136_run "$@"
+  assert_eq "$label: exits 0" 0 "$RC"
+  assert_eq "$label: stdout is, byte for byte, the bare id's" same \
+    "$(if [ -s "$saved" ] && cmp -s "$saved" "$H136_OUT"; then printf same
+       else printf 'differs: expected %s bytes, got %s; first line: %s' "$(wc -c < "$saved" | tr -d ' ')" \
+              "$(wc -c < "$H136_OUT" | tr -d ' ')" "$(h136_first)"; fi)"
+}
+# h170_parts <mode>   The parts F-GREEN's print is cut to in <mode>.
+h170_parts() { if [ -n "$1" ]; then printf 'GREEN,returns,rules'; else printf 'head,GREEN,returns,rules,finish'; fi; }
+
+describe "HARNESS-170 AC-1: an id typed with one trailing \`,\` \`.\` \`;\` or \`:\` gets the bare id's print"
+
+h136_use "$H136_SYN"
+assert_eq "HARNESS-170 AC-1: precondition: the fixture has no story file named $H170_ID plus a character of the set" \
+  none "$(m=""; for c in , . ';' ':'; do [ -e "$H136_T/docs/backlog/stories/$H170_ID$c.md" ] && m="$m $H170_ID$c"; done
+          printf '%s' "${m:-none}")"
+k=0
+for a in "${H170_MODES[@]}"; do
+  w="${a:-no --parts}"; k=$((k + 1))
+  # shellcheck disable=SC2086 # $a is one option and its list, or nothing
+  h170_bare "HARNESS-170 AC-1 [$w] $H170_ID" "$WORK/h170-bare-$k.out" "$H170_ID" $a
+  for c in , . ';' ':'; do
+    # shellcheck disable=SC2086
+    h170_same_as "HARNESS-170 AC-1 [$w] '$H170_ID$c'" "$WORK/h170-bare-$k.out" "$H170_ID$c" $a
+  done
+done
+h136_expect_parts "HARNESS-170 AC-1 [--parts all] control, the bare id's whole file with every \$1 as $H170_ID and no reason line" \
+  "$H136_SYN" "$H170_ID" all "$H170_ID" --parts all
+cp "$H136_OUT" "$WORK/h170-bare-all.out"
+for c in , . ';' ':'; do
+  h170_same_as "HARNESS-170 AC-1 [--parts all] '$H170_ID$c' --parts all" "$WORK/h170-bare-all.out" "$H170_ID$c" --parts all
+done
+
+describe "HARNESS-170 AC-2: a trailing run of more than one character of the set is removed whole"
+
+h136_use "$H136_SYN"
+k=0
+for a in "${H170_MODES[@]}"; do
+  w="${a:-no --parts}"; k=$((k + 1))
+  # shellcheck disable=SC2086
+  h170_bare "HARNESS-170 AC-2 [$w] $H170_ID" "$WORK/h170-bare-$k.out" "$H170_ID" $a
+  for r in ',,' '.,' '...' ',.;:'; do
+    # shellcheck disable=SC2086
+    h170_same_as "HARNESS-170 AC-2 [$w] '$H170_ID$r'" "$WORK/h170-bare-$k.out" "$H170_ID$r" $a
+  done
+done
+
+# The twin, TWIN-1. at RED beside TWIN-1 at GATES, exists only inside this
+# describe: written at the top of each pass, both removed at the end, so no
+# HARNESS-136 assertion sees a changed fixture (AC-6).
+describe "HARNESS-170 AC-3: an id valid as typed with a story file is used unchanged, its trailing \`.\` and all"
+
+h136_use "$H136_SYN"
+for a in "${H170_MODES[@]}"; do
+  w="${a:-no --parts}"
+  if [ -n "$a" ]; then pd=RED,returns,rules; pb=GATES,returns,rules
+  else pd=head,RED,returns,rules,finish; pb=head,GATES,returns,rules,finish; fi
+  h136_story TWIN-1. feature RED
+  h136_story TWIN-1 feature GATES
+  # shellcheck disable=SC2086
+  h136_expect_parts "HARNESS-170 AC-3 [$w] 'TWIN-1.', with its own story file at RED, gets the RED parts with \$1 as TWIN-1., not its twin TWIN-1's at GATES" \
+    "$H136_SYN" TWIN-1. "$pd" TWIN-1. $a
+  # shellcheck disable=SC2086
+  h136_expect_parts "HARNESS-171 AC-1 [$w] 'TWIN-1.,', while TWIN-1. at RED and TWIN-1 at GATES both have story files, gets TWIN-1's GATES parts with \$1 as TWIN-1: the whole run goes, and the strip does not stop at TWIN-1." \
+    "$H136_SYN" TWIN-1 "$pb" TWIN-1., $a
+  rm -f "$H136_T/docs/backlog/stories/TWIN-1..md"
+  # shellcheck disable=SC2086
+  h136_expect_parts "HARNESS-170 AC-3 [$w] control: with TWIN-1.'s story file taken away, 'TWIN-1.' gets TWIN-1's GATES parts with \$1 as TWIN-1" \
+    "$H136_SYN" TWIN-1 "$pb" TWIN-1. $a
+done
+rm -f "$H136_T/docs/backlog/stories/TWIN-1..md" "$H136_T/docs/backlog/stories/TWIN-1.md"
+
+describe "HARNESS-170 AC-4: an id still unservable once its trailing run is removed fails open, judged on what is left"
+
+h136_use "$H136_SYN"
+for a in "${H170_MODES[@]}"; do
+  w="${a:-no --parts}"
+  for x in '../x,' 'a/b.' ',' '...'; do
+    # shellcheck disable=SC2086
+    h136_expect_open "HARNESS-170 AC-4 [$w] '$x': what is left is not one path component, or nothing is, and \$1 is left as it is" \
+      "$H136_SYN" 'the id is not one path component' '' "$x" $a
+  done
+  for x in 'NOPE-1,' 'NOPE-1.'; do
+    # shellcheck disable=SC2086
+    h136_expect_open "HARNESS-170 AC-4 [$w] '$x': what is left, NOPE-1, has no story file, and \$1 becomes NOPE-1" \
+      "$H136_SYN" 'NOPE-1 has no story file' NOPE-1 "$x" $a
+  done
+  # shellcheck disable=SC2086
+  h136_expect_open "HARNESS-170 AC-4 [$w] 'F-DONE,': the bare id's DONE reason, word for word, and \$1 becomes F-DONE" \
+    "$H136_SYN" 'F-DONE is in phase DONE, which has no block of its own' F-DONE 'F-DONE,' $a
+  # shellcheck disable=SC2086
+  h136_expect_open "HARNESS-170 AC-4 [$w] 'C-CHORE;': the bare id's chore reason, word for word, and \$1 becomes C-CHORE" \
+    "$H136_SYN" 'C-CHORE is a chore story' C-CHORE 'C-CHORE;' $a
+  # shellcheck disable=SC2086
+  h136_expect_parts "HARNESS-170 AC-4 [$w] control: '$H170_ID,', a feature story at GREEN, gets its parts and no reason line" \
+    "$H136_SYN" "$H170_ID" "$(h170_parts "$a")" "$H170_ID," $a
+done
+
+describe "HARNESS-170 AC-5: anything but a trailing run of the set still fails open, \$1 unfilled, as before"
+
+h136_use "$H136_SYN"
+for a in "${H170_MODES[@]}"; do
+  w="${a:-no --parts}"
+  for x in ",$H170_ID" "$H170_ID,x" "$H170_ID!" "$H170_ID?" "$H170_ID)" "\"$H170_ID\""; do
+    # shellcheck disable=SC2086
+    h136_expect_open "HARNESS-170 AC-5 [$w] '$x' is not one path component, and \$1 is left as it is" \
+      "$H136_SYN" 'the id is not one path component' '' "$x" $a
+  done
+  # shellcheck disable=SC2086
+  h136_expect_parts "HARNESS-170 AC-5 [$w] control: '$H170_ID,' for the same story is served (AC-1)" \
+    "$H136_SYN" "$H170_ID" "$(h170_parts "$a")" "$H170_ID," $a
+done
+h136_use "$H136_SYN"
+
+# ---------------------------------------------------------------------------
 describe "HARNESS-136 AC-4: the command file is short, and each phase's print is at most 60% of the whole"
 
 A136="$ADVANCE"
@@ -2776,6 +2936,11 @@ assert_eq "AC-5 control: for route_problems, the short command file alone has no
 # ---------------------------------------------------------------------------
 describe "HARNESS-136 AC-6: complete-story reads the phase's block, and lead-po says where the procedure is"
 
+# HARNESS-156 (story C-4 a, C-5): the lead-po clause reads the section that
+# carries C-4 (a)'s pointer to `bash scripts/procedure.sh` once the
+# orchestrating section has left lead-po.md for the procedure itself.
+H156_LP_HEAD='## When you are dispatched inside a story'
+
 # h136_ac6_problems <root>   One line per AC-6 clause.
 h136_ac6_problems() {
   local root="$1" para hit=0
@@ -2799,17 +2964,17 @@ h136_ac6_problems() {
   local on=0 sec=""
   for l in "${LN[@]}"; do
     case "$l" in
-      '## Orchestrating'*) on=1; continue ;;
+      "$H156_LP_HEAD") on=1; continue ;;
       '## '*) [ "$on" = 1 ] && break ;;
     esac
     [ "$on" = 1 ] && sec="$sec $l"
   done
   squash "$sec"
-  case "$Q" in *'bash scripts/procedure.sh'*) ;; *) printf '%s: its `## Orchestrating` does not name `bash scripts/procedure.sh`\n' "$LEADPO" ;; esac
+  case "$Q" in *'bash scripts/procedure.sh'*) ;; *) printf '%s: its `%s` does not name `bash scripts/procedure.sh`\n' "$LEADPO" "$H156_LP_HEAD" ;; esac
   return 0
 }
 
-assert_eq "AC-6 h136_ac6_problems over the real tree prints nothing: complete-story permits \`$TOOL_PROC\`, carries \`$H136_CS_LINE\` once and says to read each phase's block with $H136_CS_SPAN after \`$H136_CS_SET\`; lead-po's \`## Orchestrating\` names \`bash scripts/procedure.sh\`" \
+assert_eq "AC-6 h136_ac6_problems over the real tree prints nothing: complete-story permits \`$TOOL_PROC\`, carries \`$H136_CS_LINE\` once and says to read each phase's block with $H136_CS_SPAN after \`$H136_CS_SET\`; lead-po's \`$H156_LP_HEAD\` (HARNESS-156: where its orchestrating section was) names \`bash scripts/procedure.sh\`" \
   "" "$(h136_ac6_problems "$REPO_ROOT")"
 # The control: each file as on a655175. Every `procedure.sh` in the real
 # files is made `nothing.sh`, which in RED changes nothing (a655175 names no
@@ -2823,18 +2988,1586 @@ assert_eq "AC-6 control: the files as on a655175 are reported, one line per miss
   "$COMPLETE: allowed-tools lacks \`$TOOL_PROC\`
 $COMPLETE: its body does not carry \`$H136_CS_LINE\` exactly once
 $COMPLETE: does not say to read each phase's block with $H136_CS_SPAN on entering it, after \`$H136_CS_SET\`
-$LEADPO: its \`## Orchestrating\` does not name \`bash scripts/procedure.sh\`" "$(h136_ac6_problems "$d")"
+$LEADPO: its \`$H156_LP_HEAD\` does not name \`bash scripts/procedure.sh\`" "$(h136_ac6_problems "$d")"
 d="$WORK/h136-ac6-new"; mkdir -p "$d/.claude/commands" "$d/.claude/agents"
-{ printf -- '---\ndescription: x\nallowed-tools: Read, %s\n---\n\nStory: $1\n\n%s\n%s\n\n' "$TOOL_PROC" "$H136_SHOW_LINE" "$H136_CS_LINE"
+{ printf -- '---\ndescription: x\nallowed-tools: Read, %s\n---\n\nStory: $ARGUMENTS[0]\n\n%s\n%s\n\n' "$TOOL_PROC" "$H136_SHOW_LINE" "$H136_CS_LINE"
   printf 'Follow exactly the same per-phase procedure as `/advance-story`. On entering\n'
   printf 'each later phase, after `bash scripts/phase.sh set`, read its block with\n'
-  printf '`bash scripts/procedure.sh $1\n--parts phase`.\n'; } > "$d/$COMPLETE"
-printf '# lead-po\n\n## Orchestrating\n\nThe procedure lives in %s; `bash scripts/procedure.sh <id>`\nprints it.\n\n## Next\n' \
+  printf '`bash scripts/procedure.sh $ARGUMENTS[0]\n--parts phase`.\n'; } > "$d/$COMPLETE"
+printf '# lead-po\n\n%s\n\nThe procedure lives in %s; `bash scripts/procedure.sh <id>`\nprints it.\n\n## Next\n' "$H156_LP_HEAD" \
   "$PROC" > "$d/$LEADPO"
 assert_eq "AC-6 fixture: complete-story and lead-po as C-4 and C-5 word them, the span wrapped, are silent" \
   "" "$(h136_ac6_problems "$d")"
-printf '# lead-po\n\n## Orchestrating\n\nSee advance-story.\n\n## Elsewhere\n\n`bash scripts/procedure.sh <id>`\n' > "$d/$LEADPO"
-assert_eq "AC-6 fixture: lead-po naming the script outside \`## Orchestrating\` is reported" \
-  "$LEADPO: its \`## Orchestrating\` does not name \`bash scripts/procedure.sh\`" "$(h136_ac6_problems "$d")"
+printf '# lead-po\n\n%s\n\nSee advance-story.\n\n## Elsewhere\n\n`bash scripts/procedure.sh <id>`\n' "$H156_LP_HEAD" > "$d/$LEADPO"
+assert_eq "AC-6 fixture: lead-po naming the script outside \`$H156_LP_HEAD\` is reported" \
+  "$LEADPO: its \`$H156_LP_HEAD\` does not name \`bash scripts/procedure.sh\`" "$(h136_ac6_problems "$d")"
+
+
+# ===========================================================================
+# HARNESS-150. The two story commands name their first argument $ARGUMENTS[0].
+#
+# The client counts `$N` from 0 (measured, story Context and `## Notes`, the
+# 2026-12-09 probe): `$1` in a command file is the SECOND word typed, and with
+# one word it is left as literal text, so `Story: $1` reached every session
+# unfilled and the `!` procedure line was handed to the model instead of run.
+# `$ARGUMENTS` alone is every word typed, which procedure.sh refuses as a
+# usage error. So both files name the story `$ARGUMENTS[0]` (Contract C-1).
+#
+# THE ORACLES (C-8) are all mechanical, read out of the criteria: the
+# placeholder, AC-2's six spans and its count of 8, and AC-3's two reason
+# lines. Nothing here is calibrated.
+#
+# Where each criterion is asserted (C-5):
+# - AC-1's procedure line, `phase.sh show` line, frontmatter, marker and
+#   size clauses: h136_cmd_problems over the real file, above, with
+#   H136_PROC_LINE moved (C-3).
+# - AC-2's `!` line and its first span: h136_ac6_problems, above, with
+#   H136_CS_LINE and H136_CS_SPAN moved.
+# - The `Story:` lines, AC-2's count and its six spans: h150_placeholder_problems.
+# - The no-`$1` clause of AC-1 and AC-2, and AC-3: h150_arg_problems. `$1` is
+#   a `$` followed by a digit.
+# - AC-4: no new assertion; HARNESS-136's AC-1..3 and the procedure_view
+#   needles (STEP_BACK, reporting.test.sh's advance-story row) carry it.
+#
+# Every case runs unconditionally, so the executed count is the same in RED
+# and in GREEN. In RED the real-tree assertions are red because the real
+# files still hold `$1`; the controls built from the real files pass in RED
+# and must still pass after GREEN.
+
+H150_ARG='$ARGUMENTS[0]'
+H150_STORY='Story: $ARGUMENTS[0]'
+H150_COUNT=8
+# AC-2's six spans, each read with its two backticks, read out of the criterion.
+H150_SPANS=(
+  '`bash scripts/procedure.sh $ARGUMENTS[0] --parts phase`'
+  '`bash scripts/procedure.sh $ARGUMENTS[0] --parts head`'
+  '`bash scripts/story.sh section $ARGUMENTS[0] <name>`'
+  '`bash scripts/procedure.sh $ARGUMENTS[0] --parts <PHASE>`'
+  '`bash scripts/plan.sh models $ARGUMENTS[0]`'
+  '`bash scripts/plan.sh after $ARGUMENTS[0]`'
+)
+# AC-3's two reasons, read out. The first takes the `$<n>` it found.
+H150_POS_TAIL='which the client counts from 0'
+H150_EVERY='passes every word the user typed where one story id is wanted'
+h150_pos() { printf '%s: names an argument by position (%s), %s' "$1" "$2" "$H150_POS_TAIL"; }
+h150_every() { printf '%s: %s' "$1" "$H150_EVERY"; }
+
+# h150_arg_problems <root>   AC-3 (Contract C-4). Reads exactly advance-story.md
+# then complete-story.md under <root>, the whole of each file, frontmatter
+# included; never every file under .claude/commands/. Per file: one line for
+# the first `$` directly followed by a digit, naming `$` and the whole run of
+# digits; then one line if any `$ARGUMENTS` is followed by anything but `[`,
+# the end of a line included. A missing file gives `file is missing` alone.
+h150_arg_problems() {
+  local root="$1" rel f
+  for rel in "$ADVANCE" "$COMPLETE"; do
+    f="$root/$rel"
+    if [ ! -f "$f" ]; then printf '%s: file is missing\n' "$rel"; continue; fi
+    awk -v path="$rel" -v tail="$H150_POS_TAIL" -v every="$H150_EVERY" '
+      { sub(/\r$/, "") }
+      pos == "" && match($0, /\$[0-9]+/) { pos = substr($0, RSTART, RLENGTH) }
+      !ev {
+        s = $0
+        while ((k = index(s, "$ARGUMENTS")) > 0) {
+          s = substr(s, k + 10)
+          if (substr(s, 1, 1) != "[") { ev = 1; break }
+        }
+      }
+      END {
+        if (pos != "") printf "%s: names an argument by position (%s), %s\n", path, pos, tail
+        if (ev) printf "%s: %s\n", path, every
+      }' "$f"
+  done
+  return 0
+}
+
+# h150_placeholder_problems <root>   AC-1 and AC-2's placeholder clauses
+# (Contract C-5), one line per clause broken: each file's body (what follows
+# the frontmatter's closing `---`) carries the line `Story: $ARGUMENTS[0]`
+# exactly once; complete-story.md holds `$ARGUMENTS[0]` exactly 8 times,
+# counted by occurrence, the whole file; and it carries each of AC-2's six
+# spans, each on one line, matched as a fixed string.
+h150_placeholder_problems() {
+  local root="$1" rel f n i l
+  for rel in "$ADVANCE" "$COMPLETE"; do
+    f="$root/$rel"
+    if [ ! -f "$f" ]; then printf '%s: file is missing\n' "$rel"; continue; fi
+    n="$(awk -v l="$H150_STORY" '{ sub(/\r$/, "") } f && $0 == l { c++ } NR > 1 && $0 == "---" { f = 1 } END { print c + 0 }' "$f")"
+    [ "$n" = 1 ] || printf '%s: its body does not carry `%s` exactly once\n' "$rel" "$H150_STORY"
+  done
+  f="$root/$COMPLETE"
+  [ -f "$f" ] || return 0
+  n="$(awk -v a="$H150_ARG" '{ s = $0; while ((k = index(s, a)) > 0) { c++; s = substr(s, k + length(a)) } } END { print c + 0 }' "$f")"
+  [ "$n" = "$H150_COUNT" ] \
+    || printf '%s: holds `%s` %s times, wants exactly %s\n' "$COMPLETE" "$H150_ARG" "$n" "$H150_COUNT"
+  load "$f"
+  for i in "${!H150_SPANS[@]}"; do
+    n=0
+    for l in "${LN[@]}"; do case "$l" in *"${H150_SPANS[$i]}"*) n=1; break ;; esac; done
+    [ "$n" = 1 ] || printf '%s: does not carry the span %s\n' "$COMPLETE" "${H150_SPANS[$i]}"
+  done
+  return 0
+}
+
+# h150_old <root>   The two real command files as they stand before this
+# story, built under <root>: every `$ARGUMENTS[0]` turned into `$1`, which in
+# RED changes nothing and after GREEN takes out exactly what the story put in
+# (C-4). lead-po.md comes along so h136_ac6_problems can read the tree.
+h150_old() {
+  local rel
+  mkdir -p "$1/.claude/commands" "$1/.claude/agents"
+  for rel in "$ADVANCE" "$COMPLETE"; do
+    awk -v a="$H150_ARG" '{ o = ""; s = $0
+        while ((k = index(s, a)) > 0) { o = o substr(s, 1, k - 1) "$1"; s = substr(s, k + length(a)) }
+        print o s }' "$REPO_ROOT/$rel" > "$1/$rel"
+  done
+  cp "$REPO_ROOT/$LEADPO" "$1/$LEADPO"
+}
+
+# h150_good <root>   Both files compliant by construction, never copied from
+# the real tree (which in RED is not compliant). advance-story is C-4's short
+# file of HARNESS-136, with a655175's frontmatter plus the procedure tool;
+# complete-story is a frontmatter, the two `!` lines, and one line per span,
+# so it holds `$ARGUMENTS[0]` exactly 8 times.
+h150_good() {
+  local s
+  mkdir -p "$1/.claude/commands"
+  cp "$H136_SHORT" "$1/$ADVANCE"
+  { printf -- '---\ndescription: x\nargument-hint: <story-id>\nallowed-tools: Read, %s\n---\n\n%s\n\n%s\n%s\n' \
+      "$TOOL_PROC" "$H150_STORY" "$H136_SHOW_LINE" "$H136_CS_LINE"
+    for s in "${H150_SPANS[@]}"; do printf '\nRead it with %s, as written.\n' "$s"; done
+    printf '\nExtra guidance from nobody.\n'; } > "$1/$COMPLETE"
+}
+
+# h150_sub <file> <from> <to>   Every fixed-string <from> in <file> becomes <to>.
+h150_sub() {
+  awk -v a="$2" -v b="$3" '{ o = ""; s = $0
+      while ((k = index(s, a)) > 0) { o = o substr(s, 1, k - 1) b; s = substr(s, k + length(a)) }
+      print o s }' "$1" > "$1.h150" && mv "$1.h150" "$1"
+}
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-150 the real tree: both story commands name the story \$ARGUMENTS[0], and no argument by position"
+
+assert_eq "HARNESS-150 AC-3: h150_arg_problems over the real tree prints nothing: neither command file names an argument by position (\$1 is the client's second word) or passes every word typed" \
+  "" "$(h150_arg_problems "$REPO_ROOT")"
+assert_eq "HARNESS-150 AC-1, AC-2: h150_placeholder_problems over the real tree prints nothing: \`$H150_STORY\` once in each body, complete-story holds \`$H150_ARG\` exactly $H150_COUNT times and carries each of AC-2's six spans" \
+  "" "$(h150_placeholder_problems "$REPO_ROOT")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-150 controls: the two files as they stand before this story"
+
+d="$WORK/h150-old"; h150_old "$d"
+assert_eq "HARNESS-150 AC-3 control: the real files as before this story give the position line each, with (\$1), advance-story first" \
+  "$(h150_pos "$ADVANCE" '$1')
+$(h150_pos "$COMPLETE" '$1')" "$(h150_arg_problems "$d")"
+assert_eq "HARNESS-150 AC-1 control: advance-story as before this story fails the procedure-line clause of h136_cmd_problems, and only it" \
+  "$A136: its body does not carry \`$H136_PROC_LINE\` exactly once" "$(h136_cmd_problems "$d/$ADVANCE")"
+assert_eq "HARNESS-150 AC-2 control: complete-story as before this story fails h136_ac6_problems' \`!\` line and first span, and nothing else" \
+  "$COMPLETE: its body does not carry \`$H136_CS_LINE\` exactly once
+$COMPLETE: does not say to read each phase's block with $H136_CS_SPAN on entering it, after \`$H136_CS_SET\`" \
+  "$(h136_ac6_problems "$d")"
+assert_eq "HARNESS-150 AC-1, AC-2 control: the files as before this story fail both Story: lines, the count (0 of 8) and each of the six spans, in that order" \
+  "$ADVANCE: its body does not carry \`$H150_STORY\` exactly once
+$COMPLETE: its body does not carry \`$H150_STORY\` exactly once
+$COMPLETE: holds \`$H150_ARG\` 0 times, wants exactly $H150_COUNT
+$(for s in "${H150_SPANS[@]}"; do printf '%s: does not carry the span %s\n' "$COMPLETE" "$s"; done)" \
+  "$(h150_placeholder_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-150 AC-3: the guard, over fixtures compliant by construction with one thing changed"
+
+d="$WORK/h150-good"; h150_good "$d"
+assert_eq "HARNESS-150 fixture: both files compliant by construction give h150_arg_problems nothing" \
+  "" "$(h150_arg_problems "$d")"
+assert_eq "HARNESS-150 fixture: and h150_placeholder_problems nothing" \
+  "" "$(h150_placeholder_problems "$d")"
+assert_eq "HARNESS-150 fixture: and its advance-story is silent for h136_cmd_problems" \
+  "" "$(h136_cmd_problems "$d/$ADVANCE")"
+
+# h150_case <name>   d := a fresh compliant fixture.
+h150_case() { d="$WORK/h150-$1"; rm -rf "$d"; h150_good "$d"; }
+
+h150_case every-word
+h150_sub "$d/$ADVANCE" "$H136_PROC_LINE" '!`bash scripts/procedure.sh $ARGUMENTS`'
+assert_eq "HARNESS-150 AC-3 control: a \`!\` line passing \`\$ARGUMENTS\` gives the every-word line only" \
+  "$(h150_every "$ADVANCE")" "$(h150_arg_problems "$d")"
+
+h150_case dollar-zero
+h150_sub "$d/$ADVANCE" "$H150_STORY" 'Story: $0'
+assert_eq "HARNESS-150 AC-3 control: \`Story: \$0\` gives the position line only, with (\$0)" \
+  "$(h150_pos "$ADVANCE" '$0')" "$(h150_arg_problems "$d")"
+
+h150_case many
+h150_sub "$d/$COMPLETE" "${H150_SPANS[1]}" '`bash scripts/procedure.sh $1 --parts head`'
+h150_sub "$d/$COMPLETE" "${H150_SPANS[4]}" '`bash scripts/plan.sh models $1 $2`'
+h150_sub "$d/$COMPLETE" "${H150_SPANS[5]}" '`bash scripts/plan.sh after $1`'
+assert_eq "HARNESS-150 AC-3: \`\$1\` three times and \`\$2\` once in one file give one line for that file, with (\$1)" \
+  "$(h150_pos "$COMPLETE" '$1')" "$(h150_arg_problems "$d")"
+
+h150_case first-wins
+h150_sub "$d/$COMPLETE" "${H150_SPANS[1]}" '`bash scripts/procedure.sh $2 --parts head`'
+h150_sub "$d/$COMPLETE" "${H150_SPANS[5]}" '`bash scripts/plan.sh after $1`'
+assert_eq "HARNESS-150 AC-3: the line names the FIRST occurrence in the file (\$2 before \$1 gives (\$2))" \
+  "$(h150_pos "$COMPLETE" '$2')" "$(h150_arg_problems "$d")"
+
+h150_case digits
+h150_sub "$d/$ADVANCE" "$H150_STORY" 'Story: $10'
+assert_eq "HARNESS-150 AC-3: the whole run of digits is named (\$10 gives (\$10))" \
+  "$(h150_pos "$ADVANCE" '$10')" "$(h150_arg_problems "$d")"
+
+h150_case both
+h150_sub "$d/$COMPLETE" "${H150_SPANS[0]}" '`bash scripts/procedure.sh $ARGUMENTS --parts phase`'
+h150_sub "$d/$COMPLETE" "${H150_SPANS[5]}" '`bash scripts/plan.sh after $1`'
+assert_eq "HARNESS-150 AC-3: a file with both gives both lines, the position line first though \`\$ARGUMENTS\` comes first in the file" \
+  "$(h150_pos "$COMPLETE" '$1')
+$(h150_every "$COMPLETE")" "$(h150_arg_problems "$d")"
+
+h150_case eol
+printf 'Extra guidance from the user: $ARGUMENTS\n' >> "$d/$COMPLETE"
+assert_eq "HARNESS-150 AC-3: \`\$ARGUMENTS\` at the end of a line is the every-word reason" \
+  "$(h150_every "$COMPLETE")" "$(h150_arg_problems "$d")"
+
+h150_case index-one
+printf 'The second word, if any: $ARGUMENTS[1]\n' >> "$d/$COMPLETE"
+assert_eq "HARNESS-150 AC-3: \`\$ARGUMENTS[1]\` names one word and is not reported" \
+  "" "$(h150_arg_problems "$d")"
+
+h150_case frontmatter
+h150_sub "$d/$ADVANCE" 'argument-hint: <story-id>' 'argument-hint: $1'
+assert_eq "HARNESS-150 AC-3: the whole file is read, frontmatter included" \
+  "$(h150_pos "$ADVANCE" '$1')" "$(h150_arg_problems "$d")"
+
+h150_case two-files
+h150_sub "$d/$ADVANCE" "$H136_PROC_LINE" '!`bash scripts/procedure.sh $ARGUMENTS`'
+h150_sub "$d/$COMPLETE" "$H150_STORY" 'Story: $1'
+h150_sub "$d/$ADVANCE" "$H150_STORY" 'Story: $1'
+assert_eq "HARNESS-150 AC-3: both files offending give advance-story's lines, in reason order, before complete-story's" \
+  "$(h150_pos "$ADVANCE" '$1')
+$(h150_every "$ADVANCE")
+$(h150_pos "$COMPLETE" '$1')" "$(h150_arg_problems "$d")"
+
+h150_case missing
+rm -f "$d/$ADVANCE"
+h150_sub "$d/$COMPLETE" "$H150_STORY" 'Story: $1'
+assert_eq "HARNESS-150 C-4: a missing file gives \`file is missing\` once, and the other file is still read" \
+  "$ADVANCE: file is missing
+$(h150_pos "$COMPLETE" '$1')" "$(h150_arg_problems "$d")"
+
+h150_case other-commands
+printf -- '---\ndescription: x\n---\n\nStory: $1\n\nExtra guidance from the user: $ARGUMENTS\n' > "$d/.claude/commands/plan-story.md"
+assert_eq "HARNESS-150 C-4: the guard reads only the two story commands, never another file under .claude/commands/" \
+  "" "$(h150_arg_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-150 AC-1, AC-2: the placeholder clauses, over the same fixtures"
+
+h150_case story-twice
+printf '\n%s\n' "$H150_STORY" >> "$d/$ADVANCE"
+assert_eq "HARNESS-150 AC-1: \`$H150_STORY\` twice in advance-story's body is reported" \
+  "$ADVANCE: its body does not carry \`$H150_STORY\` exactly once" "$(h150_placeholder_problems "$d")"
+
+h150_case story-not-whole
+h150_sub "$d/$ADVANCE" "$H150_STORY" "$H150_STORY (the id)"
+assert_eq "HARNESS-150 AC-1: a \`Story:\` line with more on it is not the whole line" \
+  "$ADVANCE: its body does not carry \`$H150_STORY\` exactly once" "$(h150_placeholder_problems "$d")"
+
+h150_case story-in-frontmatter
+h150_sub "$d/$COMPLETE" "$H150_STORY" 'Story: the id'
+h150_sub "$d/$COMPLETE" 'description: x' "$H150_STORY"
+assert_eq "HARNESS-150 AC-2: \`$H150_STORY\` in the frontmatter only is not in the body (the count stays 8: one line moved)" \
+  "$COMPLETE: its body does not carry \`$H150_STORY\` exactly once" "$(h150_placeholder_problems "$d")"
+
+h150_case count-nine
+printf '\nAgain: %s.\n' "$H150_ARG" >> "$d/$COMPLETE"
+assert_eq "HARNESS-150 AC-2: a ninth \`$H150_ARG\` is reported as the count, and nothing else" \
+  "$COMPLETE: holds \`$H150_ARG\` 9 times, wants exactly $H150_COUNT" "$(h150_placeholder_problems "$d")"
+
+h150_case count-two-on-a-line
+h150_sub "$d/$COMPLETE" 'Extra guidance from nobody.' "Two on a line: $H150_ARG and $H150_ARG."
+assert_eq "HARNESS-150 AC-2: the count is by occurrence, not by line (two on one line make 10)" \
+  "$COMPLETE: holds \`$H150_ARG\` 10 times, wants exactly $H150_COUNT" "$(h150_placeholder_problems "$d")"
+
+for i in "${!H150_SPANS[@]}"; do
+  s="${H150_SPANS[$i]}"
+  h150_case "span-$i"
+  # The span broken after its placeholder: the count stays 8, only the span goes.
+  h150_sub "$d/$COMPLETE" "$s" "${s/"$H150_ARG"/"$H150_ARG"x}"
+  assert_eq "HARNESS-150 AC-2: without the span $s (its \`$H150_ARG\` kept), that span alone is reported" \
+    "$COMPLETE: does not carry the span $s" "$(h150_placeholder_problems "$d")"
+done
+
+h150_case span-placeholder-lost
+h150_sub "$d/$COMPLETE" "${H150_SPANS[3]}" '`bash scripts/procedure.sh <id> --parts <PHASE>`'
+assert_eq "HARNESS-150 AC-2: a span that loses its placeholder is the count and the span, in that order" \
+  "$COMPLETE: holds \`$H150_ARG\` 7 times, wants exactly $H150_COUNT
+$COMPLETE: does not carry the span ${H150_SPANS[3]}" "$(h150_placeholder_problems "$d")"
+
+h150_case missing-both
+rm -f "$d/$ADVANCE" "$d/$COMPLETE"
+assert_eq "HARNESS-150: missing files give \`file is missing\` once each, and nothing else" \
+  "$ADVANCE: file is missing
+$COMPLETE: file is missing" "$(h150_placeholder_problems "$d")"
+
+
+# ===========================================================================
+# HARNESS-148: a diff-review round takes one RED return, one GREEN dispatch
+# and one re-review.
+#
+# A report carrying both `GATES` and `RED` findings used to be two rounds: the
+# GATES fixes made in GATES, the gates re-run and the review re-dispatched,
+# then a return to RED, a GREEN, the gates and the review all over again. The
+# story makes it one round (Contract C-1, C-2, C-10): the return to RED first,
+# the `GATES` findings carried into the GREEN dispatch that follows it, named
+# on a `Carried to GREEN:` line in the return's `## Regressions` entry, which
+# the RED → GREEN block reads.
+#
+# `round_problems <root>` is a sibling of route_problems, for the reason given
+# there: its needles inside route_problems would add a line to the expected
+# value of every HARNESS-101 case, which AC-5 forbids. Same shape (C-4): one
+# line `<path>: <reason>` per defect, silent on a compliant tree, always 0.
+#
+# THE ORACLE (C-5) is mechanical: six reason lines read out of C-4 byte for
+# byte (RD_R1..RD_R6) and four kept clauses in route_problems' own line shape.
+# Every needle is matched against its region's lines trimmed and joined by one
+# space (rflat), so a needle may wrap in the file and its backticks are part
+# of it. R1 prints once however many of its needles are missing, and while it
+# prints R2, R3 and R5 are not evaluated; the kept clauses are, unless there
+# is no step 1. Output order: R4, R1, R2, R3, R5, the kept clauses, R6.
+#
+# The "today" fixtures carry the three sites VERBATIM as they are at ad7e725
+# (step 1 and the skill byte for byte what they were at 4986995, C-0): never
+# refreshed from the tree, so they stay the controls after GREEN rewrites it.
+#
+# Every case runs unconditionally, so the executed count is the same in RED
+# and in GREEN; in RED only the real-tree assertion is red (C-5).
+
+RD_PROC=".claude/harness/procedure.md"
+RD_R1="$RD_PROC: step 1 does not say a report with GATES and RED findings takes one RED return and one GREEN dispatch"
+RD_R2="$RD_PROC: step 1 does not keep one Regressions entry per RED finding"
+RD_R3="$RD_PROC: step 1 does not say the GREEN after a combined round is dispatched"
+RD_R4="$SKILL: does not say a report with GATES and RED findings is one round"
+RD_R5="$RD_PROC: step 1 does not say where a combined round's GATES findings are recorded"
+RD_R6="$RD_PROC: RED → GREEN does not read the GATES findings a combined round carried"
+RD_N1=('one feature-developer dispatch' 'one return to RED' 'the return to RED comes first' 'not dispatched in GATES' 'brief of the GREEN dispatch')
+RD_N2=('its own `## Regressions` entry' 'the output that earns its test')
+RD_N3=('never the no-op' 'fixes to make' 'closes with the full gate run')
+RD_N4=('is one round' 'takes the return to RED first' 'GREEN dispatch that follows' 'routed by its own label')
+RD_N5=('Carried to GREEN:' 'return'"'"'s `## Regressions` entry')
+RD_N6=('Carried to GREEN:' '`## Diff review`' 'feature-developer'"'"'s brief')
+# C-4, "the clauses step 1 keeps": AC-5's three with no assertion before this
+# story, and the AMEND clause. Printed with rl_say, under the command file's
+# name, as route_problems prints its step 1 lines.
+RD_KEEP=('made in GATES by' 'these steps start over, with a review of the fix' 'is a return to RED, with a `## Regressions` entry' '`## Amendments` question for the user')
+RD_RG_START='**RED → GREEN.**'
+RD_RG_END='**GREEN → GATES.**'
+
+# rd_all <text> <needle>...   Succeeds when <text> contains every needle.
+rd_all() {
+  local t="$1" w; shift
+  for w in "$@"; do case "$t" in *"$w"*) ;; *) return 1 ;; esac; done
+  return 0
+}
+
+# rd_after_table   RG := the lines of SEC after its last line beginning `|`,
+# up to (not including) the first non-blank line indented by four spaces: the
+# paragraph after the route table, stopping at the worked example. No line
+# beginning `|` leaves RG empty.
+rd_after_table() {
+  local i last=-1 l; local -a xs
+  RG=""
+  mapfile -t xs <<<"$SEC"
+  for i in "${!xs[@]}"; do [ "${xs[$i]:0:1}" = "|" ] && last=$i; done
+  [ "$last" -ge 0 ] || return 0
+  for ((i = last + 1; i < ${#xs[@]}; i++)); do
+    l="${xs[$i]}"
+    if [ "${l:0:4}" = "    " ] && ! blank "$l"; then break; fi
+    RG="$RG"$'\n'"$l"
+  done
+  return 0
+}
+
+# rd_red_green   RG := the loaded lines from the first beginning
+# `**RED → GREEN.**` up to (not including) the next beginning
+# `**GREEN → GATES.**`, or EOF. No such line leaves RG empty.
+rd_red_green() {
+  local l on=0
+  RG=""
+  for l in "${LN[@]}"; do
+    if [ "$on" = 0 ]; then
+      [ "${l:0:${#RD_RG_START}}" = "$RD_RG_START" ] && { on=1; RG="$l"; }
+      continue
+    fi
+    [ "${l:0:${#RD_RG_END}}" = "$RD_RG_END" ] && break
+    RG="$RG"$'\n'"$l"
+  done
+  return 0
+}
+
+# round_problems <root>   Silent when compliant. Always returns 0.
+round_problems() {
+  local root="$1" w k k1
+  if [ ! -f "$root/$SKILL" ]; then
+    printf '%s: file is missing\n' "$SKILL"
+  else
+    load "$root/$SKILL"
+    h2_where '## *Output'
+    RG=""
+    [ "$HAS_SEC" = 1 ] && rd_after_table
+    rflat "$RG"
+    rd_all "$F" "${RD_N4[@]}" || printf '%s\n' "$RD_R4"
+  fi
+  if [ ! -f "$root/$ADVANCE" ]; then
+    printf '%s: file is missing\n' "$ADVANCE"
+    return 0
+  fi
+  load <(procedure_view "$root")
+  gates_steps
+  k1=-1
+  for k in "${!SN[@]}"; do [ "${SN[$k]}" = 1 ] && { k1=$k; break; }; done
+  if [ "$k1" = "-1" ]; then
+    printf '%s\n' "$RD_R1"
+  else
+    rflat "${ST[$k1]}"
+    if ! rd_all "$F" "${RD_N1[@]}"; then
+      printf '%s\n' "$RD_R1"
+    else
+      rd_all "$F" "${RD_N2[@]}" || printf '%s\n' "$RD_R2"
+      rd_all "$F" "${RD_N3[@]}" || printf '%s\n' "$RD_R3"
+      rd_all "$F" "${RD_N5[@]}" || printf '%s\n' "$RD_R5"
+    fi
+    for w in "${RD_KEEP[@]}"; do
+      case "$F" in *"$w"*) ;; *) rl_say "$ADVANCE" 'GATES → REVIEW step 1' "$w"; printf '\n' ;; esac
+    done
+  fi
+  rd_red_green
+  rflat "$RG"
+  rd_all "$F" "${RD_N6[@]}" || printf '%s\n' "$RD_R6"
+  return 0
+}
+
+# --- HARNESS-148: a compliant fixture, by construction -----------------------
+# Each needle sits inside one line of the piece that must carry it, so a case
+# can take one out with a substitution. The text after each region carries
+# every needle again, so a region that ran on would be seen.
+
+RD_OUT_GOOD="$(cat <<'EOF'
+## 4. Output
+
+Number findings across all groups. Every finding ends with a route:
+
+| Route | When | What the orchestrator then does |
+|---|---|---|
+| `GATES` | the fix is in production code | dispatches a feature-developer in GATES |
+| `RED` | a test has to be added or changed | sets the phase back to RED |
+
+A report that carries both `GATES` and `RED` findings is one round: the
+orchestrator takes the return to RED first and gives the `GATES` findings
+to the GREEN dispatch that follows it. Each finding is still routed by its own label.
+
+A Missing-test finding is `RED` by definition.
+
+    2. **A refused write is reported as success** (`scripts/sync.sh:40-52`)
+       - **If we skip it:** CI reads an empty stamp.
+       - **Route:** GATES
+EOF
+)"
+# After the example, still inside the output section: the four needles.
+RD_OUT_AFTER='After the example: is one round; takes the return to RED first; the GREEN dispatch that follows; routed by its own label.'
+RD_WHAT="$(cat <<'EOF'
+## 5. What happens to a finding
+
+A report with both labels is one round:
+the orchestrator takes the return to RED first,
+then the GREEN dispatch that follows; each is routed by its own label.
+EOF
+)"
+# The paragraph RD_OUT_GOOD carries after the table, as three lines.
+RD_PARA_1='A report that carries both `GATES` and `RED` findings is one round: the'
+RD_PARA_2='orchestrator takes the return to RED first and gives the `GATES` findings'
+RD_PARA_3='to the GREEN dispatch that follows it. Each finding is still routed by its own label.'
+
+# write_rd_skill <dir> <output-section> [<after-example>] [<what-section>]
+write_rd_skill() {
+  [ -d "$1/.claude/skills/diff-review" ] || mkdir -p "$1/.claude/skills/diff-review"
+  printf -- '---\nname: diff-review\ndescription: Review a diff.\n---\n\n# Diff review\n\n%s\n\n%s\n\n%s\n' \
+    "$2" "${3-$RD_OUT_AFTER}" "${4-$RD_WHAT}" > "$1/$SKILL"
+}
+
+RD_STEP1_GOOD="$(cat <<'EOF'
+1. Review the diff with the `diff-review` skill. Take a report as one round:
+   its `GATES` findings go in one feature-developer dispatch, and its `RED`
+   findings in one return to RED, each with its own `## Regressions` entry
+   and the output that earns its test. With no `RED` finding, the `GATES`
+   findings are made in GATES by that dispatch; the tree has changed, so
+   these steps start over, with a review of the fix. A `RED` finding
+   is a return to RED, with a `## Regressions` entry. With both,
+   the return to RED comes first and the `GATES` findings are
+   not dispatched in GATES: paste them into the brief of the GREEN dispatch
+   that follows, and write `Carried to GREEN: findings 2, 5` in the
+   return's `## Regressions` entry. That GREEN is never the no-op the
+   return section allows, since it has fixes to make; it closes with the full gate run.
+   An `AMEND` finding is an `## Amendments` question for the user.
+EOF
+)"
+# Step 1 saying only the clauses it keeps: no combined round at all.
+RD_STEP1_KEPT_ONLY="$(cat <<'EOF'
+1. Review the diff with the `diff-review` skill. A `GATES` finding is
+   made in GATES by a feature-developer dispatch; the tree has changed, so
+   these steps start over, with a review of the fix. A `RED` finding
+   is a return to RED, with a `## Regressions` entry.
+   An `AMEND` finding is an `## Amendments` question for the user.
+EOF
+)"
+# Step 2 carries every step 1 needle, so step 1 may not run on into it.
+RD_STEP2="2. Then the self-test: $(IFS=';'; printf '%s' "${RD_N1[*]};${RD_N2[*]};${RD_N3[*]};${RD_N5[*]};${RD_KEEP[*]}")."
+
+RD_RG_GOOD="$(cat <<'EOF'
+**RED → GREEN.** Check the handoff, then dispatch the feature-developer.
+If the newest entry in `## Regressions` has a `Carried to GREEN:` line,
+read `## Diff review` with `bash scripts/story.sh section $1 "Diff review"`
+and paste the findings it names, whole, into the
+feature-developer's brief, beside the handoff.
+EOF
+)"
+# The next block carries R6's needles, so the region may not run on into it.
+RD_GG='**GREEN → GATES.** Set the phase. A `Carried to GREEN:` line, `## Diff review`, the feature-developer'"'"'s brief.'
+
+# write_rd_advance <dir> <step1> [<red-green-block>]
+write_rd_advance() {
+  [ -d "$1/.claude/commands" ] || mkdir -p "$1/.claude/commands"
+  {
+    printf -- '---\ndescription: Move one story forward\n---\n\n'
+    printf '%s\n\n%s\n\n' "${3-$RD_RG_GOOD}" "$RD_GG"
+    printf '%s Only when every required gate passes.\n\nThen, **in this order**:\n\n' "$PARA_START"
+    printf '%s\n%s\n3. `bash scripts/phase.sh set $1 REVIEW`\n\n' "$2" "$RD_STEP2"
+    printf '**REVIEW → DONE.** Only once the PR is merged.\n'
+  } > "$1/$ADVANCE"
+}
+
+rd_case() { # <name>   d := a new compliant HARNESS-148 fixture.
+  d="$WORK/round-$1"
+  [ -e "$d" ] && rm -rf "${d:?}"
+  mkdir -p "$d/.claude/commands" "$d/.claude/skills/diff-review"
+  write_rd_skill "$d" "$RD_OUT_GOOD"
+  write_rd_advance "$d" "$RD_STEP1_GOOD"
+}
+
+# --- the three sites VERBATIM as on ad7e725: the controls --------------------
+RD_STEP1_TODAY="$(cat <<'EOF'
+
+1. Start step 2's self-test before the review is dispatched: ask
+   `bash scripts/selftest-needed.sh`, and on `run` start the run as step 2
+   says, so the review runs beside it. On `skip` there is nothing to start.
+   Then review the story's diff and its callers with the `diff-review` skill.
+   Dispatch a **fresh** `lead-po` on the DIFF-REVIEW row of `models.conf`,
+   with the model that `bash scripts/plan.sh models $1` prints for that row -
+   read it there, so a story planned before the row existed still gets it,
+   unless the story's `## Model guidance` records a departure for that row,
+   which outranks the policy file. It changes no file and
+   returns its report. Its brief says a self-test may be running in this
+   worktree, so the reviewer writes nothing in the worktree, not even a
+   scratch file (an untracked file outside `docs/` and the ignored paths
+   moves the work hash and voids that run's record), starts no
+   `gates.sh` or `selftest.sh` run in it, and makes any experiment
+   in a copy outside the worktree. Paste that report into a `## Diff review` section of
+   the story, directly above `## Gate results`, and record the model the
+   dispatch resolved to. Every finding carries a `Route` label, `GATES`,
+   `RED` or `AMEND`, and the orchestrator follows the label; it does not
+   choose the route. Before acting on one, run `bash scripts/classify.sh` on
+   each path the finding's Fix names and read each category against the
+   phase table in `rules.md`: a `GATES` label whose fix names a `test` path,
+   a `RED` label whose fix names only `source` or `config` paths, or an
+   `AMEND` label with no `AC-<n>`, cannot be followed, and goes back to a
+   fresh dispatch on the DIFF-REVIEW row, with the classification pasted, to
+   be relabelled - never relabelled by you. Where the paths classify as
+   `harness` the lock permits both phases and the check passes; the label
+   decides. A `GATES` finding (a Must fix in the code) is made in GATES by a
+   feature-developer dispatch; the tree has changed, so
+   `bash scripts/gates.sh` runs again and these steps start over, with a
+   review of the fix. A `RED` finding, a test added or changed, is a return
+   to RED, with a `## Regressions` entry. An `AMEND` finding, an acceptance
+   criterion in question, is an `## Amendments` question for the user. Go on
+   only once the report's last line is `Verdict: Ship.`. A fix the review
+   routes while the self-test runs leaves that run running; step 2 says how.
+EOF
+)"
+RD_RG_TODAY="$(cat <<'EOF'
+**RED → GREEN.** Check the `## Handoff: RED -> GREEN` section is filled in; if
+it is not, the RED phase is not finished. Where the story has negative controls
+— the deliberately broken inputs a threshold has to reject — the handoff must
+carry their **expected values**, not just the fact that they exist: in RED the
+suite failed at import, so no assertion in the file ran and every control is an
+unverified claim. Set the phase, then dispatch the **feature-developer** subagent
+with the story path, the handoff, and the test command, and tell it to confirm
+each recorded control value against the shipped module, to `git add` every
+file it created, and to end with the full gate run,
+`bash scripts/attest.sh -- bash scripts/gates.sh`. It runs nothing in front of
+that run on the tree it closes: no `--fast` run, and no whole-suite test
+command that a configured gate runs word for word. It runs the test command
+through `bash scripts/attest.sh --` as well unless that command is, word for
+word, a configured gate's command in `bash scripts/gates.sh --list` - then the
+full run already ran it, and it names the gate in its report. When it returns,
+read the files it wrote, then `bash scripts/attest.sh check -- bash scripts/gates.sh`:
+`fresh`, `exit: 0` and the log's `All required gates passed` line; and
+`bash scripts/attest.sh check -- <test command>` when it ran that too. Run a
+command yourself, directly, only when its answer is not `fresh`, and say in the
+story which it was; a `fresh` record still has to show `exit: 0` and a passing
+verdict.
+EOF
+)"
+RD_OUT_TODAY="$(cat <<'EOF'
+## 4. Output
+
+Short sentences, everyday words. Explain a technical term the first time it
+appears; the reader may never have seen this code.
+
+Start with `What this change does:` in two or three sentences.
+
+Then the findings, in three groups, skipping any group that is empty:
+
+- **Must fix:** a bug, a security hole, data loss, or something that breaks at
+  the stated load.
+- **Should fix:** a behaviour with no test that fails when it breaks, a real
+  slowdown, duplication, code that should not exist.
+- **Nice to have:** a small speed-up, a shorter form.
+
+Number findings across all groups, so the orchestrator can say "fix 2 and 5".
+Every finding has five parts: four of explanation, each one or two short
+sentences, and a fifth, `**Route:**`, that says where the fix is made. The
+route is exactly one of three values, with nothing after it on the line, and a
+Nice-to-have carries one too:
+
+| Route | When | What the orchestrator then does |
+|---|---|---|
+| `GATES` | the fix is in production code or config | dispatches a feature-developer in GATES; the gates run again and the GATES → REVIEW steps start over |
+| `RED` | a test has to be added or changed | sets the phase back to RED, with a `## Regressions` entry |
+| `AMEND` | an acceptance criterion is in question; the finding names it as `AC-<n>` | stops and puts it to the user; the outcome goes under `## Amendments` |
+
+A Missing-test finding is `RED` by definition. Name in **Fix:** every path the
+fix touches: the orchestrator checks the label against those paths.
+
+    2. **A refused write is reported as success** (`scripts/sync.sh:40-52`)
+       - **What this is:** The step that copies the story's gate stamp into the branch.
+       - **Problem:** It ignores the copy's exit status, so a full disk leaves an
+         empty stamp and the script still prints `synced`.
+       - **Fix:** Exit non-zero when the copy fails, in `scripts/sync.sh`. One
+         line; nothing else changes.
+       - **If we skip it:** CI reads an empty stamp and refuses the PR, with nothing
+         pointing at the cause.
+       - **Route:** GATES
+
+End with exactly one verdict line, last:
+EOF
+)"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-148 the real tree: one round per diff-review report"
+
+assert_eq "HARNESS-148 AC-1..AC-4, AC-6: round_problems over the real tree prints nothing: diff-review's paragraph after the route table says a report with \`GATES\` and \`RED\` findings \`is one round\`, the orchestrator \`takes the return to RED first\`, the \`GREEN dispatch that follows\` gets the \`GATES\` findings and each is \`routed by its own label\`; GATES → REVIEW step 1 says \`one feature-developer dispatch\`, \`one return to RED\`, \`the return to RED comes first\`, \`not dispatched in GATES\`, \`brief of the GREEN dispatch\`, each \`RED\` finding with \`its own \`## Regressions\` entry\` and \`the output that earns its test\`, the GREEN after it \`never the no-op\` with \`fixes to make\` and \`closes with the full gate run\`, and the findings recorded on a \`Carried to GREEN:\` line in the \`return's \`## Regressions\` entry\`; the RED → GREEN block reads that line and \`## Diff review\` into the \`feature-developer's brief\`; and (AC-5) step 1 still says a \`GATES\` finding is \`made in GATES by\` a dispatch and \`these steps start over, with a review of the fix\`, a \`RED\` finding \`is a return to RED, with a \`## Regressions\` entry\`, and an \`AMEND\` finding is an \`## Amendments\` question for the user" \
+  "" "$(round_problems "$REPO_ROOT")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-148 the fixture: compliant by construction"
+
+rd_case compliant
+assert_eq "HARNESS-148: the compliant fixture is silent" "" "$(round_problems "$d")"
+
+rd_case crlf
+for f in "$SKILL" "$ADVANCE"; do
+  c="$(cat "$d/$f")"; printf '%s\r\n' "${c//$'\n'/$'\r\n'}" > "$d/$f"
+done
+assert_eq "HARNESS-148: a CRLF checkout reads the same as an LF one: silent" "" "$(round_problems "$d")"
+
+rd_case wrapped
+nl=$'\n'
+write_rd_advance "$d" "${RD_STEP1_GOOD//'the return to RED comes first'/"the return to RED${nl}   comes first"}" \
+  "${RD_RG_GOOD//"feature-developer's brief"/"feature-developer's${nl}brief"}"
+write_rd_skill "$d" "${RD_OUT_GOOD//'is one round'/"is one${nl}round"}"
+assert_eq "HARNESS-148: a needle wrapped over a line break in each region still counts: silent" "" "$(round_problems "$d")"
+
+rd_case h136-split
+h136_split "$d"
+assert_eq "HARNESS-148: the fixture moved apart as HARNESS-136 moves the real files (short command file, procedure file) is still silent" \
+  "" "$(round_problems "$d")"
+rd_case h136-short
+h136_split "$d"; rm -f "$d/$PROC"
+assert_eq "HARNESS-148 control: the short command file alone has no step 1 and no RED → GREEN block: R1 and R6, and no kept-clause lines" \
+  "$RD_R1
+$RD_R6" "$(round_problems "$d")"
+
+for f in "$SKILL" "$ADVANCE"; do
+  rd_case "missing-${f##*/}"
+  rm -f "${d:?}/${f:?}"
+  assert_eq "HARNESS-148: a missing $f gives only \`file is missing\` for it" \
+    "$f: file is missing" "$(round_problems "$d")"
+done
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-148 AC-1, AC-4, AC-6: the three sites as they are today"
+
+rd_case today-all
+write_rd_skill "$d" "$RD_OUT_TODAY"
+write_rd_advance "$d" "$RD_STEP1_TODAY" "$RD_RG_TODAY"
+assert_eq "HARNESS-148 control: all three sites as on ad7e725 give exactly three lines, one per site, in order: the skill, step 1, RED → GREEN" \
+  "$RD_R4
+$RD_R1
+$RD_R6" "$(round_problems "$d")"
+
+rd_case today-step1
+write_rd_advance "$d" "$RD_STEP1_TODAY"
+assert_eq "HARNESS-148 AC-1 control: step 1 as on 4986995 gives exactly R1 (its kept clauses all hold)" \
+  "$RD_R1" "$(round_problems "$d")"
+
+rd_case today-skill
+write_rd_skill "$d" "$RD_OUT_TODAY"
+assert_eq "HARNESS-148 AC-4 control: the skill's output section as on 4986995 gives exactly R4" \
+  "$RD_R4" "$(round_problems "$d")"
+
+rd_case today-red-green
+write_rd_advance "$d" "$RD_STEP1_GOOD" "$RD_RG_TODAY"
+assert_eq "HARNESS-148 AC-6 control: the RED → GREEN block as on ad7e725 gives exactly R6" \
+  "$RD_R6" "$(round_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-148 AC-1, AC-2: step 1 says one round (R1)"
+
+for w in "${RD_N1[@]}"; do
+  rd_case "r1-without-${w//[^a-zA-Z]/_}"
+  write_rd_advance "$d" "${RD_STEP1_GOOD//"$w"/elsewhere}"
+  assert_eq "HARNESS-148: step 1 without \`$w\` gives exactly R1, once" \
+    "$RD_R1" "$(round_problems "$d")"
+done
+
+rd_case r1-without-all
+s="$RD_STEP1_GOOD"; for w in "${RD_N1[@]}"; do s="${s//"$w"/elsewhere}"; done
+write_rd_advance "$d" "$s"
+assert_eq "HARNESS-148: step 1 without every R1 needle still gives R1 once" \
+  "$RD_R1" "$(round_problems "$d")"
+
+rd_case r1-in-step2-only
+write_rd_advance "$d" "$RD_STEP1_KEPT_ONLY"
+assert_eq "HARNESS-148: the combined-round words in step 2 and not in step 1 give exactly R1 (R2, R3, R5 wait on it)" \
+  "$RD_R1" "$(round_problems "$d")"
+
+rd_case r1-no-step1
+write_rd_advance "$d" "${RD_STEP1_GOOD/#1. /- }"
+assert_eq "HARNESS-148: no step numbered 1 gives exactly R1, and no kept-clause line" \
+  "$RD_R1" "$(round_problems "$d")"
+
+rd_case r1-and-kept
+s="${RD_STEP1_GOOD//'the return to RED comes first'/elsewhere}"
+write_rd_advance "$d" "${s//'`## Amendments` question for the user'/matter for later}"
+assert_eq "HARNESS-148: a kept clause is checked whether or not R1 printed: R1, then the kept-clause line" \
+  "$RD_R1
+$(rl_say "$ADVANCE" 'GATES → REVIEW step 1' '`## Amendments` question for the user')" "$(round_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-148 AC-2, AC-3, AC-6: one Regressions entry per RED finding (R2), the GREEN dispatched (R3), where the findings are recorded (R5)"
+
+rd_case ac2-control
+s="${RD_STEP1_GOOD//'each with its own `## Regressions` entry'/all together}"
+write_rd_advance "$d" "${s//'and the output that earns its test'/and nothing else}"
+assert_eq "HARNESS-148 AC-2 control: the combined round said, the per-finding \`## Regressions\` clause dropped, gives exactly R2" \
+  "$RD_R2" "$(round_problems "$d")"
+
+rd_case ac3-control
+s="${RD_STEP1_GOOD//'That GREEN is never the no-op the'/Then}"
+write_rd_advance "$d" "${s//'return section allows, since it has fixes to make; it closes with the full gate run.'/carry on.}"
+assert_eq "HARNESS-148 AC-3 control: step 1 without the sentence about the GREEN that follows gives exactly R3" \
+  "$RD_R3" "$(round_problems "$d")"
+
+rd_case ac6-control-step1
+s="${RD_STEP1_GOOD//'that follows, and write `Carried to GREEN: findings 2, 5` in the'/that follows.}"
+write_rd_advance "$d" "${s//"return's \`## Regressions\` entry. "/}"
+assert_eq "HARNESS-148 AC-6 control: step 1 saying the combined round but not where its findings are recorded gives exactly R5 (step 2 carries \`Carried to GREEN:\` and does not count)" \
+  "$RD_R5" "$(round_problems "$d")"
+
+# rd_one_each <expected-line> <needle>...   One case per needle: step 1
+# without it gives exactly <expected-line>.
+rd_one_each() {
+  local e="$1" w; shift
+  for w in "$@"; do
+    rd_case "one-${w//[^a-zA-Z]/_}"
+    write_rd_advance "$d" "${RD_STEP1_GOOD//"$w"/elsewhere}"
+    assert_eq "HARNESS-148: step 1 without \`$w\` gives exactly its one line" \
+      "$e" "$(round_problems "$d")"
+  done
+}
+rd_one_each "$RD_R2" "${RD_N2[@]}"
+rd_one_each "$RD_R3" "${RD_N3[@]}"
+rd_one_each "$RD_R5" "${RD_N5[@]}"
+
+rd_case r2-and-r3
+s="${RD_STEP1_GOOD//'the output that earns its test'/elsewhere}"
+write_rd_advance "$d" "${s//'fixes to make'/elsewhere}"
+assert_eq "HARNESS-148: R2 and R3 are independent: a step missing both gives two lines, R2 then R3" \
+  "$RD_R2
+$RD_R3" "$(round_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-148 AC-5: the clauses step 1 keeps"
+
+for w in "${RD_KEEP[@]}"; do
+  rd_case "kept-without-${w//[^a-zA-Z]/_}"
+  write_rd_advance "$d" "${RD_STEP1_GOOD//"$w"/elsewhere}"
+  assert_eq "HARNESS-148 AC-5: step 1 without \`$w\` gives exactly its one line" \
+    "$(rl_say "$ADVANCE" 'GATES → REVIEW step 1' "$w")" "$(round_problems "$d")"
+done
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-148 AC-4: the skill's paragraph after the route table (R4)"
+
+for w in "${RD_N4[@]}"; do
+  rd_case "r4-without-${w//[^a-zA-Z]/_}"
+  write_rd_skill "$d" "${RD_OUT_GOOD//"$w"/elsewhere}"
+  assert_eq "HARNESS-148 AC-4: the paragraph without \`$w\` gives exactly R4 (after the example and section 5 carry it)" \
+    "$RD_R4" "$(round_problems "$d")"
+done
+
+rd_case r4-section5-only
+o="${RD_OUT_GOOD//"$RD_PARA_1"$'\n'"$RD_PARA_2"$'\n'"$RD_PARA_3"/}"
+write_rd_skill "$d" "$o" ""
+assert_eq "HARNESS-148 AC-4: the words in \`## 5. What happens to a finding\` only give exactly R4" \
+  "$RD_R4" "$(round_problems "$d")"
+
+rd_case r4-after-example-only
+write_rd_skill "$d" "$o"
+assert_eq "HARNESS-148 AC-4: the words after the worked example only (still the output section) give exactly R4" \
+  "$RD_R4" "$(round_problems "$d")"
+
+rd_case r4-before-table
+write_rd_skill "$d" "${o//'Every finding ends with a route:'/"$RD_PARA_1"$'\n'"$RD_PARA_2"$'\n'"$RD_PARA_3"}"
+assert_eq "HARNESS-148 AC-4: the paragraph before the route table, not after it, gives exactly R4" \
+  "$RD_R4" "$(round_problems "$d")"
+
+rd_case r4-no-table
+o="$(printf '%s\n' "$RD_OUT_GOOD" | awk '!/^\|/')"
+write_rd_skill "$d" "$o"
+assert_eq "HARNESS-148 AC-4: an output section with no table is an empty region: exactly R4" \
+  "$RD_R4" "$(round_problems "$d")"
+
+rd_case r4-no-output
+write_rd_skill "$d" "${RD_OUT_GOOD//'## 4. Output'/'## 4. What to write'}"
+assert_eq "HARNESS-148 AC-4: no \`## \` heading ending \`Output\` gives exactly R4 (the later sections do not stand in)" \
+  "$RD_R4" "$(round_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-148 AC-6: the RED → GREEN block reads the carried findings (R6)"
+
+for w in "${RD_N6[@]}"; do
+  rd_case "r6-without-${w//[^a-zA-Z]/_}"
+  write_rd_advance "$d" "$RD_STEP1_GOOD" "${RD_RG_GOOD//"$w"/elsewhere}"
+  assert_eq "HARNESS-148 AC-6: RED → GREEN without \`$w\` gives exactly R6 (GREEN → GATES carries it)" \
+    "$RD_R6" "$(round_problems "$d")"
+done
+
+rd_case r6-after-marker-only
+write_rd_advance "$d" "$RD_STEP1_GOOD" '**RED → GREEN.** Check the handoff, then dispatch the feature-developer.'
+assert_eq "HARNESS-148 AC-6: the RED → GREEN needles after the \`**GREEN → GATES.**\` marker only give exactly R6" \
+  "$RD_R6" "$(round_problems "$d")"
+
+rd_case r6-no-block
+write_rd_advance "$d" "$RD_STEP1_GOOD" "${RD_RG_GOOD//"$RD_RG_START"/'**RED, then GREEN.**'}"
+assert_eq "HARNESS-148 AC-6: no line beginning \`**RED → GREEN.**\` gives exactly R6" \
+  "$RD_R6" "$(round_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-148: the output order"
+
+rd_case order
+s="$RD_STEP1_GOOD"
+for w in 'the output that earns its test' 'fixes to make' 'Carried to GREEN:' "${RD_KEEP[@]}"; do s="${s//"$w"/elsewhere}"; done
+write_rd_skill "$d" "$RD_OUT_TODAY"
+write_rd_advance "$d" "$s" "$RD_RG_TODAY"
+assert_eq "HARNESS-148: every line at once prints R4, R2, R3, R5, the four kept clauses in C-4's order, then R6" \
+  "$RD_R4
+$RD_R2
+$RD_R3
+$RD_R5
+$(for w in "${RD_KEEP[@]}"; do rl_say "$ADVANCE" 'GATES → REVIEW step 1' "$w"; printf '\n'; done)
+$RD_R6" "$(round_problems "$d")"
+
+# ---------------------------------------------------------------------------
+# HARNESS-164: complete-story continues a story from the phase it is in, names
+# the one-phase command, and holds every reason to stop and ask, pinned whole.
+#
+# All three oracles are mechanical (Contract C-6): the text below is copied
+# from Contract C-1, C-2 and C-4 and never reworded here. Three guards, each
+# run over REPO_ROOT, where it must print nothing, and over fixtures built
+# from the same text with one thing changed, where it must print exactly the
+# lines it owes:
+# - h164_start_problems (AC-1): C-1's paragraph, by whole lines and as a whole.
+# - h164_stop_problems (AC-2): the stop list, from its opening line to its
+#   closing one, compared whole. One comparison covers a dropped item, an
+#   added "unless", a reordering and a ninth item, so there is no assertion
+#   per item.
+# - h164_one_phase_problems (AC-4): C-4's line. AC-4's other clauses are
+#   HARNESS-136's and HARNESS-150's assertions, above, unchanged.
+#
+# None of this pins that an orchestrator follows the text (story, C-6).
+
+H164_START=(); mapfile -t H164_START <<'TEXT'
+**Start where the story is.** The block printed above is the one that
+leaves the story's current phase, so a story at RED, GREEN or GATES is
+continued from there and not started again. First read what the story
+already records for the phase it is in, and do only what is missing.
+A dispatch whose result is in the story, and whose runs
+`bash scripts/attest.sh check` calls `fresh` with the `exit:` its block
+asks for, is not made again.
+A phase with no such record has not finished, whatever the frontmatter
+says: finish it before you leave it.
+A story at REVIEW or DONE is not driven: report its phase and its PR,
+relay `bash scripts/plan.sh <id>` as printed, and stop.
+TEXT
+
+H164_ONE='To move one phase and stop, the user runs `/advance-story <id>` instead.'
+
+H164_STOP_FROM='Stop and ask the user only when:'
+H164_STOP_TO='Never resolve one of those by guessing in order to keep the loop running.'
+# The list as C-2 writes it: 16 lines, 854 bytes, cksum 3868551236.
+H164_STOP=(); mapfile -t H164_STOP <<'TEXT'
+Stop and ask the user only when:
+
+- an acceptance criterion is ambiguous and the readings lead to different code;
+- a required gate fails in a way that needs a product decision, or reports
+  `BLOCKED` for anything other than a tool you can install;
+- the epic's done-when needs something no story so far delivers, so this story
+  has to close the gap;
+- the tests turn out to be wrong, so the story must return to RED;
+- the story is bigger than one cycle and needs splitting;
+- something outside the story is broken and fixing it would exceed this scope;
+- a diff-review finding is routed `AMEND`: the criterion is the user's to
+  change, under `## Amendments`;
+- an ADJUDICATE dispatch upholds a claim against an acceptance criterion:
+  the amendment is the user's to approve.
+
+Never resolve one of those by guessing in order to keep the loop running.
+TEXT
+# The list before this story, C-2's baseline: 12 lines, 631 bytes, cksum
+# 2735853091. A literal, for the control: no commit is read.
+H164_STOP_OLD=(); mapfile -t H164_STOP_OLD <<'TEXT'
+Stop and ask the user only when:
+
+- an acceptance criterion is ambiguous and the readings lead to different code;
+- a required gate fails in a way that needs a product decision, or reports
+  `BLOCKED` for anything other than a tool you can install;
+- the epic's done-when needs something no story so far delivers, so this story
+  has to close the gap;
+- the tests turn out to be wrong, so the story must return to RED;
+- the story is bigger than one cycle and needs splitting;
+- something outside the story is broken and fixing it would exceed this scope.
+
+Never resolve one of those by guessing in order to keep the loop running.
+TEXT
+
+h164_lacks() { printf '%s: does not carry exactly once, as a whole line: %s' "$COMPLETE" "$1"; }
+H164_UNORDERED="$COMPLETE: \`Start where the story is.\` is not one paragraph of its ${#H164_START[@]} lines, in order"
+# h164_differs <n> <has> <wants>   The stop list's one report line.
+h164_differs() { printf '%s: its stop list differs at line %s: has [%s], wants [%s]' "$COMPLETE" "$1" "$2" "$3"; }
+H164_END='(end of the list)'
+
+# h164_start_problems <root>   AC-1. One line per line of C-1 that the file
+# does not carry exactly once as a whole line. With all of them there once, one
+# line unless they stand together in C-1's order as a paragraph of their own:
+# nothing between them, a blank line (or an end of the file) on either side.
+h164_start_problems() {
+  local f="$1/$COMPLETE" i j n bad=0 first
+  local -a pos=()
+  if [ ! -f "$f" ]; then printf '%s: file is missing\n' "$COMPLETE"; return 0; fi
+  load "$f"
+  for i in "${!H164_START[@]}"; do
+    n=0
+    for j in "${!LN[@]}"; do [ "${LN[$j]}" = "${H164_START[$i]}" ] && { n=$((n + 1)); pos[$i]=$j; }; done
+    [ "$n" = 1 ] || { bad=1; h164_lacks "${H164_START[$i]}"; printf '\n'; }
+  done
+  [ "$bad" = 0 ] || return 0
+  first="${pos[0]}"
+  for i in "${!pos[@]}"; do [ "${pos[$i]}" = "$((first + i))" ] || bad=1; done
+  [ "$first" = 0 ] || blank "${LN[$((first - 1))]}" || bad=1
+  n=$((first + ${#H164_START[@]}))
+  [ "$n" -ge "${#LN[@]}" ] || blank "${LN[$n]}" || bad=1
+  [ "$bad" = 0 ] || printf '%s\n' "$H164_UNORDERED"
+  return 0
+}
+
+# h164_stop_problems <root>   AC-2. The lines from the one exactly
+# H164_STOP_FROM to the one exactly H164_STOP_TO, both included, against
+# H164_STOP, whole: silent when equal, else one line naming the first line
+# that differs. With no closing line the extract runs to the end of the file;
+# a second opening line opens it again. Both then differ.
+h164_stop_problems() {
+  local f="$1/$COMPLETE" l i n on=0 has wants
+  local -a got=()
+  if [ ! -f "$f" ]; then printf '%s: file is missing\n' "$COMPLETE"; return 0; fi
+  load "$f"
+  for l in "${LN[@]}"; do
+    [ "$l" = "$H164_STOP_FROM" ] && on=1
+    [ "$on" = 1 ] && got+=("$l")
+    [ "$l" = "$H164_STOP_TO" ] && on=0
+  done
+  n=${#got[@]}; [ "$n" -ge "${#H164_STOP[@]}" ] || n=${#H164_STOP[@]}
+  for ((i = 0; i < n; i++)); do
+    has="${got[$i]-$H164_END}"; wants="${H164_STOP[$i]-$H164_END}"
+    [ "$has" = "$wants" ] || { h164_differs "$((i + 1))" "$has" "$wants"; printf '\n'; return 0; }
+  done
+  return 0
+}
+
+# h164_one_phase_problems <root>   AC-4. C-4's line, exactly once.
+h164_one_phase_problems() {
+  local f="$1/$COMPLETE" l n=0
+  if [ ! -f "$f" ]; then printf '%s: file is missing\n' "$COMPLETE"; return 0; fi
+  load "$f"
+  for l in "${LN[@]}"; do [ "$l" = "$H164_ONE" ] && n=$((n + 1)); done
+  [ "$n" = 1 ] || { h164_lacks "$H164_ONE"; printf '\n'; }
+  return 0
+}
+
+# h164_case <name>   d := a root holding complete-story.md, compliant by
+# construction from FX_START, FX_ONE and FX_STOP, which a case changes first
+# and h164_reset puts back. Every name is used once, so no case finds
+# another's file. The prose around them mentions each site in other words, so
+# a guard matching a part of a line would be satisfied by it.
+h164_reset() { FX_START=("${H164_START[@]}"); FX_STOP=("${H164_STOP[@]}"); FX_ONE=("$H164_ONE"); }
+h164_case() {
+  d="$WORK/h164-$1"; mkdir -p "$d/.claude/commands"
+  { printf -- '---\ndescription: x\n---\n\nRun it as `/advance-story` does.\n\n'
+    [ "${#FX_START[@]}" = 0 ] || printf '%s\n' "${FX_START[@]}"
+    printf '\n'
+    [ "${#FX_ONE[@]}" = 0 ] || printf '%s\n' "${FX_ONE[@]}"
+    printf '\n- `BLOCKED` is one of the reasons to stop and ask.\n\n'
+    [ "${#FX_STOP[@]}" = 0 ] || printf '%s\n' "${FX_STOP[@]}"
+    printf '\nBetween phases, say which one you enter.\n'; } > "$d/$COMPLETE"
+  h164_reset
+}
+h164_reset
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-164 the real tree: complete-story starts from the story's phase, names the one-phase command, and holds the whole stop list"
+
+assert_eq "HARNESS-164 AC-1: h164_start_problems over the real tree prints nothing: complete-story holds C-1's paragraph, each line once, in order: a story at RED, GREEN or GATES is continued, one at REVIEW or DONE is not driven" \
+  "" "$(h164_start_problems "$REPO_ROOT")"
+assert_eq "HARNESS-164 AC-2: h164_stop_problems over the real tree prints nothing: the stop list is C-2's text exactly, eight items and nothing else" \
+  "" "$(h164_stop_problems "$REPO_ROOT")"
+assert_eq "HARNESS-164 AC-4: h164_one_phase_problems over the real tree prints nothing: complete-story names \`/advance-story <id>\` as the way to move one phase and stop, once" \
+  "" "$(h164_one_phase_problems "$REPO_ROOT")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-164 the fixture: compliant by construction"
+
+h164_case good
+assert_eq "HARNESS-164 fixture: C-1's paragraph as written is silent" "" "$(h164_start_problems "$d")"
+assert_eq "HARNESS-164 fixture: C-2's list as written is silent" "" "$(h164_stop_problems "$d")"
+assert_eq "HARNESS-164 fixture: C-4's line as written is silent" "" "$(h164_one_phase_problems "$d")"
+
+d="$WORK/h164-no-file"; mkdir -p "$d"
+assert_eq "HARNESS-164: with no complete-story.md each of the three guards says so, once" \
+  "$COMPLETE: file is missing
+$COMPLETE: file is missing
+$COMPLETE: file is missing" "$(h164_start_problems "$d"; h164_stop_problems "$d"; h164_one_phase_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-164 AC-1 controls: the paragraph with one thing changed"
+
+for i in "${!H164_START[@]}"; do
+  unset "FX_START[$i]"
+  h164_case "start-without-$i"
+  assert_eq "HARNESS-164 AC-1 control: without line $((i + 1)) of the paragraph, exactly the one line naming it" \
+    "$(h164_lacks "${H164_START[$i]}")" "$(h164_start_problems "$d")"
+done
+
+FX_START[7]="${H164_START[9]}"; FX_START[8]="${H164_START[10]}"; FX_START[9]="${H164_START[7]}"; FX_START[10]="${H164_START[8]}"
+h164_case start-swapped
+assert_eq "HARNESS-164 AC-1 control: its last two sentences swapped, every line still there once, is reported as out of order" \
+  "$H164_UNORDERED" "$(h164_start_problems "$d")"
+
+FX_START[4]="${H164_START[4]}"$'\n'"unless the user is waiting, and whose runs"
+h164_case start-extra-line
+assert_eq "HARNESS-164 AC-1 control: a line put inside the paragraph is reported" \
+  "$H164_UNORDERED" "$(h164_start_problems "$d")"
+
+FX_START[10]="${H164_START[10]}"$'\n'"Unless the user says otherwise."
+h164_case start-tail
+assert_eq "HARNESS-164 AC-1 control: a line added at the paragraph's end is reported" \
+  "$H164_UNORDERED" "$(h164_start_problems "$d")"
+
+FX_START[10]="${H164_START[10]} Or go on."
+h164_case start-longer
+assert_eq "HARNESS-164 AC-1 control: a line with more after it is not the whole line" \
+  "$(h164_lacks "${H164_START[10]}")" "$(h164_start_problems "$d")"
+
+FX_ONE=("$H164_ONE" "" "${H164_START[6]}")
+h164_case start-twice
+assert_eq "HARNESS-164 AC-1 control: a line of the paragraph a second time elsewhere is reported" \
+  "$(h164_lacks "${H164_START[6]}")" "$(h164_start_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-164 AC-2 controls: the stop list with one thing changed"
+
+FX_STOP=("${H164_STOP_OLD[@]}")
+h164_case stop-old
+assert_eq "HARNESS-164 AC-2 control: the six items as before this story fail, at the sixth, whose full stop is now a semicolon" \
+  "$(h164_differs 10 "${H164_STOP_OLD[9]}" "${H164_STOP[9]}")" "$(h164_stop_problems "$d")"
+
+# Each item removed whole: <index of its first line>:<its lines>.
+for w in 2:1 3:2 5:2 7:1 8:1 9:1 10:2 12:2; do
+  i="${w%:*}"; n="${w#*:}"
+  for ((j = i; j < i + n; j++)); do unset "FX_STOP[$j]"; done
+  h164_case "stop-without-$i"
+  assert_eq "HARNESS-164 AC-2 control: without the item \`${H164_STOP[$i]}\`, the list differs where it stood" \
+    "$(h164_differs "$((i + 1))" "${H164_STOP[$((i + n))]}" "${H164_STOP[$i]}")" "$(h164_stop_problems "$d")"
+done
+
+unset 'FX_STOP[4]'
+h164_case stop-half-item
+assert_eq "HARNESS-164 AC-2 control: the \`BLOCKED\` item without its second line (DV-1's mutation) differs at that line" \
+  "$(h164_differs 5 "${H164_STOP[5]}" "${H164_STOP[4]}")" "$(h164_stop_problems "$d")"
+
+w='- the tests turn out to be wrong, so the story must return to RED, unless the fix is small;'
+FX_STOP[7]="$w"
+h164_case stop-unless
+assert_eq "HARNESS-164 AC-2 control: an added \"unless\" differs at its item" \
+  "$(h164_differs 8 "$w" "${H164_STOP[7]}")" "$(h164_stop_problems "$d")"
+
+FX_STOP[7]="${H164_STOP[8]}"; FX_STOP[8]="${H164_STOP[7]}"
+h164_case stop-reordered
+assert_eq "HARNESS-164 AC-2 control: two items in the other order differ at the first of them" \
+  "$(h164_differs 8 "${H164_STOP[8]}" "${H164_STOP[7]}")" "$(h164_stop_problems "$d")"
+
+FX_STOP[13]="${H164_STOP[13]}"$'\n''- the run has taken long.'
+h164_case stop-ninth
+assert_eq "HARNESS-164 AC-2 control: a ninth item differs where the list should end" \
+  "$(h164_differs 15 '- the run has taken long.' '')" "$(h164_stop_problems "$d")"
+
+unset 'FX_STOP[0]'
+h164_case stop-no-opening
+assert_eq "HARNESS-164 AC-2 control: without its opening line there is no list" \
+  "$(h164_differs 1 "$H164_END" "$H164_STOP_FROM")" "$(h164_stop_problems "$d")"
+
+unset 'FX_STOP[15]'
+h164_case stop-no-closing
+assert_eq "HARNESS-164 AC-2 control: without its closing line the extract runs on and differs there" \
+  "$(h164_differs 16 '' "$H164_STOP_TO")" "$(h164_stop_problems "$d")"
+
+FX_STOP=("${H164_STOP[@]}" "" "${H164_STOP[@]}")
+h164_case stop-twice
+assert_eq "HARNESS-164 AC-2 control: a second list after the first is part of the extract" \
+  "$(h164_differs 17 "$H164_STOP_FROM" "$H164_END")" "$(h164_stop_problems "$d")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-164 AC-4 controls: the one-phase command's line"
+
+FX_ONE=()
+h164_case one-missing
+assert_eq "HARNESS-164 AC-4 control: without the line, exactly one report line" \
+  "$(h164_lacks "$H164_ONE")" "$(h164_one_phase_problems "$d")"
+
+FX_ONE=("$H164_ONE" "" "$H164_ONE")
+h164_case one-twice
+assert_eq "HARNESS-164 AC-4 control: the line twice is reported, once" \
+  "$(h164_lacks "$H164_ONE")" "$(h164_one_phase_problems "$d")"
+
+FX_ONE=("$H164_ONE Never do.")
+h164_case one-longer
+assert_eq "HARNESS-164 AC-4 control: the line with more after it is not the whole line" \
+  "$(h164_lacks "$H164_ONE")" "$(h164_one_phase_problems "$d")"
+
+# ---------------------------------------------------------------------------
+# HARNESS-167. GATES → REVIEW step 2 asks where the self-test runs; on `ci`
+# the REVIEW → DONE block makes the orchestrator read the Windows job's check
+# before the pull request is called ready.
+#
+# THE ORACLES (Contract C-7) are mechanical: the texts below are C-2's, C-3's
+# and C-4's, copied and never reworded, compared by whole lines in what
+# scripts/procedure.sh prints (`$1` already the story's id), as the
+# orchestrator is shown them. No suite can show that one obeys them; DV-2 is
+# that observation.
+#
+# Each guard runs over the real procedure file, where it must print nothing,
+# and over a file this suite writes, compliant by construction, with one thing
+# changed, where it must print exactly the lines it owes.
+#
+# H167_STEP2 is step 2 as this story's base (release 188) has it, whole, its
+# one split line already in its two halves, with C-2's nine new lines between
+# them. h167_base_problems asks of the 114 base lines only that each is there
+# after the one before it, so a later story may add to the step; one that
+# rewrites a line changes it here too.
+H167_WHERE=(); mapfile -t H167_WHERE <<'TEXT'
+   on the same answer.
+   On `run`, ask where it runs before anything else:
+   `bash scripts/selftest-needed.sh --where`. On `ci` (exit 1, a line
+   beginning `selftest-where: ci`) start no self-test here, the `--floors`
+   suites included: the `selftest-windows` job runs the selection on the
+   pull request. Paste its line into `## Notes` as
+   `- Self-test left to CI at GATES → REVIEW (<date>): selftest-where: ci — ...`
+   and go on to step 3 on step 1's `Verdict: Ship.` alone; step 7 reads
+   the job. Anything else is `local`: the rest of this step, as written.
+   Cases (b) and (c) below stay local whatever it answers.
+   On `run`, first ask
+TEXT
+H167_STEP7=(); mapfile -t H167_STEP7 <<'TEXT'
+7. Where the last self-test line in `## Notes` says it was left to CI, the
+   pull request is not ready until REVIEW → DONE's `selftest-windows`
+   paragraph is done: `bash scripts/procedure.sh $1 --parts REVIEW` prints it.
+TEXT
+H167_READ=(); mapfile -t H167_READ <<'TEXT'
+Where the last self-test line in `## Notes` says it was left to CI, the pull
+request is not ready until the `selftest-windows` check has concluded
+`success` on its head commit and that run's log holds
+`N harness suite(s) passed.`. Wait with one command that returns when the
+check concludes, not a poll. `skipped`, `cancelled`, a check that never
+reports, and a `success` whose log lacks that line (the job ran no suite)
+are not success: each is a CI failure on the open pull request, as below.
+Write
+`- selftest-windows (<date>): success on <head commit>, <run URL>, <duration>, <that line>`
+in `## Notes`, uncommitted until the story's next commit, a fix or the
+REVIEW → DONE commit: a commit of its own would start the job again. After
+a fix, read the check again on the new head. This procedure requires the
+check; GitHub requires it only if the repository has a rule that does.
+TEXT
+H167_SENTENCE='This procedure requires the check; GitHub requires it only if the repository has a rule that does.'
+H167_BASE=(); mapfile -t H167_BASE <<'TEXT'
+2. `bash scripts/selftest-needed.sh` — it answers `run` (exit 0) when the
+   story's changes, committed or not, include a path `classify.sh` calls
+   `harness` - the files the harness suites read - and `skip` (exit 1)
+   otherwise. When it cannot compute the diff (for example no base to compare
+   against, no merge base, git failing, or its own library or `paths.conf`
+   not loading) it says why and answers `run`. On `skip`,
+   paste its line into `## Notes` as
+   `- Self-test skipped at GATES → REVIEW (<date>): selftest-needed: skip — ...`
+   and go on to step 3. A skipped run is deferred to CI, not lost: the full
+   self-test still runs there, on the PR, or on the workflow's schedule
+   where the step is `selftest.sh --ci`, which skips the upstream suites
+   on the same answer.
+   On `run`, first ask
+   `bash scripts/selftest-needed.sh --floors`: it names the suites whose
+   floor line this story's diff changed, and `floors`, the suite that
+   checks the copied table, when the change is in `floors.conf`. Run each
+   suite it names on its own, `bash scripts/selftest.sh <suite>`, one after
+   another, each detached as the `--changed` run below is and each ended
+   before the next starts, and all of them before the `--changed` run
+   starts. A single suite does not wait in the machine queue, and it
+   enforces its own floor. Paste each run's last line into `## Notes`. A
+   suite that fails there would fail the `--changed` run too, much later:
+   it takes GATES' own routes now (the feature-developer, or RED if a test
+   is wrong), and you do not start the `--changed` run on that tree. When
+   `--floors` names none (exit 1), go straight on. The `--changed` run
+   still selects and runs these suites; nothing is taken out of it. Then
+   `SELFTEST_JOBS=4 bash scripts/selftest.sh --changed` — the suites this
+   story's diff can break, once, while the story is still at GATES.
+   `selftest-needed.sh --suites` chooses them: a suite that mentions a
+   changed path and does not declare it `fixture-only`, a changed suite
+   itself, the five tree-scanning suites for the paths they scan, and every
+   suite when a path cannot be placed or the library or a fixture conf changed; the full run's
+   floors audit runs first. CI runs every suite, and one the story never
+   touched can still fail on its change: a
+   line number another suite pins, a floor, a value an upstream suite
+   asserts. Run
+   `bash scripts/attest.sh -- SELFTEST_JOBS=4 bash scripts/selftest.sh --changed`
+   yourself, detached: the Bash tool's `run_in_background` with its longest
+   timeout, so that a tool timeout cannot kill it. Until it exits, no other
+   `gates.sh` or `selftest.sh` run starts in this worktree: not `gates.sh`,
+   not a second self-test. The diff review of step 1 may run beside it,
+   and `bash scripts/run-status.sh` only reads. The session is told when the
+   run exits; do not poll for it. Then check it with
+   `bash scripts/attest.sh check -- SELFTEST_JOBS=4 bash scripts/selftest.sh --changed`,
+   requiring `fresh` and `exit: 0`. What to expect: CI's whole job takes about 2-4
+   minutes. On the Windows host this harness is developed on, the full
+   self-test took 336 s at `SELFTEST_JOBS=4` against 1,135 s serial
+   (HARNESS-036), 2,894-17,015 s serial while other test runs shared the
+   host (HARNESS-050..068), and 3,845-11,419 s in HARNESS-086..088.
+   HARNESS-094 measured `--changed` once: it selected
+   21 of 34 suites and took 6,444 s, where the full run had taken 12,502 s
+   just before it on the same loaded host. That is one observation, not a
+   ratio to plan by. A slow run is slower, not wrong, most often because
+   other test runs share the host: keep the value, do not swap in named
+   suites. If a run
+   goes far past the last duration a story recorded, look for an orphaned
+   self-test or gate run before blaming the host; one run stalled past an
+   hour beside an orphan and passed alone. Judge it by the record's `exit:`
+   and its `last:` line, `N harness suite(s) passed.`, and paste both, with
+   the `duration:` and the header line the run prints first,
+   `selftest: --changed — ...` (either `every suite: <reason>` or
+   `<k> of <n> suite(s) selected: <names>`), into `## Notes`. A failure
+   takes GATES' own routes: the feature-developer, or RED if a test is
+   wrong. A fix changes the tree, so `bash scripts/gates.sh` runs again and
+   these steps start over.
+   If step 1's review routes a fix while this run is going, the running
+   self-test is not stopped: on this host stopping a background run does
+   not end it. The fix is dispatched at once, and the running run's record
+   is not read for a verdict unless the fix moved no gated path: a fix that
+   moves one moves the tree under the run, so
+   `bash scripts/attest.sh check` answers `void` or `stale` for it. The
+   record is `fresh` only if the fix moved no gated path (a fix to `docs/`
+   alone), and then the record stands. The fix dispatch's brief says it
+   starts no `gates.sh` or `selftest.sh` run while the old run holds the
+   lock, and returns after its edits. No `gates.sh` or `selftest.sh` run that checks the fix starts
+   while the old self-test runs - not the fix dispatch's own, not
+   `bash scripts/gates.sh`, not the new self-test: each is
+   refused, not queued, by this worktree's run lock until the old run
+   exits. Start `bash scripts/gates.sh` when the session is told the old
+   run exited, with no retry loop and no polling, and these steps start
+   over with a new self-test. A fix routed `RED` goes the same way in two
+   dispatches: the test-developer makes its edits and returns, with no
+   runs. When the session is told the old run exited, dispatch the
+   test-developer again for the runs the return owes - the attested red,
+   the earning mutation, and `bash scripts/gates.sh --fast` - and
+   `bash scripts/gates.sh` comes only after GREEN, as "these steps start
+   over" already means.
+   Being "told" covers only a run this session started. When a start is
+   refused by the run lock, or the session resumes with a run in flight,
+   ask `bash scripts/run-status.sh` once, tell the user
+   `running since <time>` with the time it prints, and stop there. When a
+   later ask answers `idle`, the run has exited, and its record is checked
+   as usual. One ask is not a loop, so "no retry loop" stands.
+   Go on to step 3 only
+   with both `Verdict: Ship.` from step 1 and a `fresh` record with
+   `exit: 0` from this run.
+   The full run, `SELFTEST_JOBS=4 bash scripts/selftest.sh`, is still the
+   option, run, attested and checked the same way in place of the
+   `--changed` run, in exactly three cases. (a) The `--changed` header says
+   `every suite`: the run already is the full one, and there is nothing to
+   decide. (b) The story changed a script that other scripts invoke, and
+   you cannot name the suite that exercises the caller: `--suites` places a
+   path by the suites that mention it, not by who calls it, which is
+   HARNESS-094's declared limit. (c) CI's self-test failed on the PR in a
+   suite the local `--changed` run had not selected. That failure is seen
+   at REVIEW, so go back to this step with
+   `bash scripts/phase.sh set $1 GATES`, fix, run `bash scripts/gates.sh`,
+   and start these steps over from the review of the fix, with the full
+   run in place of `--changed` at this step, before pushing again; leaving
+   REVIEW follows the ordering rule below. Record in `## Notes` which
+   suite the selection missed. The orphan and host-load advice above
+   applies to it unchanged. CI runs every suite on the PR either way; in
+   this repository its `gates` check is not required on `main`, so the
+   merge is where the user reads CI's full run.
+TEXT
+H167_STEP6_LAST='   acceptance criteria with the test that covers each.'
+H167_READ_AFTER='refuses to call the story DONE.'
+H167_READ_BEFORE='While the story is at REVIEW'
+
+h167_lacks() { printf '%s: does not hold exactly once, as a whole line: %s\n' "$1" "$2"; }
+h167_gone() { printf 'step 2: a line it had is gone, changed or out of order: %s\n' "$1"; }
+H167_WHERE_UNORDERED='step 2: the --where lines do not stand together, in order'
+H167_STEP7_PLACE='GATES → REVIEW: step 7 is not its three lines directly after step 6, then a blank line'
+H167_READ_PLACE='REVIEW → DONE: the selftest-windows paragraph is not its lines together, a paragraph of its own between the CI timings and the PR feedback'
+
+# h167_print <procedure file> <part>   LN := what procedure.sh prints of that
+# part for a story at GATES, CRs stripped.
+h167_print() { h136_use "$1"; h136_run F-GATES --parts "$2"; load "$H136_OUT"; }
+
+# h167_step2   LN := LN's step 2 alone: from the line beginning `2. ` that asks
+# selftest-needed.sh to the line before the one beginning `3. `.
+h167_step2() {
+  local l on=0
+  local -a got=()
+  for l in "${LN[@]}"; do
+    [ "${l:0:35}" = '2. `bash scripts/selftest-needed.sh' ] && on=1
+    [ "${l:0:3}" = '3. ' ] && on=0
+    [ "$on" = 1 ] && got+=("$l")
+  done
+  LN=("${got[@]}")
+}
+
+# h167_block <where> <line...>   LN holds each line exactly once, one after
+# another. H167_AT := the first's index, or -1; one report line per line that is not
+# there exactly once. TOGETHER := 1 when nothing stands between them.
+h167_block() {
+  local where="$1" w j n i=0 bad=0 prev=-1; shift
+  H167_AT=-1; TOGETHER=1
+  for w in "$@"; do
+    w="${w//\$1/F-GATES}"; n=0
+    for j in "${!LN[@]}"; do [ "${LN[$j]}" = "$w" ] && { n=$((n + 1)); [ "$n" = 1 ] && { [ "$i" = 0 ] && H167_AT=$j; [ "$i" = 0 ] || [ "$j" = "$((prev + 1))" ] || TOGETHER=0; prev=$j; }; }; done
+    [ "$n" = 1 ] || { bad=1; h167_lacks "$where" "$w"; }
+    i=$((i + 1))
+  done
+  [ "$bad" = 0 ] || H167_AT=-1
+}
+
+# h167_where_problems <file>   AC-3: C-2's eleven lines in step 2.
+h167_where_problems() {
+  h167_print "$1" phase; h167_step2
+  h167_block 'step 2' "${H167_WHERE[@]}"
+  [ "$H167_AT" = -1 ] || [ "$TOGETHER" = 1 ] || printf '%s\n' "$H167_WHERE_UNORDERED"
+}
+
+# h167_base_problems <file>   AC-3: every line step 2 had is there, unchanged,
+# in the same order. A line not found is reported and the next is looked for
+# from the same place.
+h167_base_problems() {
+  local w j at=0 hit
+  h167_print "$1" phase; h167_step2
+  for w in "${H167_BASE[@]}"; do
+    w="${w//\$1/F-GATES}"; hit=-1
+    for ((j = at; j < ${#LN[@]}; j++)); do [ "${LN[$j]}" = "$w" ] && { hit=$j; break; }; done
+    if [ "$hit" = -1 ]; then h167_gone "$w"; else at=$((hit + 1)); fi
+  done
+}
+
+# h167_step7_problems <file>   AC-4: C-3's step 7 in the GATES part.
+h167_step7_problems() {
+  h167_print "$1" phase
+  h167_block 'GATES → REVIEW' "${H167_STEP7[@]}"
+  [ "$H167_AT" != -1 ] || return 0
+  [ "$TOGETHER" = 1 ] && [ "$H167_AT" -gt 0 ] && [ "${LN[$((H167_AT - 1))]}" = "$H167_STEP6_LAST" ] \
+    && blank "${LN[$((H167_AT + ${#H167_STEP7[@]}))]-}" || printf '%s\n' "$H167_STEP7_PLACE"
+}
+
+# h167_read_problems <file>   AC-4: C-3's paragraph in the REVIEW part.
+h167_read_problems() {
+  local n="${#H167_READ[@]}" b a
+  h167_print "$1" REVIEW
+  h167_block 'REVIEW → DONE' "${H167_READ[@]}"
+  [ "$H167_AT" != -1 ] || return 0
+  if [ "$TOGETHER" = 1 ] && [ "$H167_AT" -ge 2 ]; then
+    b="${LN[$((H167_AT - 2))]}"; a="${LN[$((H167_AT + n + 1))]-}"
+    [ "${b: -${#H167_READ_AFTER}}" = "$H167_READ_AFTER" ] && blank "${LN[$((H167_AT - 1))]}" && blank "${LN[$((H167_AT + n))]-}" \
+      && [ "${a:0:${#H167_READ_BEFORE}}" = "$H167_READ_BEFORE" ] && return 0
+  fi
+  printf '%s\n' "$H167_READ_PLACE"
+}
+
+# h167_sentences <file>   AC-5: how many times the file, its lines joined by
+# single spaces, holds C-4's sentence.
+h167_sentences() {
+  awk -v n="$H167_SENTENCE" '{ sub(/\r$/, ""); s = s " " $0 }
+    END { while ((k = index(s, n)) > 0) { c++; s = substr(s, k + length(n)) } print c + 0 }' "$1"
+}
+
+# h167_case <name>   F := a procedure file compliant by construction from
+# FX_STEP2, FX_STEP7, FX_TAIL (after step 7's blank line), FX_READ and FX_LAST
+# (the end of the REVIEW part), which a case changes first and h167_reset puts
+# back.
+h167_reset() {
+  local l
+  FX_STEP2=()
+  for l in "${H167_BASE[@]}"; do
+    if [ "$l" = "${H167_WHERE[0]}" ]; then FX_STEP2+=("${H167_WHERE[@]:0:10}"); else FX_STEP2+=("$l"); fi
+  done
+  FX_STEP7=("${H167_STEP7[@]}"); FX_TAIL=('The phase is set before the commit.'); FX_READ=("${H167_READ[@]}"); FX_LAST=('')
+}
+h167_lines() { [ "$#" = 0 ] || printf '%s\n' "$@"; }
+h167_case() {
+  F="$WORK/h167-$1.md"
+  { awk '/^\*\*GATES → REVIEW/ { exit } { print }' "$H136_SYN"
+    printf '**GATES → REVIEW.** Then, in this order:\n\n1. Review $1.\n'
+    h167_lines "${FX_STEP2[@]}"
+    printf '3. `bash scripts/phase.sh set $1 REVIEW`\n6. Push the branch and open a PR whose body links the story file and lists the\n%s\n' "$H167_STEP6_LAST"
+    h167_lines "${FX_STEP7[@]}"; printf '\n'; h167_lines "${FX_TAIL[@]}"
+    printf '\n**REVIEW → DONE.** Only once the PR is merged.\n\nRead the timings, or `check-boundaries.sh` %s\n\n' "$H167_READ_AFTER"
+    h167_lines "${FX_READ[@]}"
+    printf '\n%s, feedback is not yours to judge.\n' "$H167_READ_BEFORE"
+    h167_lines "${FX_LAST[@]}"
+    awk '/^\*\*Returning to RED from GREEN/ { f = 1 } f { print }' "$H136_SYN"; } > "$F"
+  h167_reset
+}
+h167_reset
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-167 the real tree: step 2 asks where the self-test runs, and the PR waits for the check"
+
+assert_eq "HARNESS-167 AC-3: step 2, as procedure.sh prints it for a story at GATES, holds C-2's eleven lines, each once, together, in order" \
+  "" "$(h167_where_problems "$H136_REAL")"
+assert_eq "HARNESS-167 AC-3: every line step 2 had is still there, unchanged and in the same order, the one line C-2 names in its two halves" \
+  "" "$(h167_base_problems "$H136_REAL")"
+assert_eq "HARNESS-167 AC-4: the GATES block holds step 7 whole, directly after step 6" "" "$(h167_step7_problems "$H136_REAL")"
+assert_eq "HARNESS-167 AC-4: the block a story at REVIEW is shown holds C-3's paragraph whole: ready only on \`success\` and the log line, anything else a CI failure" \
+  "" "$(h167_read_problems "$H136_REAL")"
+assert_eq "HARNESS-167 AC-5: the procedure says once that it requires the check, and GitHub only if the repository has a rule that does" \
+  1 "$(h167_sentences "$H136_REAL")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-167 the fixture: compliant by construction"
+
+h167_all() { h167_where_problems "$1"; h167_base_problems "$1"; h167_step7_problems "$1"; h167_read_problems "$1"; }
+h167_case good
+assert_eq "HARNESS-167 fixture: the texts as written are silent, and the sentence is found across its two lines" \
+  "1" "$(h167_all "$F"; h167_sentences "$F")"
+awk '{ printf "%s\r\n", $0 }' "$F" > "$WORK/h167-crlf.md"
+assert_eq "HARNESS-167 fixture: the same file with CRLF line ends is silent too" \
+  "1" "$(h167_all "$WORK/h167-crlf.md"; h167_sentences "$WORK/h167-crlf.md")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-167 AC-3 controls: step 2 with one thing changed"
+
+for i in 1 2 3 4 5 6 7 8 9; do
+  for j in "${!FX_STEP2[@]}"; do [ "${FX_STEP2[$j]}" = "${H167_WHERE[$i]}" ] && unset "FX_STEP2[$j]"; done
+  h167_case "where-without-$i"
+  assert_eq "HARNESS-167 AC-3 control: without the line \`${H167_WHERE[$i]}\`, exactly the one line naming it" \
+    "$(h167_lacks 'step 2' "${H167_WHERE[$i]}")" "$(h167_all "$F")"
+done
+
+FX_STEP2=("${H167_BASE[@]:0:11}" '   on the same answer. On `run`, first ask' "${H167_BASE[@]:13}")
+h167_case where-today
+assert_eq "HARNESS-167 AC-3 control: step 2 as it stands before this story lacks all eleven lines, and its base lines are there but for the two halves" \
+  "$(for l in "${H167_WHERE[@]}"; do h167_lacks 'step 2' "$l"; done; h167_gone "${H167_WHERE[0]}"; h167_gone "${H167_WHERE[10]}")" "$(h167_all "$F")"
+
+FX_STEP2=("${H167_BASE[@]}" "${H167_WHERE[@]:1:9}")
+h167_case where-late
+assert_eq "HARNESS-167 AC-3 control: the nine new lines at the end of the step instead are not together with the halves" \
+  "$H167_WHERE_UNORDERED" "$(h167_all "$F")"
+
+FX_STEP2=("${H167_BASE[@]}"); FX_TAIL=("${H167_WHERE[@]:1:9}")
+h167_case where-elsewhere
+assert_eq "HARNESS-167 AC-3 control: the nine new lines in the block but outside step 2 do not count" \
+  "$(for i in 1 2 3 4 5 6 7 8 9; do h167_lacks 'step 2' "${H167_WHERE[$i]}"; done)" "$(h167_all "$F")"
+
+n="${#FX_STEP2[@]}"; w="${FX_STEP2[$((n - 1))]}"; unset "FX_STEP2[$((n - 1))]"
+h167_case base-last
+assert_eq "HARNESS-167 AC-3 control: the step without its last line is reported" "$(h167_gone "$w")" "$(h167_all "$F")"
+
+w="${FX_STEP2[40]}"; FX_STEP2[40]="$w too"
+h167_case base-longer
+assert_eq "HARNESS-167 AC-3 control: a base line with more after it is reported" "$(h167_gone "$w")" "$(h167_all "$F")"
+
+w="${FX_STEP2[41]}"; FX_STEP2[41]="${FX_STEP2[40]}"; FX_STEP2[40]="$w"
+h167_case base-swapped
+assert_eq "HARNESS-167 AC-3 control: two base lines in the other order: the second is not after the first" \
+  "$(h167_gone "$w")" "$(h167_all "$F")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-167 AC-4 controls: step 7 and the REVIEW paragraph with one thing changed"
+
+for i in "${!H167_STEP7[@]}"; do
+  unset "FX_STEP7[$i]"
+  h167_case "step7-without-$i"
+  assert_eq "HARNESS-167 AC-4 control: without step 7's line $((i + 1)), exactly the one line naming it" \
+    "$(h167_lacks 'GATES → REVIEW' "${H167_STEP7[$i]//\$1/F-GATES}")" "$(h167_all "$F")"
+done
+FX_TAIL=("${FX_TAIL[@]}" '' "${H167_STEP7[@]}"); FX_STEP7=()
+h167_case step7-late
+assert_eq "HARNESS-167 AC-4 control: step 7 after the paragraph that follows the list is out of place" \
+  "$H167_STEP7_PLACE" "$(h167_all "$F")"
+
+for i in "${!H167_READ[@]}"; do
+  unset "FX_READ[$i]"
+  h167_case "read-without-$i"
+  assert_eq "HARNESS-167 AC-4 control: without the REVIEW paragraph's line \`${H167_READ[$i]}\`, exactly the one line naming it" \
+    "$(h167_lacks 'REVIEW → DONE' "${H167_READ[$i]}")" "$(h167_all "$F")"
+done
+FX_READ=(); FX_TAIL=("${FX_TAIL[@]}" '' "${H167_READ[@]}")
+h167_case read-in-gates
+assert_eq "HARNESS-167 AC-4 control: the paragraph in the GATES block, which a story at REVIEW is not shown, lacks every line" \
+  "$(for l in "${H167_READ[@]}"; do h167_lacks 'REVIEW → DONE' "$l"; done)" "$(h167_all "$F")"
+FX_READ=(); FX_LAST=('' "${H167_READ[@]}" '')
+h167_case read-late
+assert_eq "HARNESS-167 AC-4 control: the paragraph after the one on PR feedback is out of place" "$H167_READ_PLACE" "$(h167_all "$F")"
+FX_READ=("${H167_READ[@]:0:5}" 'Unless the user is waiting,' "${H167_READ[@]:5}")
+h167_case read-extra
+assert_eq "HARNESS-167 AC-4 control: a line put inside the paragraph is reported" "$H167_READ_PLACE" "$(h167_all "$F")"
+FX_READ=("${H167_READ[@]}" 'Or call it ready anyway.')
+h167_case read-tail
+assert_eq "HARNESS-167 AC-4 control: a line added at the paragraph's end is reported" "$H167_READ_PLACE" "$(h167_all "$F")"
+
+# ---------------------------------------------------------------------------
+describe "HARNESS-167 AC-5 controls: the sentence on who requires the check"
+
+unset 'FX_READ[12]'
+h167_case sentence-half
+FX_LAST=('' "$H167_SENTENCE" '')
+a="$F"; h167_case sentence-twice
+assert_eq "HARNESS-167 AC-5 control: the sentence without its second line is not there, and said a second time it is counted twice" \
+  "0 2" "$(h167_sentences "$a") $(h167_sentences "$F")"
 
 summary "procedure"

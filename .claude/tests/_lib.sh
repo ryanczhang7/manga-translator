@@ -32,6 +32,15 @@ export HARNESS_PS_LISTING=/dev/null
 # run-queue.test.sh turns it on, per call, with a queue directory of its own.
 export HARNESS_RUN_QUEUE=off
 
+# phase.sh set refuses, and doctor.sh prints a guard row, when CLAUDECODE is 1
+# and the phase guard left no fresh stamp for CLAUDE_CODE_SESSION_ID
+# (HARNESS-163). A suite run from a Claude Code session inherits both, and its
+# fixtures would then be judged by the real session's stamp: green or red by how
+# long ago the guard last ran. Unset - unconditionally - every fixture run any
+# suite starts is a terminal's. Only phase.test.sh and doctor.test.sh set them,
+# per call, with an id and a queue directory of their own.
+unset CLAUDECODE CLAUDE_CODE_SESSION_ID
+
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TESTS_DIR/../.." && pwd)"
 
@@ -640,7 +649,15 @@ $3"
 # Nothing enforces either. And the story file a constant names must never be
 # pruned from this repository: without it this tree reads adopted and every pin
 # stands down in silence.
-LEFT_SINCE_CLAUDE_MD="HARNESS-145"
+# What can be pinned is the constant itself (HARNESS-186): left_witness, below,
+# reads the same tree from other evidence, and left_since_pin holds the two
+# against each other in one assertion that is true in a set-up project and in
+# an adopted copy too - and that fails when the constant's story file is gone
+# while a later one remains. A story that adds a LEFT_SINCE_<FILE> constant
+# can pin it the same way, with its own id written out at the call.
+# HARNESS-154 moved three paragraphs out of CLAUDE.md and changed the text
+# the pins there expect (story C-7).
+LEFT_SINCE_CLAUDE_MD="HARNESS-154"
 # HARNESS-137 added the `# Format:  repeated-by` line of project.conf, the one
 # line gates.test.sh's doc143 pins there, and nothing has changed it since.
 LEFT_SINCE_PROJECT_CONF="HARNESS-137"
@@ -659,6 +676,45 @@ left_reading() {
   _b="${_b#*=}"; _b="${_b//[[:space:]]/}"; [ -n "$_b" ] || _b=no
   if [ "$_b" = yes ]; then printf bootstrapped; elif [ -f "$1/docs/backlog/stories/$2.md" ]; then printf template; else printf adopted; fi
   return 0
+}
+
+# left_witness <root> <story id>   prints what left_reading SHOULD say of the
+# tree, from other evidence, so that a pin can hold one against the other. It
+# neither calls left_reading nor shares a BOOTSTRAPPED reader with it: a shared
+# one would drift with it and the pin would go blind. gates.sh's rule, written
+# again: the first BOOTSTRAPPED= line, the text after the first =, all
+# whitespace (a CR included) removed, exactly yes. Otherwise template when the
+# highest-numbered <prefix>-<digits>.md is at or above the id's number, which is
+# to say when any one of them is, and adopted when none is. 10# because 089 is
+# not an octal number. One word and exit 0, nothing on stderr; for an id that is
+# not <prefix>-<digits>, no word at all, so a pin given one fails.
+left_witness() {
+  local _conf="$1/.claude/harness/project.conf" _pre="${2%-*}" _id="${2##*-}" _l _f _n
+  case "$2" in ?*-*) ;; *) return 0 ;; esac
+  case "$_id" in ''|*[!0-9]*) return 0 ;; esac
+  if [ -f "$_conf" ] && [ -r "$_conf" ]; then
+    while IFS= read -r _l || [ -n "$_l" ]; do
+      case "$_l" in BOOTSTRAPPED=*) ;; *) continue ;; esac
+      _l="${_l#*=}"
+      if [ "${_l//[[:space:]]/}" = yes ]; then printf bootstrapped; return 0; fi
+      break
+    done < "$_conf"
+  fi
+  for _f in "$1/docs/backlog/stories/$_pre"-*.md; do
+    _n="${_f##*/"$_pre"-}"; _n="${_n%.md}"
+    case "$_n" in ''|*[!0-9]*) continue ;; esac
+    if [ -f "$_f" ] && [ "$((10#$_n))" -ge "$((10#$_id))" ]; then printf template; return 0; fi
+  done
+  printf adopted
+}
+
+# left_since_pin <what> <root> <constant value> <pinned id>   EXACTLY ONE
+# assertion on every tree: the constant is the id written at the call, and
+# left_reading by the constant says what left_witness says by that id. It does
+# not stand down on any word: adopted against template is the constant's story
+# file gone from a tree that holds later ones, which left_pin would pass.
+left_since_pin() {
+  assert_eq "$1" "$4 $(left_witness "$2" "$4")" "$3 $(left_reading "$2" "$3")"
 }
 
 # left_pin <reading> <what> <expected> <actual>   EXACTLY ONE assertion on

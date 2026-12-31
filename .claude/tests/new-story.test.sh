@@ -371,4 +371,21 @@ h142_l3='     What you add BY HAND is the other half, and it goes UNDER `**Resol
 assert_eq "HARNESS-142 AC-2: a new story's Model guidance comment says the plan above Resolved is replaced, the lines under it kept, hand-written lines go under it - and no line says the write replaces the section" \
   "1/1/1/0" "$(grep -cxF -- "$h142_l1" "$STORY" || true)/$(grep -cxF -- "$h142_l2" "$STORY" || true)/$(grep -cxF -- "$h142_l3" "$STORY" || true)/$(grep -cF -- 'it replaces the section' "$STORY" || true)"
 
+# ---------------------------------------------------------------------------
+describe "HARNESS-175 AC-5: an author is told how to head a deferred verification, and that each is judged by itself"
+
+# check-boundaries.sh judges each `**DV-<n>` entry by itself, so a result under
+# the wrong heading is refused. The template comment and sections.md are the two
+# places an author reads before writing an entry. Story C-5's two texts, each
+# as one needle over the section with its whitespace collapsed. The two heading
+# spellings are in backticks: without them Markdown drops the `<n>` as a tag.
+h175_head='Head each entry with a line that begins `**DV-<n>` (or `- **DV-<n>`), and paste its result inside that entry, or below a later line that begins the same way. check-boundaries.sh judges each entry by itself: an owner, a result or a waiver under another entry'"'"'s heading, or above the first one, counts for nothing.'
+h175_wait='An entry owned by REVIEW may wait for the open pull request: it is noted, not refused, while the story is at REVIEW, and refused once the story is DONE.'
+for f in "$STORY" "$SECTIONS_MD"; do
+  if [ "$f" = "$STORY" ]; then where="a new story's comment"; else where="story-authoring's sections.md"; fi
+  body="$(ns_body "$f" "Deferred verifications")"
+  assert_contains "HARNESS-175 AC-5: $where says how to head an entry and where its result goes" "$h175_head" "$body"
+  assert_contains "HARNESS-175 AC-5: $where says an entry owned by REVIEW may wait for the pull request" "$h175_wait" "$body"
+done
+
 summary "new-story"

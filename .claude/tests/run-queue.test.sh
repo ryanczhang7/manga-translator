@@ -32,9 +32,11 @@
 # runs whose work overlaps at all are seen by at least one of them, whatever
 # the timing. A HOLDER is a run whose work waits for m/k/release, which the
 # test writes. "Has not started" is asserted only after the waiter's queued
-# line (or its own start) has appeared, plus at least two poll intervals -
-# never after a bare sleep. Every wait is bounded; a defect that waits for
-# ever costs the bound and fails, it does not hang the suite.
+# line (or its own start) has appeared, and then after hold_polls has SEEN the
+# waiter come back from two polls (two `still queued` lines), or seen its work
+# start - an event, never a bare sleep (HARNESS-172). Every wait is bounded; a
+# defect that waits for ever costs the bound and fails, it does not hang the
+# suite.
 #
 # NEEDLES. C-3's lines are compared WHOLE (grep -cxF), because every one of
 # them begins `run-queue: ` and a floating prefix would be satisfied by the
@@ -398,6 +400,47 @@ is_queued() {
 }
 started_or_queued() { is_started "$1" || is_queued "$2"; }
 
+# HARNESS-172 C-1: the hold. One poll is one line that BEGINS with the 35
+# bytes `run-queue: still queued behind pid ` (scripts/run-queue.sh,
+# run_queue_acquire): with this suite's poll and heartbeat of 1 s a waiter
+# prints one on every pass after the first, each after coming back from a poll
+# and choosing to wait again. Read with builtins only, as is_queued reads, so
+# a hold starts no process per poll but wait_until's own sleep.
+# polls_seen <errfile>   POLLS_SEEN := the count of such lines; 0 for no file.
+POLLS_SEEN=""; HOLD_SAW=""
+polls_seen() {
+  local l n=0
+  if [ -f "$1" ]; then
+    while IFS= read -r l || [ -n "$l" ]; do
+      case "$l" in "run-queue: still queued behind pid "*) n=$((n+1)) ;; esac
+    done < "$1"
+  fi
+  POLLS_SEEN=$n
+  return 0
+}
+# started_or_polled <tree> <errfile>   True once the work started or two polls are seen.
+started_or_polled() { is_started "$1" && return 0; polls_seen "$2"; [ "$POLLS_SEEN" -ge 2 ]; }
+# hold_wait <seconds> <tree> <errfile>   wait_until <seconds> started_or_polled,
+# then HOLD_SAW := started (the marker is there, whatever the count; it wins),
+# polled (two lines or more), or neither (the bound ran out).
+hold_wait() {
+  wait_until "$1" started_or_polled "$2" "$3"
+  if is_started "$2"; then HOLD_SAW=started
+  else
+    polls_seen "$3"
+    if [ "$POLLS_SEEN" -ge 2 ]; then HOLD_SAW=polled; else HOLD_SAW=neither; fi
+  fi
+  return 0
+}
+# hold_polls <label> <tree> <errfile> [seconds]   hold_wait (bound 60 unless
+# given; never lowered to save time), then exactly one assertion. A site that
+# loses its hold loses an executed assertion and the suite falls below its floor.
+hold_polls() {
+  hold_wait "${4:-60}" "$2" "$3"
+  assert_eq "$1: precondition: the waiter was seen to poll the queue twice before that was read" polled "$HOLD_SAW"
+  return 0
+}
+
 # wait_bounded <pid> <seconds> [grace]   Waits for a child of this shell with
 # the wait builtin, so it starts no process per poll. Sets WRC to its status
 # and WTO to yes if it outlived the bound - in which case every holder is
@@ -678,6 +721,68 @@ assert_eq "HARNESS-132 R-5: cleanup run in a forked child of the suite's shell d
   "w $(present "$H132_R5/w"), t $(present "$H132_R5/t/m/k")"
 rm -rf "${H132_R5:?}"
 
+# ---------------------------------------------------------------------------
+# HARNESS-172 (the hold). The nine "has not started ... over two poll
+# intervals after it queued" assertions used to stand behind a fixed sleep,
+# and an assertion that something has NOT happened passes sooner when given
+# too little time. hold_polls waits for an event instead: the waiter's work
+# has started, or its stderr holds two lines that BEGIN with C-0's 35 bytes
+# (`run-queue: still queued behind pid `), each printed by a waiter that came
+# back from a poll and chose to wait again. These are its helpers, tested on
+# fixture files and fixture trees under $W only; no fixture run is started.
+# Every result variable is set to a sentinel before the call that should set
+# it, so an absent helper reads as a failed assertion, never as a stale pass,
+# and nothing here reads HOLD_SAW or POLLS_SEEN unset (the suite is set -u).
+describe "HARNESS-172  the hold: two observed polls or a started run, whichever comes first"
+
+H172_PID=4242
+h172_queued() {   # the three queued: lines a real waiter prints first
+  q1 scripts/gates.sh; printf '\n'
+  q2 "$H172_PID" "$PLANT_STARTED" /ghost/tree "scripts/selftest.sh ghost"; printf '\n'
+  q3 "$H172_PID" "$QL"; printf '\n'
+}
+h172_beat() { hb_prefix "$H172_PID" /ghost/tree "scripts/selftest.sh ghost"; printf '0m0%ss)\n' "$1"; }
+{ h172_queued; } > "$W/h172-q0"
+{ h172_queued; h172_beat 1; } > "$W/h172-q1"
+{ h172_queued; h172_beat 1; h172_beat 2; } > "$W/h172-q2"
+{ h172_queued; h172_beat 1; printf '  '; h172_beat 2; printf '  '; h172_beat 3; } > "$W/h172-ind"
+mkdir -p "$W/h172-tn/m/k" "$W/h172-tm/m/k"; : > "$W/h172-tm/m/k/started"
+
+POLLS_SEEN=sentinel; polls_seen "$W/h172-no-such-file"
+assert_eq "HARNESS-172 AC-1: polls_seen counts 0 still-queued lines in a file that does not exist" 0 "$POLLS_SEEN"
+POLLS_SEEN=sentinel; polls_seen "$W/h172-q0"
+assert_eq "HARNESS-172 AC-1: polls_seen counts 0 in the three queued lines alone (line 2 begins 'run-queue:   behind pid', line 3 holds 'If pid')" 0 "$POLLS_SEEN"
+POLLS_SEEN=sentinel; polls_seen "$W/h172-q1"
+assert_eq "HARNESS-172 AC-1: polls_seen counts 1 in the queued lines and one still-queued line" 1 "$POLLS_SEEN"
+POLLS_SEEN=sentinel; polls_seen "$W/h172-q2"
+assert_eq "HARNESS-172 AC-1: polls_seen counts 2 in the queued lines and two still-queued lines" 2 "$POLLS_SEEN"
+POLLS_SEEN=sentinel; polls_seen "$W/h172-ind"
+assert_eq "HARNESS-172 AC-1: polls_seen does not count a line holding the same words after two leading spaces (one real line, two indented: 1)" 1 "$POLLS_SEEN"
+started_or_polled "$W/h172-tn" "$W/h172-q2"; H172_RC=$?
+assert_eq "HARNESS-172 AC-1: started_or_polled is true over two still-queued lines and no start marker" 0 "$H172_RC"
+started_or_polled "$W/h172-tn" "$W/h172-q1"; H172_RC=$?
+assert_eq "HARNESS-172 AC-1: started_or_polled is false over one still-queued line and no start marker (one poll is not polled)" 1 "$H172_RC"
+HOLD_SAW=sentinel; H172_T0=$SECONDS; hold_wait 60 "$W/h172-tn" "$W/h172-q2"; H172_E=$(( SECONDS - H172_T0 ))
+assert_eq "HARNESS-172 AC-1: hold_wait 60 over two still-queued lines and no marker reports polled, and returns in under 10 s (it does not wait out a bound whose event is there)" \
+  "polled, in time" "$HOLD_SAW, $(if [ "$H172_E" -lt 10 ]; then printf 'in time'; else printf 'after %s s' "$H172_E"; fi)"
+HOLD_SAW=sentinel; H172_T0=$SECONDS; hold_wait 60 "$W/h172-tm" "$W/h172-q0"; H172_E=$(( SECONDS - H172_T0 ))
+assert_eq "HARNESS-172 AC-1: hold_wait over a started tree and no still-queued line reports started" \
+  "started, in time" "$HOLD_SAW, $(if [ "$H172_E" -lt 10 ]; then printf 'in time'; else printf 'after %s s' "$H172_E"; fi)"
+HOLD_SAW=sentinel; hold_wait 60 "$W/h172-tm" "$W/h172-q2"
+assert_eq "HARNESS-172 AC-1: hold_wait over a started tree and two still-queued lines reports started (started wins)" started "$HOLD_SAW"
+
+# AC-2: a hold that saw neither event, at a 1 s bound, in a subshell with its
+# own counters and its stdout in a file, so the deliberate FAIL counts
+# against neither this suite's total nor its output. The one call in this
+# block that waits out a bound.
+( HOLD_SAW=sentinel; _pass=0; _fail=0
+  hold_polls h172-ac2-control "$W/h172-tn" "$W/h172-q0" 1 > "$W/h172-ac2.out" 2>&1
+  printf '%s %s %s' "$HOLD_SAW" "$_pass" "$_fail" > "$W/h172-ac2.res" )
+assert_eq "HARNESS-172 AC-2: hold_polls at a 1 s bound over the queued lines only, no marker: HOLD_SAW neither, one failed assertion and no passed one" \
+  "neither 0 1" "$(readf "$W/h172-ac2.res")"
+assert_eq "HARNESS-172 AC-2: and it prints the whole precondition FAIL line for its label, once" 1 \
+  "$(count_line "    FAIL h172-ac2-control: precondition: the waiter was seen to poll the queue twice before that was read" "$W/h172-ac2.out")"
+
 # The status each kind of full run has alone, with the queue off: what AC-1
 # compares a queued run's status with. Measured, not assumed.
 new_case; RQ_MODE=off
@@ -698,7 +803,7 @@ pair_case() {
   cp "$QL" "$W/$lbl-A.rec" 2>/dev/null || : > "$W/$lbl-A.rec"
   rq_run wp "$B" "$lbl-B" "scripts/$ws"
   wait_until 60 started_or_queued "$B" "$W/$lbl-B.err"
-  sleep 3.5   # at least two poll intervals after it queued, and AC-3's three seconds held
+  hold_polls "$lbl" "$B" "$W/$lbl-B.err"   # two polls seen, or B started (HARNESS-172)
   assert_eq "$lbl: B's full $ws has not started its work while A holds the queue, over two poll intervals after it queued" \
     absent "$(present "$B/m/k/started")"
   assert_eq "$lbl: precondition: A is still running at that moment" alive "$(is_alive "$hp")"
@@ -855,7 +960,7 @@ qplant "$SP" "$PLANT_STARTED" "scripts/selftest.sh ghost" "/ghost/tree"
 before="$(qlock)"
 rq_run p "$B" ac5-live scripts/gates.sh
 wait_until 60 started_or_queued "$B" "$W/ac5-live.err"
-sleep 2.5
+hold_polls "AC-5 live" "$B" "$W/ac5-live.err"   # two polls seen, or B started (HARNESS-172)
 assert_eq "AC-5 live: the run has not started its work, over two poll intervals after it queued" absent "$(present "$B/m/k/started")"
 assert_eq "AC-5 live: it names the live pid as what it waits behind" 1 \
   "$(count_line "$(q2 "$SP" "$PLANT_STARTED" /ghost/tree "scripts/selftest.sh ghost")" "$W/ac5-live.err")"
@@ -909,7 +1014,7 @@ bypass_case() {
   RQ_XLOCK="$2"; RQ_XPID="$3"
   rq_run p "$B" "$lbl" scripts/gates.sh
   wait_until 60 started_or_queued "$B" "$W/$lbl.err"
-  sleep 2.5
+  hold_polls "$lbl" "$B" "$W/$lbl.err"   # two polls seen, or B started (HARNESS-172)
   assert_eq "$lbl: B queues behind the live holder" 1 "$(count_line "$(q1 scripts/gates.sh)" "$W/$lbl.err")"
   assert_eq "$lbl: B has not started its work, over two poll intervals after it queued" absent "$(present "$B/m/k/started")"
   assert_eq "$lbl: the holder's lock is byte-identical" "$before" "$(qlock)"
@@ -1163,7 +1268,7 @@ changed_pair() {
   cp "$QL" "$W/$lbl-A.rec" 2>/dev/null || : > "$W/$lbl-A.rec"
   rq_run wp "$t" "$lbl-B" scripts/selftest.sh --changed
   wait_until 60 started_or_queued "$t" "$W/$lbl-B.err"
-  sleep 3.5   # at least two poll intervals after it queued
+  hold_polls "$lbl" "$t" "$W/$lbl-B.err"   # two polls seen, or the run started (HARNESS-172)
   assert_eq "$lbl: precondition: $n's stdout carries the --changed header line for its selection" 1 \
     "$(count_line "$hdr" "$W/$lbl-B.out")"
   assert_eq "$lbl: $n's --changed run has not started its work while A holds the queue, over two poll intervals after it queued" \
@@ -1230,7 +1335,7 @@ assert_eq "AC-2 reverse: precondition: X's stdout carries the every-suite header
 cp "$QL" "$W/ac2r-X.rec" 2>/dev/null || : > "$W/ac2r-X.rec"
 rq_run ap "$A" ac2r-A scripts/gates.sh
 wait_until 60 started_or_queued "$A" "$W/ac2r-A.err"
-sleep 3.5   # at least two poll intervals after it queued
+hold_polls "AC-2 reverse" "$A" "$W/ac2r-A.err"   # two polls seen, or A started (HARNESS-172)
 assert_eq "AC-2 reverse: A's full gates.sh has not started its gate command while X's --changed run holds, over two poll intervals after it queued" \
   absent "$(present "$A/m/k/started")"
 assert_eq "AC-2 reverse: precondition: X's run is still running at that moment" alive "$(is_alive "$hp")"

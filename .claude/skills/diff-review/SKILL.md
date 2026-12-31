@@ -113,6 +113,11 @@ Nice-to-have carries one too:
 | `RED` | a test has to be added or changed | sets the phase back to RED, with a `## Regressions` entry |
 | `AMEND` | an acceptance criterion is in question; the finding names it as `AC-<n>` | stops and puts it to the user; the outcome goes under `## Amendments` |
 
+A report that carries both `GATES` and `RED` findings is one round: the
+orchestrator takes the return to RED first and gives the `GATES` findings to
+the GREEN dispatch that follows it. Each finding is still routed by its own
+label.
+
 A Missing-test finding is `RED` by definition. Name in **Fix:** every path the
 fix touches: the orchestrator checks the label against those paths.
 

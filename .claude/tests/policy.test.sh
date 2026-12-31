@@ -65,6 +65,48 @@ site_text() {
   if [ "$2" = "$ADVANCE" ]; then procedure_view "$1"; else cat "$1/$2"; fi
 }
 
+# HARNESS-155 (PO-8, R-3): an allow-list of one mention. The guard refuses
+# every `mutation-tester` in the text /advance-story and /complete-story read,
+# as on `main` (HARNESS-015), except ONE sentence, matched by its exact text:
+# `ru.models`' list of the agents and the models they declare, which moved word
+# for word into procedure.md (C-1) and dispatches nothing. PO-7 tried to tell a
+# dispatch from a mention with patterns and a negation rule instead; two rounds
+# of diff review each found a real routing spelling the patterns missed (R-1,
+# R-3), and a negator the rule misread (R-2). An allow-list cannot miss a
+# spelling: anything that is not the allowed sentence is refused, a dispatch in
+# any wording, a negation and a conditional alike. A mention that has to exist
+# somewhere else later is added to ALLOWED_MENTIONS deliberately, by its exact
+# text, in a story that says why.
+#
+# The text is flattened before it is compared - CR, LF and tab to a space,
+# runs of spaces to one - so the sentence is allowed however a later edit wraps
+# it, and nothing else about it may change: not a word, not a backtick, not
+# its case. One allowed sentence per line of ALLOWED_MENTIONS, written already
+# flattened.
+ALLOWED_MENTIONS="The user's split of 2026-11-11: \`/advance-story\`, \`/complete-story\` and \`/security-audit\` declare \`opus\`, as do \`test-developer\`, \`feature-developer\` and \`mutation-tester\`; the planning commands, \`lead-po\` and \`lead-designer\` declare \`fable\`."
+
+# names_mutation_tester   Reads text on stdin; exit 0 when, flattened and with
+# every occurrence of every ALLOWED_MENTIONS sentence removed (fixed strings,
+# compared case and all), `mutation-tester` is still in it, in any case.
+names_mutation_tester() {
+  tr '\r\n\t' '   ' | tr -s ' ' \
+    | ALLOWED="$ALLOWED_MENTIONS" awk '
+        {
+          k = split(ENVIRON["ALLOWED"], allow, "\n")
+          for (j = 1; j <= k; j++) {
+            if (allow[j] == "") continue
+            out = ""; s = $0
+            while ((i = index(s, allow[j])) > 0) {
+              out = out substr(s, 1, i - 1) " "
+              s = substr(s, i + length(allow[j]))
+            }
+            $0 = out s
+          }
+          if (index(tolower($0), "mutation-tester") > 0) found = 1
+        }
+        END { exit found ? 0 : 1 }'
+}
+
 # policy_problems <root>   One line `<relative-path>: <reason>` per violation;
 # silent when the tree under <root> is compliant. Always returns 0: the output
 # is the verdict, so a caller compares it against the empty string.
@@ -103,7 +145,7 @@ SITE_LIST
 
   for f in "$ADVANCE" "$COMPLETE"; do
     [ -f "$root/$f" ] || continue          # already reported above
-    grep -qF -- 'mutation-tester' <(site_text "$root" "$f") \
+    site_text "$root" "$f" | names_mutation_tester \
       && printf '%s: dispatches `mutation-tester`; only /audit-mutations may\n' "$f"
     grep -qF -- '--gate mutation' <(site_text "$root" "$f") \
       && printf '%s: runs `--gate mutation`; only /audit-mutations may\n' "$f"
@@ -216,6 +258,141 @@ d="$(fresh_case advance-dispatches)"
 printf 'Then dispatch the **mutation-tester** subagent.\n' >> "$d/$ADVANCE"
 assert_eq "/advance-story dispatching mutation-tester" \
   "$ADVANCE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+# HARNESS-155 (PO-7, then PO-8/R-3): every mention is refused but the one
+# allowed sentence. Each case below is the compliant fixture plus one line or
+# paragraph; the must-print cases are spelled the ways the commands, the
+# procedure and the briefs route work, and since R-3 the negations and the
+# list print too, because the allow-list does not read meaning.
+RU_MODELS_SENTENCE='The roles split by kind of work, a decision rather than a default. The user'"'"'s
+split of 2026-11-11: `/advance-story`, `/complete-story` and `/security-audit`
+declare `opus`, as do `test-developer`, `feature-developer` and
+`mutation-tester`; the planning commands, `lead-po` and `lead-designer` declare
+`fable`. Inside a story `fable` is reached by dispatch, on the PLANNED,
+DIFF-REVIEW, REVIEW and ADJUDICATE rows: a `lead-po` plans, reviews the diff,'
+d="$(fresh_case ru-models-mention)"
+printf '%s\n' "$RU_MODELS_SENTENCE" > "$d/.claude/harness/procedure.md"
+assert_eq "HARNESS-155 PO-7: ru.models' list of agents and their models, in procedure.md, names mutation-tester and dispatches nothing: silent" \
+  "" "$(policy_problems "$d")"
+
+# R-3: the allowed sentence is matched flattened, so a rewrap (here one
+# sentence per line, a tab, and CRLF line ends) is still the allowed sentence.
+d="$(fresh_case r3-rewrapped)"
+printf 'Intro.\r\nThe user'"'"'s split of 2026-11-11:\r\n\t`/advance-story`, `/complete-story` and `/security-audit` declare `opus`,\r\nas do `test-developer`, `feature-developer` and `mutation-tester`;\r\nthe planning commands, `lead-po` and `lead-designer`\r\n  declare `fable`.\r\nNext.\r\n' > "$d/.claude/harness/procedure.md"
+assert_eq "HARNESS-155 R-3: the allowed ru.models sentence wrapped differently (a tab, CRLF, other line breaks) is still the allowed sentence: silent" \
+  "" "$(policy_problems "$d")"
+
+# R-3: the allow-list is an exact text, not a pattern. One word changed in the
+# allowed sentence (`opus` -> `fable` for the agents) makes it a different
+# sentence that names mutation-tester, and it is refused.
+d="$(fresh_case r3-near-copy)"
+printf '%s\n' "$RU_MODELS_SENTENCE" | sed 's/^declare `opus`, as do/declare `fable`, as do/' > "$d/.claude/harness/procedure.md"
+assert_eq "HARNESS-155 R-3: a near-copy of the allowed sentence with one word changed (\`declare \`fable\`, as do ... \`mutation-tester\`\`) is refused: exactly one line, naming /advance-story" \
+  "$ADVANCE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+d="$(fresh_case procedure-dispatches)"
+{ printf '%s\n\n' "$RU_MODELS_SENTENCE"; printf 'At REVIEW, dispatch the **mutation-tester**\nsubagent on the story.\n'; } > "$d/.claude/harness/procedure.md"
+assert_eq "HARNESS-155 PO-7: a dispatch wrapped across lines in procedure.md, beside the mention, is refused: exactly one line, naming /advance-story" \
+  "$ADVANCE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+for spelling in 'Delegate to the **mutation-tester** subagent.' \
+                'Dispatch a **fresh** `mutation-tester` on the epic.' \
+                'Then a `mutation-tester` dispatch reads the suite.' \
+                'Call the Agent tool with subagent_type: mutation-tester.'; do
+  d="$(fresh_case complete-spelling)"
+  printf '%s\n' "$spelling" >> "$d/$COMPLETE"
+  assert_eq "HARNESS-155 PO-7: /complete-story saying \"$spelling\" is a dispatch: exactly one line" \
+    "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+done
+
+# R-3: these three were silent under PO-7's patterns (a negation, a negation
+# in bold across a line break, a list). Under the allow-list they are
+# mentions outside the allowed sentence, and each prints the one line.
+d="$(fresh_case negated)"
+printf 'Never dispatch the **mutation-tester** from here; do not delegate to the `mutation-tester` either.\n' >> "$d/$COMPLETE"
+assert_eq "HARNESS-155 R-3: a negated dispatch (\`Never dispatch\`, \`do not delegate to\`) is a mention outside the allow-list: exactly one line" \
+  "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+d="$(fresh_case negated-bold)"
+printf 'Do **not**\ndispatch the **mutation-tester** subagent with nothing to do.\n' >> "$d/$COMPLETE"
+assert_eq "HARNESS-155 R-3: \`Do **not**\` wrapped before \`dispatch the **mutation-tester** subagent\` is a mention outside the allow-list: exactly one line" \
+  "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+d="$(fresh_case list-only)"
+printf 'Agents: `lead-po`, `mutation-tester` and `test-developer` each declare a model.\n' >> "$d/$COMPLETE"
+assert_eq "HARNESS-155 R-3: the name in a list that is not the allowed ru.models sentence is refused: exactly one line" \
+  "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+# HARNESS-155 R-1 (diff review round 1, finding 1): routing sentences of the
+# harness with the agent swapped: complete-story.md:75, procedure.md:256-257
+# (wrapped), the reviewer's "dispatch it to", the tdd-cycle skill's apposition
+# and procedure.md's "in two dispatches: the test-developer makes its edits".
+for spelling in 'A failing gate or suite goes to a `mutation-tester` on the GATES row.' \
+                'Then dispatch it to a `mutation-tester` on the GATES row.' \
+                'The claim is judged by a fresh `opus` dispatch, a `mutation-tester` on the GATES row.' \
+                'A fix goes the same way in two
+dispatches: the mutation-tester makes its edits and returns.'; do
+  d="$(fresh_case r1-spelling)"
+  printf '%s\n' "$spelling" >> "$d/$COMPLETE"
+  assert_eq "HARNESS-155 R-1: /complete-story saying \"$spelling\" is a dispatch: exactly one line" \
+    "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+done
+
+d="$(fresh_case r1-goes-to-wrapped)"
+{ printf '%s\n\n' "$RU_MODELS_SENTENCE"; printf 'A required gate that failed (`exit: 1`) goes to\na **mutation-tester** on the GATES row of `models.conf`.\n'; } > "$d/.claude/harness/procedure.md"
+assert_eq "HARNESS-155 R-1: procedure.md's \`goes to\` wrapped before \`a **mutation-tester** on the GATES row\`, beside the ru.models mention, is a dispatch: exactly one line, naming /advance-story" \
+  "$ADVANCE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+# HARNESS-155 R-2 (diff review round 1, finding 2): a negator that does not
+# govern the dispatch verb does not make it a non-dispatch.
+d="$(fresh_case r2-conditional)"
+printf 'If the record is not fresh, dispatch the **mutation-tester** subagent.\n' >> "$d/$COMPLETE"
+assert_eq "HARNESS-155 R-2: \`not\` in a condition before the dispatch (\`If the record is not fresh, dispatch the **mutation-tester** subagent.\`) is still a dispatch: exactly one line" \
+  "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+d="$(fresh_case r2-could-not-fix)"
+{ printf '%s\n\n' "$RU_MODELS_SENTENCE"; printf 'runs it; never paste or edit one. A gate the failure dispatch could not fix\ngoes back to the **mutation-tester**, unless the failure\nmeans a test is wrong.\n'; } > "$d/.claude/harness/procedure.md"
+assert_eq "HARNESS-155 R-2: procedure.md's \`could not fix\` then \`goes back to the **mutation-tester**\` is a dispatch: exactly one line, naming /advance-story" \
+  "$ADVANCE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+# R-3: these two were silent under R-2's negation rule. Under the allow-list
+# they are mentions, and each prints the one line.
+d="$(fresh_case r2-negated-to)"
+printf 'Do not hand it off to the `mutation-tester`; never send it to the **mutation-tester** either.\n' >> "$d/$COMPLETE"
+assert_eq "HARNESS-155 R-3: \`Do not hand it off to\` and \`never send it to\` the mutation-tester are mentions outside the allow-list: exactly one line" \
+  "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+d="$(fresh_case r2-no-dispatch)"
+printf 'There is no `mutation-tester` dispatch in this command.\n' >> "$d/$COMPLETE"
+assert_eq "HARNESS-155 R-3: \`no \`mutation-tester\` dispatch\` is a mention outside the allow-list: exactly one line" \
+  "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+
+# HARNESS-155 R-3 (diff review round 2, finding 1): the routing spellings
+# PO-7's patterns still missed, each a real line with the agent swapped:
+# procedure.md:446 ("own routes: the feature-developer, or RED"), :406
+# ("own routes now (the feature-developer, or RED") and
+# story-authoring/reference/sections.md:169 ("a `lead-po` on the ADJUDICATE
+# row").
+for spelling in 'GATES takes GATES'"'"' own routes: the mutation-tester, or RED.' \
+                'and takes its own routes now (the mutation-tester, or RED).' \
+                'the fresh `fable` dispatch that judged the claim, a `mutation-tester` on the ADJUDICATE row.'; do
+  d="$(fresh_case r3-spelling)"
+  printf '%s\n' "$spelling" >> "$d/$COMPLETE"
+  assert_eq "HARNESS-155 R-3: /complete-story saying \"$spelling\" is refused: exactly one line" \
+    "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+done
+
+# HARNESS-155 R-3 (diff review round 2, finding 2): the four sentences where a
+# negator two words back dropped a true dispatch. No negation rule remains.
+for spelling in 'When the audit has not run, a mutation-tester subagent is started.' \
+                'Do not wait: the **mutation-tester** subagent runs next.' \
+                'If the gate is not green the mutation-tester subagent takes it.' \
+                'What the failure dispatch could not fix, the `mutation-tester` subagent takes.'; do
+  d="$(fresh_case r3-negation)"
+  printf '%s\n' "$spelling" >> "$d/$COMPLETE"
+  assert_eq "HARNESS-155 R-3: /complete-story saying \"$spelling\" is refused: exactly one line" \
+    "$COMPLETE: dispatches \`mutation-tester\`; only /audit-mutations may" "$(policy_problems "$d")"
+done
 
 d="$(fresh_case complete-runs-gate)"
 printf 'Then run `bash scripts/gates.sh --gate mutation` before the PR.\n' >> "$d/$COMPLETE"

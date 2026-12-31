@@ -273,6 +273,13 @@ if [ -n "$SKIPS" ]; then
   done <<< "$SKIPS"
 fi
 
+# The recorded tree hash and the `covers` check read every path by category
+# (HARNESS-185). --list and --audit read neither.
+if [ "$LIST" = 0 ] && [ "$AUDIT" = 0 ]; then
+  rules_whole "$HARNESS_DIR/paths.conf" \
+    || { printf 'gates: refusing to run. %s\n' '.claude/harness/paths.conf is missing, empty, cut short or unreadable: it must hold a `test` rule and the rule `docs | **/*.md`' >&2; exit 2; }
+fi
+
 # IS THE TREE THE CODE? (HARNESS-030) Everything below judges the working tree
 # and records the verdict as evidence. mutate.sh puts its file back on every path
 # it can still run code on, but a kill is a path where it cannot, and a failed
@@ -1450,11 +1457,16 @@ if [ "$blocked" -gt 0 ]; then
   printf '\n%d required gate(s) could not run: the environment refused to launch them.\n' "$blocked"
   printf 'This is not a failure and not a pass. Do not retry on a hunch and do not\n'
   printf 'treat it as a code defect - read the log, then take the third path:\n'
-  printf '  1. Record it in the story as a PO decision: which gate, the quoted log line,\n'
-  printf '     and what makes this the environment rather than the code.\n'
+  printf '  1. Record it in the story as a PO decision, in ## Notes: which gate, the\n'
+  printf '     quoted log line, and what makes this the environment rather than the\n'
+  printf '     code. For each such gate, one line of it carries the gate id and the\n'
+  printf '     words "pending CI".\n'
   printf '  2. The story may reach REVIEW with that gate marked *pending CI*.\n'
-  printf '  3. It may not reach DONE until the PR CI log for that gate is quoted in\n'
-  printf '     ## Gate results. CI is a different machine; that is the whole point.\n'
+  printf '  3. It may not reach DONE until the CI run of the pull request is quoted in\n'
+  printf '     ## Notes: for each such gate, one line carrying the gate id and the run\n'
+  printf '     URL. CI is a different machine; that is the whole point.\n'
+  printf 'Both go in ## Notes, never in ## Gate results: gates.sh rewrites that section\n'
+  printf 'on every full run, and a line put there is lost.\n'
   printf 'If the block is a missing tool rather than a policy, bash scripts/doctor.sh\n'
   printf 'and docs/wiki/environment.md are where that gets fixed and written down.\n'
 fi

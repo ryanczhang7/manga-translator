@@ -140,42 +140,42 @@ while read -r n v; do
   got="$(floor_of "$n" "$REAL")"
   [ "$got" = "$v" ] || wrong="$wrong $n=${got:-<none>}(want $v)"
 done <<'COUNTS'
-attest 229
-boundaries 751
+attest 265
+boundaries 829
 briefs 31
-ci-local 52
-classify 77
-dispatch 312
-doctor 184
+ci-local 78
+classify 107
+dispatch 370
+doctor 328
 floors 9
-gate-reminder 79
-gates 1242
-guard-equiv 351
-grep-count 38
+gate-reminder 172
+gates 1288
+guard-equiv 453
+grep-count 88
 host-load 72
-lib 356
+lib 398
 mutate 330
-new-story 80
-phase 73
-phase-guard 388
-plan 312
-policy 17
-procedure 500
+new-story 84
+phase 286
+phase-guard 598
+plan 367
+policy 44
+procedure 830
 profiles 132
-proven-tree 202
+proven-tree 249
 refresh 226
-reporting 31
-rules-trim 50
+reporting 53
+rules-trim 261
 run-lock 230
-run-queue 1027
+run-queue 1048
 security-audit 52
 selftest 538
-selftest-needed 1234
-settings 70
+selftest-needed 2053
+settings 116
 shipped-docs 27
-sigpipe 91
-spawns 158
-story 100
+sigpipe 141
+spawns 211
+story 103
 tidy 206
 worktree 73
 COUNTS
@@ -188,7 +188,7 @@ assert_eq "and each records the executed count measured on this tree" "" "$wrong
 # lands. See the note at the foot of floors.conf.
 assert_eq "profiles is floored at its 132 executed assertions, not its call-site count" \
   132 "$(floor_of profiles "$REAL")"
-assert_eq "lib is floored at its 356 executed assertions, not its call-site count" \
-  356 "$(floor_of lib "$REAL")"
+assert_eq "lib is floored at its 398 executed assertions, not its call-site count" \
+  398 "$(floor_of lib "$REAL")"
 
 summary "floors"

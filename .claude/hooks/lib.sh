@@ -137,7 +137,7 @@ json_is_true() {
 # HARNESS_SUBST_AWK   The paren matcher for the inside of a `$( ... )`, as awk
 # source that a caller PREPENDS to its own program. ONE copy, two callers:
 # mask_shell_quotes below (where a quoted substitution ends) and
-# check-grep-count.sh unwrap_quoted_subst (which quotes to blank). rules.md is
+# check-grep-count.sh unwrap_quoted_subst (which quotes to blank). .claude/agents/test-developer.md is
 # explicit about what happens to a rule that gets a private copy per caller,
 # and HARNESS-060 measured the cost here: with a separate copy in the guard, the
 # guard suite stayed green with this matcher broken.
@@ -373,7 +373,7 @@ unmask_shell_quotes() {
 # lines still sees the continuation marker.
 #
 # It lives here rather than in either guard because there are now two of them -
-# check-sigpipe.sh and check-grep-count.sh - and rules.md is explicit about what
+# check-sigpipe.sh and check-grep-count.sh - and .claude/agents/test-developer.md is explicit about what
 # happens to a rule that gets a private copy per caller.
 #
 # TWO TRAPS FOR CONSUMERS, both found by a consuming project reading masked text
@@ -431,7 +431,7 @@ masked_lines() {
 # harness_shell_files [pathspec...]   Every harness *.sh that classify.sh lists,
 # one per line, optionally narrowed to a pathspec.
 #
-# THROUGH classify.sh, not a private tree walk - rules.md, "a test that needs
+# THROUGH classify.sh, not a private tree walk - .claude/agents/test-developer.md, "a test that needs
 # this answer asks for it". classify enumerates through git, so a file written
 # five minutes ago and never committed is still returned and build output is
 # not. Note `.claude/tests/**` classifies as HARNESS, not test: a guard written
@@ -739,7 +739,7 @@ _WC_AWK='
 # write_candidates <masked command>   Which paths this command would WRITE.
 #
 # THE phase lock's decision procedure, and the one place it lives - the rule
-# rules.md already states for classify.sh: a caller that needs this answer asks
+# .claude/agents/test-developer.md states for classify.sh: a caller that needs this answer asks
 # for it rather than carrying a second copy of the rules. Input is
 # mask_shell_quotes output, so a quoted span has already become data. Nothing
 # here consults the filesystem: a file being created does not exist yet.
@@ -1125,88 +1125,192 @@ normalize_rel() {
   return 0
 }
 
-# command_cwd <masked command>   The repo-relative directory that command's
-# RELATIVE paths resolve against - "" for the repo root. Returns 1 when the
-# command changes directory somewhere the guard cannot account for: another
-# checkout, a scratch directory, $HOME, a variable, an option it does not
-# understand.
+# _SEG_AWK   Where a masked command changes directory. One line per change:
 #
-# Without this the guard resolves every relative path against the repo root
-# regardless of where the shell actually is, and `cd /tmp/scratch && rm -rf
-# gate-logs` is reported as deleting production code. That was observed in the
-# field, and a false positive is expensive here: law 5 of CLAUDE.md tells
-# agents never to route around a block, which only holds while blocks mean
-# something.
+#     <offset> \037 <from> \037 <op> \037 <directory>
 #
-# It cuts the other way too. `cd src && echo x > main.ts` used to be measured
-# against the root, where `main.ts` classifies as source only by luck; now it
-# is `src/main.ts`, which is what the shell will actually write.
+# A piece starts at byte <offset>, in the directory of piece <from>, and then,
+# by <op>: `d` a cd into <directory>, `?` a cd nobody can follow, `=` no cd
+# (the subshell that moved has closed). Pieces count from 0, the one the
+# command starts in, which is not printed.
 #
-# Fail open, as ever: returning 1 means relative candidates are skipped, not
-# that they are blocked.
+# Quotes need no tracking. The masker leaves an operator raw only where it is
+# one, with one exception, the parens of a quoted `"$( ... )"`: those come in
+# pairs, with nothing raw between them, so they open and close and change
+# nothing.
+_SEG_AWK='
+    function word(w) {
+      sub(/^\010+/, "", w)                  # a backslash-newline before it
+      if (w == "") return
+      if (redir) { redir = 0; return }
+      if (first) {
+        if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[.*\])?[+]?=/ || index(PREFIX, " " w " ") > 0) return
+        if (w == "function") { redir = 1; return }   # its name is no command
+        first = 0; has = 0; arg = ""
+        chdir = (w == "cd")   # HARNESS-174: a cd in command position
+        return
+      }
+      if (chdir && !has) { has = 1; arg = w }
+    }
+    function cut(from, op, dir) { n++; printf "%d\037%d\037%s\037%s\n", at, from, op, dir }
+    # The simple command ends at p: a cd takes effect here, so that a redirect
+    # on it belongs to the directory it leaves.
+    function endcmd(p) {
+      if (chdir) {
+        gsub(/["\047]/, "", arg)
+        if (!has || arg != "") {            # cd "" goes nowhere
+          at = p   # HARNESS-174: ends the segment before the cd applies
+          if (!has || arg ~ /^[-~]/ || arg ~ /[$\010]/) cut(cur, "?", ""); else cut(cur, "d", arg)
+          cur = n
+        }
+      }
+      chdir = 0; first = 1; redir = 0
+    }
+    # A subshell starts where its parent is. What the parent was in the middle
+    # of is put back only after a substitution, which is part of a word; after
+    # any other `)` a command may start: `f() {`, `a=(b) cd x`, `case` patterns.
+    function open_paren(subst) {
+      d++; s_cur[d] = cur; s_sub[d] = subst
+      s_first[d] = first; s_chdir[d] = chdir; s_has[d] = has; s_arg[d] = arg; s_redir[d] = redir
+      chdir = 0; first = 1; redir = 0
+    }
+    function close_paren(p) {
+      chdir = 0; first = 1; redir = 0       # a cd that ends here moved nothing
+      if (d == 0) return
+      if (cur != s_cur[d]) { at = p; cur = s_cur[d]; cut(cur, "=", "") }
+      if (s_sub[d]) {
+        first = s_first[d]; chdir = s_chdir[d]; has = s_has[d]; arg = s_arg[d]; redir = s_redir[d]
+        glued = 1
+      }
+      d--
+    }
+    BEGIN {
+      # `-p` and `--` for `command -p cd`, `time -p cd`, `builtin -- cd`. No other
+      # option: `command -v cd` and `-V` look the name up and move nothing.
+      PREFIX = " builtin command eval time -p -- ! if then else elif while until do { "
+      # The heredoc opener, as mask_shell_quotes has it.
+      HD = "^<<-?[ \t]*(\"[^\"]+\"|\047[^\047]+\047|[A-Za-z_][A-Za-z0-9_.-]*)"
+      first = 1; n = 0; cur = 0; d = 0; at = 0; base = 0; delim = ""
+    }
+    delim != "" {                           # a heredoc body is data
+      base += length($0) + 1
+      gsub(/^[ \t]+|[ \t]+$/, ""); if ($0 == delim) delim = ""
+      next
+    }
+    {
+      pending = ""; p = 0; prev = ""
+      s = $0      # gawk 5.4 reads substr($0, p, 1) in time proportional to the line
+      nw = split($0, W, /[ \t|&;()<>]/)     # one character each, so p counts
+      for (k = 1; k <= nw; k++) {
+        w = W[k]; p += length(w) + 1; c = substr(s, p, 1)
+        if (w != "") prev = ""
+        if ((c == "<" || c == ">") && w ~ /^[0-9]+$/) w = ""   # 2>
+        if (glued) glued = 0; else word(w)
+        if (c == "<" || c == ">") {
+          if (c == "<" && prev != "<" && substr(s, p, 3) != "<<<" && match(substr(s, p), HD)) {
+            pending = substr(s, p, RLENGTH)
+            sub(/^<<-?[ \t]*/, "", pending); gsub(/["\047]/, "", pending)
+          }
+          redir = 1
+        }
+        else if (c == "(") {
+          if (prev == "<" || prev == ">") { redir = 0; open_paren(1) }
+          else open_paren(w ~ /[$]$/)
+        }
+        else if (c == ")") close_paren(base + p - 1)
+        else if (c == ";") endcmd(base + p - 1)
+        else if (c == "|") { if (prev != ">") endcmd(base + p - 1) }          # >|
+        else if (c == "&") {                                                  # >& &>
+          if (prev != ">" && prev != "<" && substr(s, p + 1, 1) != ">") endcmd(base + p - 1)
+        }
+        prev = c
+      }
+      glued = 0
+      base += length($0) + 1
+      endcmd(base - 1)
+      delim = pending
+    }'
+
+# command_segments <masked command> [<start>]   Cuts a command into pieces, each
+# written in one directory, so that every write is judged where the shell is
+# when it runs and not where the command ends (HARNESS-174). <start> is the
+# absolute directory the shell starts in, the session's `cwd` (HARNESS-035);
+# the root when not given. Sets, for pieces 0, 1, ... in command order:
 #
-# HARNESS-035: <start>, when given, is the absolute directory the shell starts
-# in - the session's `cwd` - rather than the root. And a directory OUTSIDE the
-# root that the guard can name is no longer a dead end: it is printed as an
-# absolute path, so `cd <linked worktree> && echo x > src/a.ts` reaches the
-# guard as `<linked worktree>/src/a.ts` and is judged by that worktree's lock.
-# Return 1 is kept for what it always meant: a directory nobody can name.
-command_cwd() {
-  local masked="$1" start="${2:-}" tgt cur="" out="" rel joined lp lr r
-  # A bare `cd` goes home. Nothing after it is a repo path.
-  printf '%s\n' "$masked" | grep -qE '(^|[|&;(])[[:space:]]*cd[[:space:]]*($|[|&;)])' && return 1
-  _drive_form "${HARNESS_ROOT%/}"; lr="$(lower "$__lib_fs")"
-  # The start directory. Spelled exactly as the root, or under it - the ordinary
-  # case, since the root was found by walking up from it - this costs nothing;
-  # any other spelling goes through the absolute branch below.
-  if [ -n "$start" ]; then
-    _to_slashes "${start%/}"; start=$__lib_fs
-    _to_slashes "${HARNESS_ROOT%/}"; r=$__lib_fs
-    if [ "$start" = "$r" ]; then
-      start=""
-    elif [[ "$start" == "$r"/* ]] && joined="$(normalize_rel "${start#"$r"/}")"; then
-      cur="$joined"; start=""
-    fi
-  fi
-  while IFS= read -r tgt; do
-    [ -z "$tgt" ] && continue
-    tgt="$(printf '%s' "$tgt" | unmask_shell_quotes)"
-    case "$tgt" in
-      *$'\n'*) return 1 ;;   # not a directory name
-      -*)      return 1 ;;   # `cd -`, `cd -P dir`, `cd --`
-      '~'|'~/'*) return 1 ;;
-      *'$'*)   return 1 ;;   # a variable the guard cannot expand
+#   __lib_seg_known[i]   1, or 0 when nobody can say which directory: a `cd`
+#                        with no argument, or one that begins `-` or `~` or
+#                        holds a `$`, until an absolute one or the end of that
+#                        subshell
+#   __lib_seg_dir[i]     that directory: relative to the root, empty for the
+#                        root itself, absolute when it is outside
+#   __lib_seg_text       what to give write_candidates: the command, with a line
+#                        `touch \035<i> >\035<i>` where piece i starts. Each of
+#                        write_candidates' two lists then says where a piece
+#                        begins, and one parse does for them all; a parse per
+#                        piece costs seven processes each. With one piece it is
+#                        the command itself.
+#
+# Every cut is at a separator, so no word or operand list is split. Variables
+# and not output, because the subshell and the pipe are the cost: a heredoc can
+# be hundreds of KB, and only offsets come out of the awk.
+#
+# Read as if it ran, once and successfully: a `cd` in a pipe, before `&` or
+# `||`, in a loop, or in a function body. Not read: pushd, popd, `git -C`.
+command_segments() {
+  local masked="$1" start="${2:-}" n=0 i lc at from op dir
+  local ats
+  ats=(0)
+  __lib_seg_text=$masked; __lib_seg_known=(1); __lib_seg_dir=("")
+  case "$start" in
+    '') ;;
+    *'$'*|*$'\n'*) __lib_seg_known[0]=0 ;;
+    *) _seg_cd 0 "$start" ;;
+  esac
+  case "$masked" in *cd*) ;; *) return 0 ;; esac
+  while IFS=$'\037' read -r at from op dir; do
+    [ -n "$at" ] || continue
+    n=$((n + 1)); ats[n]=$at
+    __lib_seg_known[n]=${__lib_seg_known[from]}; __lib_seg_dir[n]=${__lib_seg_dir[from]}
+    case "$op" in
+      '?') __lib_seg_known[n]=0 ;;
+      d)   _seg_cd "$n" "$dir" ;;
     esac
-    if path_is_absolute "$tgt"; then
-      _drive_form "${tgt%/}"; lp="$(lower "$__lib_fs")"
-      if [ "$lp" = "$lr" ]; then cur=""; continue; fi
-      rel="$(to_rel "$tgt")"
-      if [ -z "$rel" ]; then
-        abs_norm "$tgt" || return 1
-        cur="OUTSIDE"; out=$__lib_abs
-      else cur="$rel"; fi
-      continue
-    fi
-    if [ "$cur" = "OUTSIDE" ]; then
-      abs_norm "$out/$tgt" || return 1
-      out=$__lib_abs
-      continue
-    fi
-    if joined="$(normalize_rel "${cur:+$cur/}$tgt")"; then
-      cur="$joined"
-    else
-      # Climbed above the root: `cd ../sibling-worktree`. Still nameable.
-      abs_norm "$HARNESS_ROOT/${cur:+$cur/}$tgt" || return 1
-      cur="OUTSIDE"; out=$__lib_abs
-    fi
-  done <<< "$( [ -n "$start" ] && printf '%s\n' "$start"
-    printf '%s\n' "$masked" \
-    | grep -oE '(^|[|&;(]|[[:space:]])cd[[:space:]]+[^|&;><[:space:]]+' \
-    | sed -E -e 's/.*[[:space:]]cd[[:space:]]+|^cd[[:space:]]+|.*[|&;(]cd[[:space:]]+//' \
-             -e 's/["'"'"']//g')"
-  if [ "$cur" = "OUTSIDE" ]; then printf '%s' "$out"; return 0; fi
-  printf '%s' "$cur"
+  done <<< "$(printf '%s' "$masked" | LC_ALL=C awk "$_SEG_AWK" | unmask_shell_quotes)"
+  [ "$n" = 0 ] && return 0
+  # The offsets are bytes, whatever the awk, so the slices are too.
+  lc=${LC_ALL+x$LC_ALL}
+  LC_ALL=C
+  ats[n + 1]=${#masked}
+  __lib_seg_text=""
+  for ((i = 0; i <= n; i++)); do
+    __lib_seg_text+="touch "$'\035'"$i >"$'\035'"$i"$'\n'"${masked:ats[i]:ats[i + 1] - ats[i]}"$'\n'
+  done
+  if [ -n "$lc" ]; then { LC_ALL=${lc#x}; } 2>/dev/null; else unset LC_ALL; fi
   return 0
+}
+
+# _seg_cd <i> <directory>   Moves piece i there, from where it is. A relative
+# path from an unknown directory stays unknown. No process and no subshell while
+# the path is under HARNESS_ROOT as spelled; any other goes to to_rel in one, as
+# it may be the root spelled another way.
+_seg_cd() {
+  local root rel to="$2"
+  abs_norm "$HARNESS_ROOT"; root=$__lib_abs
+  if path_is_absolute "$to"; then :
+  elif [ "${__lib_seg_known[$1]}" = 0 ]; then return 0
+  elif path_is_absolute "${__lib_seg_dir[$1]}"; then to=${__lib_seg_dir[$1]}/$to
+  else to=$root/${__lib_seg_dir[$1]}/$to
+  fi
+  if abs_norm "$to"; then __lib_seg_known[$1]=1; else __lib_seg_known[$1]=0; return 0; fi
+  case "$__lib_abs" in
+    "$root")   __lib_seg_dir[$1]="" ;;
+    "$root"/*) __lib_seg_dir[$1]=${__lib_abs#"$root"/} ;;
+    *)
+      # `/.` so that the root, for which to_rel prints nothing, has an answer.
+      rel="$(to_rel "$__lib_abs/.")"
+      if [ -n "$rel" ]; then rel=${rel%.}; __lib_seg_dir[$1]=${rel%/}
+      else __lib_seg_dir[$1]=$__lib_abs; fi ;;
+  esac
 }
 
 # classify <relpath>   -> vendor | harness | docs | test | config | ignored | source
@@ -1321,6 +1425,23 @@ glob_matches() {
       p = ENVIRON["P"]; sub(/^\.\//, "", p)
       exit !(tolower(p) ~ ("^" tolower(g2r(ENVIRON["G"])) "$"))
     }'
+}
+
+# rules_whole <paths.conf>   0 when the file holds at least one `test` rule and
+# the rule `docs | **/*.md`, which stands last: a file cut short in that layout
+# has lost it, and with rules gone every path is `source`, so a test is writable
+# in GREEN (HARNESS-182) and CI skips work it owes (HARNESS-183). Builtins only.
+# `read -d ''` stops at the first NUL, so a UTF-16 file, which classify cannot
+# read either, is not whole. A cut among rules a project keeps BELOW the docs
+# rule is not seen; doctor.sh says so. It stands above classify_stdin and
+# story_section, the names its callers ask for to take this file as loaded. The
+# same function as in scripts/doctor.sh, which cannot load this file: change both.
+rules_whole() {
+  local s="" b=$'(^|\n)[ \t]*' e=$'[ \t\r]*(\n|$)' t d
+  { IFS= read -r -d '' s < "$1"; } 2>/dev/null
+  t="${b}test"$'[ \t]*\\|[ \t]*[^ \t\r\n]'
+  d="${b}docs"$'[ \t]*\\|[ \t]*\\*\\*/\\*\\.md'"$e"
+  [[ $s =~ $t ]] && [[ $s =~ $d ]]
 }
 
 classify_stdin() {
@@ -1852,4 +1973,218 @@ story_section() {
     on && /^## / { exit }
     on { print }
     END { exit !found }' "$1"
+}
+
+# --- Deferred verifications ---------------------------------------------------
+#
+# One reading of a story's `## Deferred verifications`, for its two callers:
+# scripts/check-boundaries.sh (blocks 3g and 3h) on a pull request, and
+# scripts/phase.sh when a story is set to DONE (HARNESS-176). Neither has a copy.
+#
+# The predicates below read stdin and are ONE awk each, never `strip | grep -q`:
+# has_content in check-boundaries.sh says what that pipeline cost.
+
+# has_waiver   True if stdin, comments removed, says the word "waived". The
+# third instance of that pipeline, and the one that would have been missed
+# by fixing only the two named helpers - `printf | strip_comments | grep -qiE`,
+# with the same buffering writer and the same early-exiting reader.
+has_waiver() {
+  awk '{ s = s $0 "\n" }
+       END {
+         while ((i = index(s, "<!--")) > 0) {
+           r = substr(s, i); j = index(r, "-->")
+           if (j == 0) { s = substr(s, 1, i - 1); break }
+           s = substr(s, 1, i - 1) substr(r, j + 3)
+         }
+         exit (tolower(s) ~ /(^|[^a-z])waived([^a-z]|$)/) ? 0 : 1
+       }'
+}
+
+# has_owner   True if stdin, comments removed, declares `Owner: <PHASE>`. The
+# FOURTH instance of the pipeline, and the one that makes the case for removing
+# the pipe rather than `pipefail`: it is not one of the named helpers, so fixing
+# only those would have left a large ## Deferred verifications refused for
+# naming no owner while naming one in its first line.
+has_owner() {
+  awk '{ s = s $0 "\n" }
+       END {
+         while ((i = index(s, "<!--")) > 0) {
+           r = substr(s, i); j = index(r, "-->")
+           if (j == 0) { s = substr(s, 1, i - 1); break }
+           s = substr(s, 1, i - 1) substr(r, j + 3)
+         }
+         exit (tolower(s) ~ /(^|[^a-z])owner[^a-z]*:?[^a-z]*(red|green|gates|review|done)([^a-z]|$)/) ? 0 : 1
+       }'
+}
+
+# has_pasted_output   True if stdin contains a fenced or indented block, which
+# is what a pasted command output looks like in a story file. It cannot tell
+# real output from prose in a fence, and does not try: it separates "here is
+# what happened" from "trust me, it happened", which is the distinction the
+# non-negotiables are actually about.
+# One awk, for the reason spelled out above.
+has_pasted_output() {
+  awk '{ s = s $0 "\n" }
+       END {
+         while ((i = index(s, "<!--")) > 0) {
+           r = substr(s, i); j = index(r, "-->")
+           if (j == 0) { s = substr(s, 1, i - 1); break }
+           s = substr(s, 1, i - 1) substr(r, j + 3)
+         }
+         n = split(s, lines, "\n")
+         for (k = 1; k <= n; k++)
+           if (lines[k] ~ /^[[:space:]]*(```|~~~)/ || lines[k] ~ /^    [^[:space:]]/) exit 0
+         exit 1
+       }'
+}
+
+# owned_by_review   has_owner with REVIEW as the only phase, for an entry's text.
+# Closed comments are gone from it; one never closed cuts it, as in has_owner.
+owned_by_review() {
+  awk '{ s = s $0 "\n" }
+       END {
+         if ((i = index(s, "<!--")) > 0) s = substr(s, 1, i - 1)
+         exit (tolower(s) ~ /(^|[^a-z])owner[^a-z]*:?[^a-z]*review([^a-z]|$)/) ? 0 : 1
+       }'
+}
+
+# dv_verdicts <story file>   What the file on disk, never git, says of each entry,
+# one line each, tab-separated:
+#
+#   fence                      a fence never closed or reopened; nothing else is said
+#   unsplit                    the splitter could not run, or its awk failed
+#   entry <id> <owned|unowned> <block|waiver|none> <review|other>
+#   whole <owned|unowned> <block|waiver|none>
+#
+# `entry` in the order the entries are first headed; `whole` for a section with
+# content and no entry heading; nothing for a section absent or empty. `unsplit`
+# comes first, and what could still be read follows it. Always returns 0. What an
+# entry is, and why each is judged by itself, is at check-boundaries.sh, 3h.
+dv_verdicts() {
+  local dv shape dir dvf dv_ids id owner result review
+  dv="$(awk -v h="## Deferred verifications" \
+    'index($0, h) == 1 { on=1; next } on && /^## / { exit } on { print }' "$1")" \
+    || { printf 'unsplit\n'; return 0; }
+  # Two questions about what is left when the comments go. An opener never closed
+  # is text to the splitter, which would otherwise lose the entries after it, and
+  # hides the rest from a section judged whole, as it does in every predicate
+  # above. So: `split` where there is something to split, `whole` where something
+  # stands before such an opener too.
+  shape="$(printf '%s\n' "$dv" | awk '{ s = s $0 "\n" }
+       END {
+         while ((i = index(s, "<!--")) > 0) {
+           r = substr(s, i); j = index(r, "-->")
+           if (j == 0) break
+           s = substr(s, 1, i - 1) substr(r, j + 3)
+         }
+         if (s !~ /[^[:space:]]/) exit
+         if (i > 0) s = substr(s, 1, i - 1)
+         print ((s ~ /[^[:space:]]/) ? "whole" : "split")
+       }')" || { printf 'unsplit\n'; return 0; }
+  [ -n "$shape" ] || return 0
+
+  dir="$HARNESS_ROOT/.claude/state/check-boundaries"
+  mkdir -p "$dir" 2>/dev/null
+  dvf="$dir/dv-$$"
+  # One awk: closed comments go first, from the whole section (an opener never closed
+  # is text here, or it would hide the entries after it). Then the fences and the
+  # headings outside them are found, and each entry's text goes to <dvf>.<id> (an
+  # entry can be larger than an argument may be), and the ids to stdout in the order
+  # they are first headed. A fence to refuse is the one word FENCE instead, and no
+  # file; an awk that died is its exit status. ` ? ? ?`, not ` {0,3}`: mawk, CI's
+  # awk, may read an interval literally. A closer ends in [[:space:]]: a CRLF file's
+  # has a carriage return there.
+  dv_ids="$(printf '%s\n' "$dv" | awk -v out="$dvf" '
+  { s = s $0 "\n" }
+  END {
+    while ((i = index(s, "<!--")) > 0) {
+      r = substr(s, i); j = index(r, "-->")
+      if (j == 0) break
+      s = substr(s, 1, i - 1) substr(r, j + 3)
+    }
+    n = split(s, line, "\n")
+    # c and w: the character and length of the open fence, w = 0 outside one.
+    for (k = 1; k <= n; k++) {
+      if (line[k] ~ /^ ? ? ?(-[[:space:]]*)?\*\*DV-[0-9]/) { any = 1; if (!w) head[k] = 1 }
+      if (line[k] !~ /^[[:space:]]*(```|~~~)/) continue
+      rest = line[k]; sub(/^[[:space:]]+/, "", rest)
+      if (rest ~ /^`/) match(rest, /^`+/); else match(rest, /^~+/)
+      if (!w) { c = substr(rest, 1, 1); w = RLENGTH }
+      else if (substr(rest, 1, 1) == c && RLENGTH >= w) {
+        if (substr(rest, RLENGTH + 1) ~ /[^[:space:]]/) reopened = 1
+        w = 0
+      }
+    }
+    if ((w || reopened) && any) { print "FENCE"; exit }
+    for (k = 1; k <= n; k++) {
+      if (k in head) {
+        split("", named); m = 0
+        bold = line[k]; sub(/^[^*]*\*\*/, "", bold)
+        if ((j = index(bold, "**")) > 0) bold = substr(bold, 1, j - 1)
+        while (match(bold, /DV-[0-9]+/)) {
+          id = substr(bold, RSTART, RLENGTH); bold = substr(bold, RSTART + RLENGTH)
+          if (!(id in seen)) { seen[id] = 1; print id }
+          if (!(id in named)) { named[id] = 1; run[++m] = id }
+        }
+      }
+      for (j = 1; j <= m; j++) print line[k] > (out "." run[j])
+    }
+  }')" || printf 'unsplit\n'
+  if [ "$dv_ids" = "FENCE" ]; then
+    printf 'fence\n'
+  elif [ -n "$dv_ids" ]; then
+    for id in $dv_ids; do
+      owner=unowned; result=none; review=other
+      if has_owner < "$dvf.$id"; then owner=owned; fi
+      if has_pasted_output < "$dvf.$id"; then result=block
+      elif has_waiver < "$dvf.$id"; then result=waiver; fi
+      if owned_by_review < "$dvf.$id"; then review=review; fi
+      printf 'entry\t%s\t%s\t%s\t%s\n' "$id" "$owner" "$result" "$review"
+    done
+  elif [ "$shape" = whole ]; then
+    owner=unowned; result=none
+    if printf '%s\n' "$dv" | has_owner; then owner=owned; fi
+    if printf '%s\n' "$dv" | has_pasted_output; then result=block
+    elif printf '%s\n' "$dv" | has_waiver; then result=waiver; fi
+    printf 'whole\t%s\t%s\n' "$owner" "$result"
+  fi
+  rm -f "$dvf".*
+  return 0
+}
+
+# --- Blocked gates ------------------------------------------------------------
+#
+# One reading of a gate record that left a required gate BLOCKED, for its two
+# callers: scripts/check-boundaries.sh (block 3e) on a pull request, and
+# scripts/phase.sh when a story is set to DONE (HARNESS-177). Neither has a copy.
+
+# blocked_gate_verdicts <story file>   What the file on disk, never git, says of
+# each gate its `## Gate results` calls BLOCKED, one line each, tab-separated:
+#
+#   unnamed                                 blocked, and no BLOCKED line names a gate
+#   gate <id> <pending|unsaid> <run|norun>  in the order of the ids, sorted
+#
+# `pending`: one line of the story, in any section, carries the id and the words
+# "pending CI". `run`: one line carries the id and a URL. Nothing for a section
+# gates.sh did not write, or one whose result is not blocked. Always returns 0.
+# Why the evidence has to be on one line is at check-boundaries.sh, 3e.
+blocked_gate_verdicts() {
+  local gr res ids id said ran
+  gr="$(awk -v h="## Gate results" \
+    'index($0, h) == 1 { on=1; next } on && /^## / { exit } on { print }' "$1")"
+  # Pipes into readers that read to the end, never a here-string: the section can
+  # be any size, and Cygwin bash hangs on one just over 65,536 bytes (HARNESS-089).
+  printf '%s\n' "$gr" \
+    | awk 'BEGIN{n=ARGV[1];ARGV[1]=""} index($0,n){h=1} END{exit !h}' "$GATE_MARKER" || return 0
+  res="$(printf '%s\n' "$gr" | sed -nE 's/^[[:space:]]*result:[[:space:]]*//p' | sed -n 1p)"
+  case "$res" in blocked*) ;; *) return 0 ;; esac
+  ids="$(printf '%s\n' "$gr" | sed -nE 's/^[[:space:]]*BLOCKED[[:space:]]+([^ (]+).*/\1/p' | sort -u)"
+  [ -n "$ids" ] || { printf 'unnamed\n'; return 0; }
+  for id in $ids; do
+    said=unsaid; ran=norun
+    if grep -qiE "$id.*pending CI|pending CI.*$id" "$1"; then said=pending; fi
+    if grep -qiE "$id.*https?://|https?://.*$id" "$1"; then ran=run; fi
+    printf 'gate\t%s\t%s\t%s\n' "$id" "$said" "$ran"
+  done
+  return 0
 }

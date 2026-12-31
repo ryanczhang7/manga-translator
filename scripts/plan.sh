@@ -31,6 +31,12 @@ STORIES="$ROOT/docs/backlog/stories"
 
 die() { printf 'plan: %s\n' "$1" >&2; exit 2; }
 
+# need_rules   Before anything that asks what a path is (HARNESS-185).
+need_rules() {
+  rules_whole "$HARNESS_DIR/paths.conf" \
+    || die 'cannot plan the models: .claude/harness/paths.conf is missing, empty, cut short or unreadable: it must hold a `test` rule and the rule `docs | **/*.md`'
+}
+
 story_file() {
   local f="$STORIES/$1.md"
   [ -f "$f" ] || die "no story at docs/backlog/stories/$1.md"
@@ -101,7 +107,7 @@ field() { printf '%s' "$1" | awk -F'|' -v n="$2" '{ gsub(/^[[:space:]]+|[[:space
 #
 # FACTORED OUT RATHER THAN COPIED. contract_unenforced has read these since
 # release 23 to decide the RED model, and cmd_conflicts now reads the same list
-# to decide whether two stories would fight. rules.md: a test that needs this
+# to decide whether two stories would fight. .claude/agents/test-developer.md: a test that needs this
 # answer asks for it. Two extractors would eventually disagree about what a
 # story touches, and the one that mattered would be whichever ran last.
 #
@@ -167,7 +173,7 @@ contract_writes() { # <file>
 # everything - UNKNOWN reported as clear, by default.
 #
 # frontmatter_list is the reader depends_on uses; a second YAML reader here
-# would be the private copy rules.md warns about.
+# would be the private copy .claude/agents/test-developer.md warns about.
 story_touches() { # <file>
   frontmatter_list "$1" touches | sort -u
 }
@@ -189,6 +195,7 @@ contract_unenforced() { # <file>
 
 cmd_models() {
   local file id; id="$1"; file="$(story_file "$id")" || exit $?
+  need_rules
   local type contract_has=0 unenforced=0
   type="$(frontmatter_value "$file" type)"; [ -n "$type" ] || type=feature
   section "$file" "Contract" | has_content && contract_has=1
@@ -233,7 +240,7 @@ next_phase() {
   ' "$PHASES"
 }
 
-AC_MANY=6   # the crudest signal, and the last one consulted
+AC_MANY=6   # the crudest signal, and the last reason to stop consulted
 
 # unmet_deps <file>   Each `depends_on` entry that is not DONE, in the order
 # listed: `dep<TAB>PHASE`, or `dep<TAB>missing` when it has no story file.
@@ -275,35 +282,72 @@ cmd_next() {
     return 0
   fi
 
-  # Already in flight. The question is not how to run the cycle, it is what the
-  # next phase is - and complete-story is never the answer to that.
-  if [ "$phase" != "PLANNED" ]; then
-    local nxt; nxt="$(next_phase "$phase")"
-    printf 'advance-story\t%s is already in %s; advance it to %s. complete-story drives a cycle from the start.\n' \
-      "$id" "$phase" "${nxt:-the next phase}"
+  # The PR is open, and the one move left is the user's merge.
+  if [ "$phase" = "REVIEW" ]; then
+    printf 'advance-story\t%s is at REVIEW: its PR is open. Once it is merged, advance it to DONE.\n' "$id"
     return 0
   fi
 
-  # From PLANNED, the question is whether anything in this story wants a human
-  # between the phases. Each of these is a reason to stop and look.
+  # next_phase leaves SCAFFOLD out of the order, so its answer is said here.
+  local nxt; nxt="$(next_phase "$phase")"
+  [ "$phase" = "SCAFFOLD" ] && nxt=GATES
+  [ -n "$nxt" ] || nxt="the next phase"
+
+  # Whether this story wants a human between the phases. Two things do, from
+  # PLANNED and in flight alike: a bootstrap story, and a wide one.
   if [ "$type" = "bootstrap" ]; then
-    printf 'advance-story\t%s is a bootstrap story: SCAFFOLD writes source, tests and config with no failing test in front of any of it. Drive it a phase at a time.\n' "$id"
-    return 0
-  fi
-  if section "$file" "Deferred verifications" | has_content; then
-    printf 'advance-story\t%s carries a Deferred verification, which names a control and the phase that must run it. Something has to stop in that phase and look.\n' "$id"
+    if [ "$phase" = "PLANNED" ]; then
+      printf 'advance-story\t%s is a bootstrap story: SCAFFOLD writes source, tests and config with no failing test in front of any of it. Drive it a phase at a time.\n' "$id"
+    else
+      printf 'advance-story\t%s is a bootstrap story in %s; advance it to %s. SCAFFOLD has no failing test in front of it, so it is driven a phase at a time.\n' \
+        "$id" "$phase" "$nxt"
+    fi
     return 0
   fi
   acs="$(grep -cE '^[[:space:]]*-[[:space:]]*\*\*AC-' "$file" 2>/dev/null || true)"
   [ -n "$acs" ] || acs=0
   if [ "$acs" -ge "$AC_MANY" ]; then
-    printf 'advance-story\t%s has %s acceptance criteria (%s or more). Size is the crudest signal here, but a cycle this wide is worth seeing between phases.\n' \
-      "$id" "$acs" "$AC_MANY"
+    if [ "$phase" = "PLANNED" ]; then
+      printf 'advance-story\t%s has %s acceptance criteria (%s or more). Size is the crudest signal here, but a cycle this wide is worth seeing between phases.\n' \
+        "$id" "$acs" "$AC_MANY"
+    else
+      printf 'advance-story\t%s is in %s and has %s acceptance criteria (%s or more); advance it to %s. A cycle this wide is worth seeing between phases.\n' \
+        "$id" "$phase" "$acs" "$AC_MANY" "$nxt"
+    fi
     return 0
   fi
 
-  printf 'complete-story\t%s is an ordinary cycle: a contract to work from, %s criteria, nothing deferred, no dependency waiting. Run it end to end.\n' \
-    "$id" "$acs"
+  # Already in flight. complete-story starts from the phase the story is in, so
+  # it is the answer here too; it does not continue one from any other phase.
+  case "$phase" in
+    PLANNED) ;;
+    RED|GREEN|GATES)
+      printf 'complete-story\t%s is in %s; run it on to REVIEW from there. /advance-story %s moves it one phase and stops.\n' \
+        "$id" "$phase" "$id"
+      return 0 ;;
+    *)
+      printf 'advance-story\t%s is in %s; advance it to %s. /complete-story continues a story from RED, GREEN or GATES only.\n' \
+        "$id" "$phase" "$nxt"
+      return 0 ;;
+  esac
+
+  # From PLANNED. A deferred verification is named and counted, and is not a
+  # reason to stop: check-boundaries.sh refuses a PR whose section holds neither
+  # a result nor a waiver. An entry with no DV id is named without a number.
+  deferred="nothing deferred"
+  if section "$file" "Deferred verifications" | has_content; then
+    local k
+    k="$(section "$file" "Deferred verifications" | strip_comments \
+      | awk '/^[[:space:]]*(-[[:space:]]*)?\*\*DV-[0-9]/ { n++ } END { print n + 0 }')"
+    case "$k" in
+      0) deferred="deferred verifications" ;;
+      1) deferred="1 deferred verification" ;;
+      *) deferred="$k deferred verifications" ;;
+    esac
+    deferred="$deferred, run by the owning phase and checked by check-boundaries.sh (a result or a waiver in the section)"
+  fi
+  printf 'complete-story\t%s is an ordinary cycle: a contract to work from, %s criteria, %s, no dependency waiting. Run it end to end.\n' \
+    "$id" "$acs" "$deferred"
 }
 
 # --- both, for a human ------------------------------------------------------
@@ -311,6 +355,7 @@ cmd_next() {
 cmd_both() {
   local id="$1" nxt cmd why
   nxt="$(cmd_next "$id")" || exit $?
+  need_rules
   cmd="$(printf '%s' "$nxt" | cut -f1)"; why="$(printf '%s' "$nxt" | cut -f2-)"
   printf 'Story %s\n\n' "$id"
   case "$cmd" in
@@ -373,6 +418,7 @@ cmd_both() {
 cmd_write() {
   local id="$1" file
   file="$(story_file "$id")" || exit $?
+  need_rules
 
   local tmp="$ROOT/.claude/state/plan-write.$$.md"
   mkdir -p "$ROOT/.claude/state"
@@ -738,7 +784,7 @@ cmd_waves() {
 #
 # THE CLOSING REPORT (HARNESS-018). Every time a story closed, the answer to
 # "what next" was rebuilt by hand from `next`, `waves`, `conflicts --pairs`,
-# the epic rule in advance-story.md and the worktree recipe in CLAUDE.md, and
+# the epic rule in advance-story.md and the parallel-stories skill, and
 # came out different each time. This is that answer in one report, and
 # `phase.sh set <id> DONE` prints it.
 #
@@ -752,6 +798,11 @@ cmd_waves() {
 # order, joins when it shares no path with any member. Neither DONE nor blocked
 # stories are members. A member that declares no paths makes every judgement
 # against it UNKNOWN, so then nothing is listed - UNKNOWN is not clear.
+#
+# A NEW SESSION (HARNESS-152). When the id names a story file and a story is
+# startable, the Next block ends with one line recommending the next story start
+# in a fresh session, since this one re-sends the closed story's reading every
+# turn. Advice only: nothing checks it, and no id or nothing startable omits it.
 #
 # ALWAYS EXITS 0, STDOUT ONLY. An empty backlog is an answer, and an id that
 # names no story still gets the report, without the header and the epic check.
@@ -790,6 +841,7 @@ cmd_after() {
     nxt="$(cmd_next "${start_ids[0]}")"
     cmd="$(printf '%s' "$nxt" | cut -f1)"; why="$(printf '%s' "$nxt" | cut -f2-)"
     blocks+=("$(printf '%-11s/%s %s\n%s%s' 'Next:' "$cmd" "${start_ids[0]}" "$IND" "$why")")
+    [ -n "$cfile" ] && blocks[0]="${blocks[0]}"$'\n'"${IND}Start it in a new session: this one re-sends what it read for $closed on every turn. A recommendation; nothing checks it."
   else
     b="$(printf '%-11s%s' 'Next:' 'no new story is startable.')"
     [ "${#fly_ids[@]}" -eq 0 ] && b="$b"$'\n'"${IND}Add work with /plan-story."
@@ -855,7 +907,8 @@ cmd_after() {
     b=""; k=0
     while [ "$k" -lt "${#fly_ids[@]}" ]; do
       if [ "$k" = 0 ]; then b="$(printf '%-11s' 'In flight:')"; else b="$b"$'\n'"$IND"; fi
-      b="$b${fly_ids[$k]} (${fly_phases[$k]})  /advance-story ${fly_ids[$k]}"
+      cmd="$(cmd_next "${fly_ids[$k]}" | cut -f1)"
+      b="$b${fly_ids[$k]} (${fly_phases[$k]})  /$cmd ${fly_ids[$k]}"
       k=$((k + 1))
     done
     blocks+=("$b")

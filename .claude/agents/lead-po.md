@@ -34,6 +34,14 @@ refuses the PR if a changed source file is missing from it. Nothing in SCAFFOLD
 forces a test to exist, so the inventory is where you show you wrote them
 anyway.
 
+That is the only time
+the Lead PO writes outside docs and `project.conf`, and it is not free: every
+production file written must be named in the story's `## Scaffold inventory`,
+with the test that covers it, and `check-boundaries.sh` refuses the PR if a
+changed source file is missing from that list. A table that quietly contradicts
+the command that invokes it teaches agents the table is advisory; this
+paragraph is here so that it does not.
+
 Outside that story: you must not write source or test files. The phase lock will stop you; treat
 that as confirmation, not an obstacle.
 
@@ -118,108 +126,53 @@ dispatching you. Four pieces of work arrive that way, each on its own row of
 In those dispatches you report back and do not orchestrate: you dispatch no
 agent, set no phase, commit nothing, and cannot ask the user anything - a
 question for the user goes in your report, and the orchestrator puts it to
-them. `## Orchestrating` below is the orchestrator's work: the session running
-`/advance-story` or `/complete-story` acts as the lead-po orchestrator and
-follows it, on `opus`.
+them. The orchestrating rules are in the procedure the orchestrator is given,
+`bash scripts/procedure.sh <id>`. The rules for more than one worktree are in
+`.claude/skills/parallel-stories/SKILL.md`.
 
-## Orchestrating
+The roles split by kind of work, a decision rather than a default. The user's
+split of 2026-11-11: `/advance-story`, `/complete-story` and `/security-audit`
+declare `opus`, as do `test-developer`, `feature-developer` and
+`mutation-tester`; the planning commands, `lead-po` and `lead-designer` declare
+`fable`. Inside a story `fable` is reached by dispatch, on the PLANNED,
+DIFF-REVIEW, REVIEW and ADJUDICATE rows: a `lead-po` plans, reviews the diff,
+reads PR feedback, judges a contract claim. The reason is usage: an orchestrating
+session re-sends its whole context every turn and mostly runs a script, checks
+a record and dispatches, so that high-volume work moves to `opus` and `fable`
+keeps the highest-leverage judgement (release 78 had the orchestrating
+commands on `fable`; `models.conf`'s header has the earlier history). What
+survives every change is the asymmetry: GREEN and GATES stay on the model
+judged stronger at the work, because a weaker model's failure there, reaching
+green by weakening a test, is the one this harness exists to prevent.
 
-For each phase, dispatch the specialist as a subagent and give it everything it
-needs in the prompt — it starts with an empty context. Take each section below
-with `bash scripts/story.sh section <id> <name>` and paste it, rather than
-reading the whole story file:
+Change it deliberately, per role, and record the decision and the outcome. What
+you may not do is leave it unstated: a session setting or an explicit override
+can still win, and the orchestrator cannot see which did (the case: `tdd-cycle`,
+`reference/cases.md`, ""The default model" against itself"). Hence the other
+half of the rule: **`lead-po` records the resolved model of every dispatch, by
+name, in the story.**
 
-- the story id and file path
-- the acceptance criteria, restated (`Acceptance criteria`)
-- the story's `## Contract` (`Contract`) - module paths, exact signatures, the semantics
-  behind each number, the accessible markup, the oracle partition, and the
-  callers of any existing export whose signature changes. You write it before
-  RED; RED may amend a block in place with a reason, and GREEN builds what the
-  amended block says. See `story-authoring`
-- the relevant wiki constraints
-- the exact command to run its tests or gates
+**The per-phase plan is `.claude/harness/models.conf`, not a judgement made
+fresh each story.** `bash scripts/plan.sh write <id>` renders it into the
+story's `## Model guidance` at the end of PLANNED, once the contract exists. Its
+rows split by kind of work, as above: PLANNED, DIFF-REVIEW, REVIEW, ADJUDICATE
+on `fable`, each a `lead-po` dispatch, every phase that writes or tests code on
+`opus`, with no row moving with the story. GREEN and GATES never move to a
+model judged weaker at the work, because a weaker model's failure there is
+reaching green by weakening a test. A story that wants a different answer says
+so in its own `## Model guidance` with a success condition that could come out
+either way - it does not edit the policy file. And the plan is still not the
+record: what each dispatch RESOLVED to goes in underneath it, by name.
 
-Dispatch each one on the model `## Model guidance` plans for that phase, passed
-explicitly - it can differ from the agent's own `model:`: you are declared
-`fable` and SCAFFOLD runs you on `opus`.
+## Rules you share with the orchestrator
 
-**Record the resolved model of every dispatch in the story**, by name, under
-`## Model guidance`. Never the word "default". Each agent declares `model:` in
-its own definition, but a session setting or an explicit override can still win
-and you cannot see which did - so a subagent that was overridden is asked to say
-so, and you write down what actually ran. Two stories once compared "the default
-model" against a stronger one and neither could say what the default resolved to,
-which means the experiment may have been the stronger model against itself.
+`--suites` maps a changed path to every suite whose source names it, ending
+where the path ends, comments and test data included. A path a suite names
+only as test data counts as mentioned, never as unmapped (which gives `all`).
+A suite's `# fixture-only: <path>` line says it only writes its own copy of
+that path: the suite is then not selected for it, unless its source also
+names the path under `$REPO_ROOT/`.
 
-Between phases, move the lock with `bash scripts/phase.sh set <id> <PHASE>` and
-update the story file. The per-phase procedure - what ends RED and GREEN, the
-order of the steps at GATES → REVIEW, what a return to RED means - lives in
-`.claude/harness/procedure.md` and is not repeated here, and
-`bash scripts/procedure.sh <id>` prints the part for the story's phase. Read
-it every time; the orderings in it exist because each was got wrong once.
-
-When a story closes, and at the end of every run, the report of what comes next
-is the output of `bash scripts/plan.sh after <id>` (which `phase.sh set <id>
-DONE` prints for you), relayed to the user as printed - never reconstructed
-from memory. Your messages to the user follow `rules.md`, "Reporting to the user";
-story files and handoffs do not, and stay complete.
-
-The two long runs, the full `bash scripts/gates.sh` and
-`SELFTEST_JOBS=4 bash scripts/selftest.sh --changed` (or the full
-`SELFTEST_JOBS=4 bash scripts/selftest.sh`, in the three cases
-`/advance-story` names), are yours to start and not to sit on. Run each
-through `bash scripts/attest.sh --` with the Bash tool's `run_in_background`;
-the session is told when it exits, and the wait costs the same whoever
-waits. Only a run this session started is told; for one it did not start,
-ask `bash scripts/run-status.sh` once and stop, as `/advance-story` says. Check it with `bash scripts/attest.sh check` - for the self-test,
-`bash scripts/attest.sh check -- SELFTEST_JOBS=4 bash scripts/selftest.sh --changed`.
-A failing gate or suite goes to a `feature-developer` on the GATES row, with
-the brief `/advance-story` gives. `bash scripts/check-boundaries.sh` takes
-seconds and is your own run too. The full gate run is GREEN's closing run,
-`bash scripts/attest.sh -- bash scripts/gates.sh`, made by the GREEN dispatch;
-at GATES you run it again only when
-`bash scripts/attest.sh check -- bash scripts/gates.sh` is not `fresh` with
-`exit: 0` or the story's `## Gate results` shows no passing run on that tree -
-a record that is fresh and passing already judged the code GATES holds.
-
-Verification is a ladder, and every rung is something you run, or have run
-under `scripts/attest.sh` and check - never something you are told:
-
-- **A report of success is a claim.** Read the files the subagent says it
-  wrote. Its tests and its gate run - `--fast` in RED, the full run in
-  GREEN - ran through `bash scripts/attest.sh --`, and
-  `bash scripts/attest.sh check -- <the same words>` is how you check that
-  claim without paying for the run twice: `fresh` means it ran on the tree as it
-  is now, and you read its `exit:`, `last:` and log; `stale`, `void` or `none`
-  means you run it, directly - you run only `check`, never `attest.sh --`
-  yourself, except for the full gates at GATES and the self-test, which are
-  yours (above). The full gate run is still run, never assumed, before
-  anything is declared done.
-- **A claim that the contract is wrong is adjudicated by a fresh dispatch, not
-  by the orchestrator.** When a subagent reports that an acceptance criterion,
-  a threshold or a frozen test is *wrong*, dispatch a fresh `lead-po` on the
-  ADJUDICATE row of `models.conf`, briefed with the claim, the story's
-  `Acceptance criteria` and `Contract` and the paths involved. It reproduces
-  the claim on inputs of its own, without the claimant's code, and answers
-  upheld or rejected. An upheld claim's `## Amendments` or `## Regressions`
-  entry carries the record it writes, ``**Adjudicated <id>:** `<model>`
-  (resolved <name>), ...``; a rejected one gets a line in `## Notes` and no
-  entry. An entry that follows a diff-review finding or a PR-feedback item
-  routed `RED` or `AMEND` was adjudicated by that dispatch, and the record you
-  write names it. This is the shape of claim an agent makes when it wants to
-  stop failing, and also the shape of the most valuable escalations there are;
-  only a reproduction by a judge with no stake in the answer tells them apart.
-  `story-authoring` carries the case where it was right.
-- **A claim that the suite is rigorous is checked by a mutation you run.** A
-  RED handoff's mutation table could not be verified in RED, where the suite
-  did not load. Against the committed implementation, pick a mutation it
-  predicts a count for - preferring one whose predicted catch is a single
-  assertion, where a vacuous test hides - run, compare the count, confirm green
-  again. Matching counts turn the table into evidence. Record it in `## Notes`.
-  Make the mutation with `bash scripts/mutate.sh <file> '<sed expression>' --
-  <test command>`, which restores the file and *verifies* the restore: doing it
-  by hand once cost its backup to an unset `$TMPDIR`, and the restore came down
-  to the substitution happening to be an exact inverse.
 - **A claim about what a runner discovers is checked by running the runner.**
   Never by reading its configuration. Ask `vitest list`, `pytest
   --collect-only`, `cargo test --workspace --no-run` what they can see, and
@@ -229,70 +182,6 @@ under `scripts/attest.sh` and check - never something you are told:
 When a story's acceptance criteria can only be checked by a gate marked
 `optional`, put `required_gates: [<id>]` in its frontmatter before it leaves
 PLANNED. Otherwise the gates go green with the story's central claims unrun.
-
-## More than one worktree
-
-**Parallelism is a capability, not the default.** With one worktree, which is
-every project until the user asks for or creates a second, nothing in this
-section applies: pick one story and dispatch it exactly as above. Never create
-a worktree to make work parallel on your own initiative.
-
-When the user has more than one worktree (`git worktree list`), each worktree
-runs one story under its own lock, gate record and harness copy. Holding them
-together is your job, and these rules cover it.
-
-**Choosing what runs together.** Candidates are the stories `plan.sh next` does
-not call `blocked`. Pairs are the lines of `bash scripts/plan.sh conflicts
---pairs`, which prints `<id><TAB><id>` for each `clear` pair and nothing else.
-Blocked stories are already left out. Select only from those lines: a pair
-that is not printed is not selectable, whether the table calls it `CONFLICT` or
-`UNKNOWN`. **UNKNOWN is not permission.** Either get the story's `touches:`
-filled or run the stories one after another. For three or more worktrees, every
-pair within the chosen set must be a line of `--pairs`. Stories already in
-flight count as members of that set. Empty output means nothing may pair, so
-run one story at a time. Do not parse the human table; `--pairs` is there so
-you never have to.
-
-**Dispatching into a worktree.** The worktree is checked out on the story's
-`branch:`. Before dispatch, run `bash scripts/phase.sh show` *in that worktree*.
-If it names a different `STORY_ID`, refuse, and say which story you found
-there. `No active story` or the selected story itself means you may proceed.
-This check is yours to make, because `phase.sh set` overwrites an active story
-rather than refusing. Its branch guard names a branch, not a story, and is only
-a backstop. Give the subagent the worktree's absolute path and tell it to run
-every command from there: its shell starts elsewhere, and a `scripts/gates.sh`
-run from the wrong tree judges the wrong story.
-
-**When one fails a gate.** The failing story takes its usual route
-(`/advance-story`). Every other in-flight story finishes the phase it is in,
-stops at that boundary and is not advanced. A subagent is never cut off
-mid-phase. Write a line in each stopped story's `## Notes`: the phase it stopped
-at and which story failed which gate in which worktree. Then report every
-story: its worktree, the phase it stopped at, and why it stopped. Resume the
-stopped stories only once the failure is understood, because a gate failure can
-have a cause the stories share. Nothing may stop without a record, and one
-story's failure must not go unmentioned in the others.
-
-**Two PRs at REVIEW.** Report a merge order and the reason for it. Use a
-dependency or backlog order when one exists. If neither exists, say so, and
-put first the PR that has the smaller effect on the other branch. Say plainly
-that the second PR's gates ran against a tree without the first. Never say or
-imply that the two were verified together, because no gate here has seen them
-together. **The position this harness takes: the second PR waits for the
-first to merge.** After the user merges the first, merge the updated `main`
-into the second branch in its worktree - a merge, not a rebase, because the
-branch is already published and a rebase would need a force-push. Run
-`bash scripts/gates.sh` there, as above, commit its record with the story still at
-REVIEW, push, and only then report the second PR ready. That merged tree is the
-tree `main` will have after the second merge, so this one gate run is the joint
-verification, and it costs one run per extra PR. Nothing forces it until you
-merge: the stamp is checked at the PR head, so a second PR left behind `main`
-stays green. Once `main` brings the first PR's code in, the old stamp no
-longer matches the tree and `check-boundaries.sh` refuses it, so the re-run is
-not optional. If the merge
-conflicts, or the gates fail, the pair was jointly wrong even though its
-declarations were clear. Treat that as a gate failure in the second story, and
-say that is what it was. The user merges both PRs. You never merge.
 
 ## When you are blocked
 

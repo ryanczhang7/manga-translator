@@ -70,6 +70,11 @@ If it still blocks a command that writes nothing, that is a bug in the guard: ad
 case to `.claude/tests/phase-guard.test.sh` and fix it there, which is the one
 form of "working around the lock" that is allowed.
 
+A call refused with `blocking because onFailure is "block"` or `phase-guard:
+could not load` was never judged. After `timed out`, make the same call again,
+once; otherwise stop and tell the user: the way out is theirs, in `README.md`,
+"When the guard cannot run".
+
 ```bash
 bash scripts/phase.sh show                 # what is active, what may be written
 bash scripts/phase.sh board                # every story at a glance, with the
@@ -84,59 +89,15 @@ bash scripts/phase.sh set WORLD-014 GREEN  # the only supported way to change ph
 `.claude/state/*` is gitignored and a git worktree has its own working
 directory, so each gets its own `current-story.env`, its own gate stamp and its
 own copy of the harness. Nothing is shared and nothing coordinates them.
-The hooks follow the session rather than `CLAUDE_PROJECT_DIR`. They read the
-tree holding the session's `cwd`, and a write into another worktree of the same
-repository is judged by *that* worktree's lock, whether it comes by absolute
-path, by `cd`, or into a nested `.claude/worktrees/<name>`. The denial then
-carries a `worktree:` line.
 
-```bash
-git worktree add ../adh-WORLD-015 -b story/WORLD-015-slug   # a tree per story
-bash scripts/doctor.sh          # says which worktree you are in, and whether
-                                # its harness release matches the main checkout
-```
+**`UNKNOWN` is not `clear`.** `bash scripts/plan.sh conflicts` reports each
+pair of stories as `CONFLICT`, `clear` or `UNKNOWN`, and `UNKNOWN` means a
+story declared nothing to judge. Never read `UNKNOWN` as permission. The
+command exits non-zero only on a real `CONFLICT`, precisely so that the
+ordinary unjudgeable case does not train you to ignore it.
 
-**Before you pick the second story, ask which pairs are safe:**
-
-```bash
-bash scripts/plan.sh conflicts
-```
-
-It compares the file paths two stories declare and reports `CONFLICT`, `clear`
-or `UNKNOWN`. **It reads each story's `touches:` frontmatter first**, and falls
-back to the paths its `## Contract` mentions only when `touches:` is absent or
-`[]`. `touches:` is written when the story is cut, so it is the one declaration
-that exists before anyone has started — fill it (`story-authoring` says how).
-
-**`UNKNOWN` is not `clear`.** A story with neither a filled `touches:` nor a
-written `## Contract` declares nothing, and every pair involving it is
-unjudgeable — the stories that predate the field, for a start. When you see it:
-
-- fill `touches:` for both stories — one line of frontmatter, and the thing
-  that makes the answer mechanical; or
-- judge the pair by hand, and treat two stories that touch the same script as a
-  conflict until you have read both.
-
-A story that declares both gets a `DRIFT` line for each path on its Contract's
-`**Writes:**` line that its `touches:` does not cover. It is a warning, never a
-refusal. It reads only the `**Writes:**` line, not every path the prose
-*mentions*, so a Contract with no `**Writes:**` line gets no DRIFT at all.
-
-Never read `UNKNOWN` as permission. The command exits non-zero only on a real
-`CONFLICT`, precisely so that the ordinary unjudgeable case does not train you
-to ignore it.
-
-**A conflict the tool cannot see.** `plan.sh conflicts` judges declarations,
-not diffs, so a story that strays outside its own `## Contract` strays into the
-other worktree's story with nothing reporting it. Nothing checks a declaration
-against the diff it produced yet.
-
-**Refreshing.** `bash scripts/refresh-harness.sh` updates the tree it is run
-in and leaves the others alone — correct, but it means two worktrees can sit on
-different harness releases, running different hooks and different gates. That is
-what `doctor.sh`'s `worktree` row reports. Refresh each tree you intend to keep,
-and remember a refresh inside a worktree lands as an uncommitted diff on that
-worktree's story branch.
+Before starting a second story in a second worktree, read
+`.claude/skills/parallel-stories/SKILL.md`.
 
 ## Where things live
 
@@ -191,13 +152,6 @@ expression, runs the command, restores the file, verifies the restore with `cmp`
 and logs it — so it is allowed in every phase, and the phase lock knows it.
 Anything else, `sed -i` included, is working around the lock (law 5).
 
-`--suites` maps a changed path to every suite whose source names it, ending
-where the path ends, comments and test data included. A path a suite names
-only as test data counts as mentioned, never as unmapped (which gives `all`).
-A suite's `# fixture-only: <path>` line says it only writes its own copy of
-that path: the suite is then not selected for it, unless its source also
-names the path under `$REPO_ROOT/`.
-
 `gates.sh` judges the **code**; `check-boundaries.sh` judges the **commit** —
 the phase in the committed frontmatter, the acceptance criteria against the base
 branch, whether the recorded gate run still matches the tree. CI runs both, so
@@ -214,13 +168,6 @@ CI-only failure this file warns about is green here — it runs only when invoke
 so it cannot cover the diff no hook and no agent saw, and branch protection
 cannot require it. Use it to know a PR will pass before opening one, never as
 evidence that the PR's own checks did.
-
-`--fast` exists because RED otherwise only ever runs the test command, while
-the gates judge those tests with a slower one — the same suite under coverage
-instrumentation. GREEN closes with the full run, which GATES does not repeat
-while its record is fresh. A gate is in `--fast` unless
-a `slow` line in `project.conf` says otherwise, and a `--fast` run is never
-recorded: it is not a full run.
 
 A full `gates.sh` or `selftest.sh`, and every `selftest.sh --changed`, waits in
 a machine-wide queue for any other such run, in any tree, on this machine: the

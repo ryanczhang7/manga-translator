@@ -73,11 +73,39 @@ while [ "${HOOK_INPUT: -1}" = $'\n' ]; do
   HOOK_INPUT=${HOOK_INPUT%$'\n'}
   [ -n "$__pg_cr" ] && HOOK_INPUT=${HOOK_INPUT%$'\r'}
 done
+# The stamp (HARNESS-163): one empty file per Claude Code session, touched on
+# every call, by which `phase.sh set` and doctor.sh can tell that this hook runs
+# at all. Written before lib.sh is loaded and before any exit, so a call that is
+# refused stamps too: the file says the guard started, not that it allowed.
+# The id becomes a file name, so it is checked first; and it is read only from
+# before `"tool_input"`, where no command or file text can reach, in the first
+# 4096 characters: the client writes it first, and a search of the whole input
+# costs more the larger it is (HARNESS-174). An id that is cut there is not one.
+# No usable id, no stamp. Builtins only, but for the `mkdir` of a directory not
+# there yet, and no failure here changes the verdict, the output or the status.
+# phase-guard.test.sh edits the write line in a copy: keep it one whole line.
+__pg_sid=""
+__pg_head=${HOOK_INPUT:0:4096}
+case "${__pg_head%%\"tool_input\"*}" in
+  *'"session_id":"'*)
+    __pg_sid=${__pg_head#*\"session_id\":\"}
+    case "$__pg_sid" in *\"*) __pg_sid=${__pg_sid%%\"*} ;; *) __pg_sid="" ;; esac ;;
+esac
+case "$__pg_sid" in
+  ''|*[!A-Za-z0-9_-]*) ;;
+  *)
+    __pg_alive=${HARNESS_RUN_QUEUE_DIR:-${HOME:+$HOME/.cache/agentic-harness}}
+    if [ -n "$__pg_alive" ] && [ "${#__pg_sid}" -le 128 ]; then
+      __pg_alive=$__pg_alive/guard-alive
+      [ -d "$__pg_alive" ] || mkdir -p "$__pg_alive" 2>/dev/null
+      { : > "$__pg_alive/$__pg_sid"; } 2>/dev/null
+    fi ;;
+esac
 # lib.sh's directory, by parameter expansion rather than `dirname`, and equal to
 # dirname's answer: no `/` at all is `.` (started by bare name, AC-7), otherwise
 # everything before the last `/`. A backslash after the last `/` is a separator
 # to Git Bash's dirname and not to this expansion, so that spelling still asks
-# dirname. A wrong directory fails the `.` below, and the lock is silently off.
+# dirname. A wrong directory fails the `.` below, and every call is refused.
 __pg_src=${BASH_SOURCE[0]}
 case "${__pg_src##*/}" in
   *\\*) __pg_dir="$(dirname "$__pg_src")" ;;
@@ -86,10 +114,20 @@ case "${__pg_src##*/}" in
        *) __pg_dir=. ;;
      esac ;;
 esac
+# could_not_load <file>   The guard cannot judge this call, so it refuses it:
+# exit 2 and one line on stderr, which the client hands to the model (HARNESS-162
+# C-2). Builtins only and nothing from lib.sh, which may be what is missing. Call
+# it from the main shell, never in a pipeline or `$( )`: its `exit` ends the hook.
+could_not_load() {
+  printf 'phase-guard: could not load %s, so this call was not judged and is refused. Do not retry it and do not work around it: tell the user. The way out is theirs, from their own terminal: bash scripts/doctor.sh names what is missing or broken, and "disableAllHooks": true in .claude/settings.local.json turns the hooks off while it is repaired and is taken out again after.\n' "$1" >&2
+  exit 2
+}
 # shellcheck source=lib.sh
-# No ERR trap: without set -e bash already continues past failures, so the
-# hook degrades to "allow" on any internal problem, which is what we want.
-. "$__pg_dir/lib.sh" 2>/dev/null || exit 0
+# Refused whether or not a story is active, which only lib.sh can tell.
+# story_section is the LAST function lib.sh defines: a file that is empty, or cut
+# short where it still parses, loads with status 0 and does not have it.
+. "$__pg_dir/lib.sh" 2>/dev/null && declare -F story_section >/dev/null \
+  || could_not_load .claude/hooks/lib.sh
 
 
 load_state
@@ -98,7 +136,7 @@ load_state
 # business, whichever tree the session happens to be rooted in (HARNESS-035).
 # Pure bash, so the ordinary idle call still costs no process.
 if [ "$PHASE" = "IDLE" ]; then any_active_worktree || exit 0; fi
-[ -f "$HARNESS_DIR/paths.conf" ] || exit 0
+[ -f "$HARNESS_DIR/paths.conf" ] || could_not_load .claude/harness/paths.conf
 
 # The plain reader answers the ordinary shape with no process; anything it
 # cannot vouch for goes to json_get_string as before (lib.sh, json_plain).
@@ -146,7 +184,10 @@ check_path() {
       sv_root=$HARNESS_ROOT; sv_id=$STORY_ID; sv_slug=$STORY_SLUG
       sv_phase=$PHASE; sv_type=$STORY_TYPE; sv_branch=$BRANCH
       set_harness_root "$owner"; load_state; JUDGED_IN="$owner"
-      if [ "$PHASE" != "IDLE" ] && [ -f "$HARNESS_DIR/paths.conf" ]; then
+      if [ "$PHASE" != "IDLE" ]; then
+        # That tree's lock is on and its rules are gone: refused, as this tree's
+        # own are above, and named by its path so the message says which tree.
+        [ -f "$HARNESS_DIR/paths.conf" ] || could_not_load "$HARNESS_DIR/paths.conf"
         judge_path "$abs" "$role"
       fi
       set_harness_root "$sv_root"; JUDGED_IN=""
@@ -165,6 +206,10 @@ judge_path() {
   [ -z "$raw" ] && return 0
   rel="$(to_rel "$raw")"
   [ -z "$rel" ] && return 0
+  # Asked here and not beside the `-f` test near the top, which every call meets:
+  # only a write these rules have to judge needs them whole.
+  [ "$PHASE" = IDLE ] || rules_whole "$HARNESS_DIR/paths.conf" \
+    || could_not_load "${JUDGED_IN:+$JUDGED_IN/}.claude/harness/paths.conf"
   cat="$(classify "$rel")"
   if ! phase_allows "$cat"; then
     # The role goes on its own line IMMEDIATELY AFTER path:, never before it
@@ -201,6 +246,14 @@ working around the lock:  bash scripts/phase.sh set ${STORY_ID:-<id>} <PHASE>"
 # cannot write its own note still has to let the session continue.
 decline() {
   printf 'declined %s in %s: implausible target %s\n' "${STORY_ID:-none}" "$PHASE" "$1" \
+    >> "$HARNESS_ROOT/.claude/state/phase-guard-declined.log" 2>/dev/null || true
+  return 0
+}
+
+# unaccountable <target>   A relative target written after a `cd` nobody can
+# follow. It is skipped, as decline()'s are, and leaves its own line.
+unaccountable() {
+  printf 'declined %s in %s: unaccountable directory for %s\n' "${STORY_ID:-none}" "$PHASE" "$1" \
     >> "$HARNESS_ROOT/.claude/state/phase-guard-declined.log" 2>/dev/null || true
   return 0
 }
@@ -246,11 +299,19 @@ case "$TOOL" in
     MASKED="$(printf '%s' "$CMD" | mask_shell_quotes)"
     # Which paths this command would write, ASKED rather than re-derived. The
     # rules live in lib.sh's write_candidates - one parser, one place, the rule
-    # rules.md states for classify.sh - so a test that needs this answer can ask
+    # .claude/agents/test-developer.md states for classify.sh - so a test that needs this answer can ask
     # for the same one the lock uses. The answer is a verdict line followed by
     # `TARGET` or `TARGET<TAB>ROLE` lines, target first so the filter below can
     # keep anchoring on the path.
-    ANSWER="$(write_candidates "$MASKED")"
+    #
+    # A relative path means nothing without the directory the shell is in when it
+    # is written: `cd /tmp/scratch && rm -rf gate-logs` names no repo path at all,
+    # and `rm src/main.ts; cd docs` deletes production code. So the command is cut
+    # where its directory changes, starting in the session's cwd, which is not
+    # always the root (HARNESS-035), and each target is judged in its own piece's.
+    command_segments "$MASKED" "$SESSION_CWD"
+    SEGMENTS=${#__lib_seg_dir[@]}
+    ANSWER="$(write_candidates "$__lib_seg_text")"
     VERDICT="${ANSWER%%$'\n'*}"
     CANDIDATES="${ANSWER#*$'\n'}"
     [ "$CANDIDATES" = "$ANSWER" ] && CANDIDATES=""
@@ -260,7 +321,12 @@ case "$TOOL" in
     # variable the command text assigns is resolved; one it does not is declined
     # and logged, which is what the guard already does with every other parse it
     # cannot believe. See lib.sh.
-    CANDIDATES="$(printf '%s\n' "$CANDIDATES" | grep -vE '^\s*$|^-|\*|^/dev/' | sort -u)"
+    # With more than one piece, each line gets its piece's number in front, from
+    # the marks command_segments left, and the pieces keep the command's order.
+    CANDIDATES="$(printf '%s\n' "$CANDIDATES" | grep -vE '^\s*$|^-|\*|^/dev/' \
+      | if [ "$SEGMENTS" = 1 ]; then sort -u
+        else awk '/^\035/ { n = substr($0, 2); next } { print n + 0 "\t" $0 }' | sort -u -t $'\t' -k1,1n -k2
+        fi)"
     # A write command from which NOTHING could be parsed is the case an empty
     # candidate list cannot express on its own, and it is the one worth a trace:
     # before it existed, "the parser found nothing to judge" and "it found
@@ -268,6 +334,10 @@ case "$TOOL" in
     # The verdict is what separates them, so this fires when, and only when, the
     # command was a write and the filtered list is empty.
     if [ -z "$CANDIDATES" ]; then
+      # The marks are writes themselves, so the verdict is asked for without them.
+      if [ "$SEGMENTS" != 1 ]; then
+        VERDICT="$(write_candidates "$MASKED")"; VERDICT=${VERDICT%%$'\n'*}
+      fi
       [ "$VERDICT" = "W" ] && no_candidate "$CMD"
       exit 0
     fi
@@ -292,15 +362,17 @@ case "$TOOL" in
 $m_resolved"
         done <<< "$(mutate_targets "$MASKED")" ;;
     esac
-    # Where the shell will actually be when those targets are written. A
-    # relative path means nothing without it: `cd /tmp/scratch && rm -rf
-    # gate-logs` names no repo path at all. An unaccountable cwd skips relative
-    # candidates rather than blocking them - fail open. The shell starts in the
-    # session's cwd, which is not always the root (HARNESS-035).
-    CWD_PREFIX=""; CWD_KNOWN=1
-    CWD_PREFIX="$(command_cwd "$MASKED" "$SESSION_CWD")" || CWD_KNOWN=0
+    SEG=0; JUDGED=$'\n'
     while IFS= read -r candidate; do
       [ -z "$candidate" ] && continue
+      if [ "$SEGMENTS" != 1 ]; then SEG=${candidate%%$'\t'*}; candidate=${candidate#*$'\t'}; fi
+      CWD_KNOWN=${__lib_seg_known[SEG]}; CWD_PREFIX=${__lib_seg_dir[SEG]}
+      # The same target in the same directory has the same answer: a loop written
+      # out by hand is judged once, not once per `cd`.
+      if [ "$CWD_KNOWN" = 1 ]; then
+        case "$JUDGED" in *$'\n'"$CWD_PREFIX"$'\t'"$candidate"$'\n'*) continue ;; esac
+        JUDGED+="$CWD_PREFIX"$'\t'"$candidate"$'\n'
+      fi
       # The ROLE comes off FIRST - before resolution, before the exemption test
       # and before the plausibility test. $EXEMPT is an exact string compare
       # against the resolved mutate.sh argument, and a role left on the string
@@ -350,6 +422,8 @@ $target"*) continue ;; esac
         target="$(normalize_rel "${CWD_PREFIX:+$CWD_PREFIX/}$target")" || continue
         [ -n "$target" ] && target="$target$SLASH"
         check_path "$target" "$role"
+      else
+        unaccountable "$target"
       fi
     done <<< "$CANDIDATES"
     ;;

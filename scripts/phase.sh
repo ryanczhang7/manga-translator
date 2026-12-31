@@ -10,7 +10,13 @@
 #
 # `set` refuses to move a story past PLANNED while any story in its
 # `depends_on` is not DONE, or while the checkout is not on the story's branch.
-# Both refusals can be overridden with --force, which prints what was overridden
+# Inside Claude Code it also refuses when nothing shows that the phase guard ran in
+# this session within the last 15 minutes.
+# `set <id> DONE` refuses a story whose ## Deferred verifications has an entry with
+# neither a pasted result nor a waiver.
+# `set <id> DONE` also refuses a story whose recorded gate run left a gate BLOCKED
+# while no line of the story carries that gate's id and a URL.
+# Each refusal can be overridden with --force, which prints what was overridden
 # so that the override is visible in the transcript.
 
 set -uo pipefail
@@ -67,6 +73,54 @@ set_frontmatter() { # <file> <key> <value>
 # story_deps <file>   The ids in depends_on, space-separated.
 story_deps() { frontmatter_list "$1" depends_on; }   # lib.sh
 
+# Whether the phase guard ran in this session (HARNESS-163). It leaves one empty
+# file per session id, outside the tree, on every call it is started for.
+#
+# guard_alive_reading   Sets guard_age to the stamp's age in seconds ('' when it
+# has none) and guard_why to '' when that is fresh, else to the reason it is not.
+# The same function as in scripts/doctor.sh, which cannot source lib.sh: change
+# both, or doctor and `set` give two answers about one stamp.
+guard_alive_reading() {
+  local sid="${CLAUDE_CODE_SESSION_ID:-}" stamp now mtime
+  local dir="${HARNESS_RUN_QUEUE_DIR:-${HOME:+$HOME/.cache/agentic-harness}}"
+  guard_age=""; guard_why=""
+  case "$sid" in *[!A-Za-z0-9_-]*) sid="" ;; esac
+  if [ -z "$sid" ] || [ "${#sid}" -gt 128 ]; then
+    guard_why='CLAUDE_CODE_SESSION_ID is unset or is not usable as a file name'; return 0
+  fi
+  if [ -z "$dir" ]; then guard_why='neither HARNESS_RUN_QUEUE_DIR nor HOME is set'; return 0; fi
+  stamp="$dir/guard-alive/$sid"
+  if [ ! -f "$stamp" ]; then guard_why="no stamp for this session at $stamp"; return 0; fi
+  # GNU's spelling first: BSD's `stat -c` is an error, and GNU's `stat -f %m`
+  # fails without printing a number.
+  mtime="$(stat -c %Y -- "$stamp" 2>/dev/null)"
+  case "$mtime" in ''|*[!0-9]*) mtime="$(stat -f %m -- "$stamp" 2>/dev/null)" ;; esac
+  now="$(date +%s 2>/dev/null)"
+  case "$mtime" in ''|*[!0-9]*) now="" ;; esac
+  case "$now" in ''|*[!0-9]*) guard_why="the stamp at $stamp cannot be dated"; return 0 ;; esac
+  guard_age=$((now - mtime))
+  [ "$guard_age" -ge 0 ] || guard_age=0
+  [ "$guard_age" -le 900 ] \
+    || guard_why="the last stamp for this session is $guard_age seconds old (limit 900)"
+}
+
+# guard_alive_check <id> <phase> <force>
+# Only inside Claude Code: a terminal and CI have no guard to look for. The
+# message is read by an agent, so it says to stop, and leaves --force to the user.
+guard_alive_check() {
+  [ "${CLAUDECODE:-}" = 1 ] || return 0
+  local guard_age guard_why
+  guard_alive_reading
+  [ -n "$guard_why" ] || return 0
+  if [ "$3" = 1 ]; then
+    printf 'warning: --force overrides the guard check (%s)\n' "$guard_why"
+    return 0
+  fi
+  die "no sign that the phase guard ran before this command: $guard_why. Nothing was changed.
+When the phase lock is on, every Write, Edit and Bash call passes through .claude/hooks/phase-guard.sh first, and each run leaves a stamp for the session. No fresh stamp means the lock may be off in this session. Stop and tell the user. bash scripts/doctor.sh names what to look for, in its guard row. If this command waited more than 15 minutes for approval, run it again.
+The user may decide to go on:  bash scripts/phase.sh set $1 $2 --force"
+}
+
 # guard_transition <id> <file> <target-phase> <branch> <force>
 # The checks that make `depends_on` and `branch` mean something. Refuse rather
 # than warn: the next agent starts with an empty context and will trust
@@ -103,6 +157,75 @@ story's ## Notes and run:  bash scripts/phase.sh set $id $phase --force"
 If working on '$cur' is deliberate:  bash scripts/phase.sh set $id $phase --force"
     fi
   fi
+}
+
+# deferred_check <id> <file> <phase> <force>
+# DONE is the last time anything reads a promise in ## Deferred verifications
+# (HARNESS-176): one owned by REVIEW was only noted on the pull request. Asked
+# whatever phase the story is in, and of the file on disk, so a result pasted a
+# moment ago counts. What an entry is, and what counts, is dv_verdicts' to say.
+deferred_check() {
+  [ "$3" = DONE ] || return 0
+  local kind id owner result ids="" what="" how=""
+  local block='A block is a line that begins with three backticks or three tildes, or a line indented by exactly four spaces.'
+  while IFS=$'\t' read -r kind id owner result _; do
+    case "$kind" in
+      unsplit)
+        what='## Deferred verifications could not be split into its entries, so none was judged'
+        how='The entries are written to .claude/state/check-boundaries while they are judged: check that it is a directory and can be written to.'
+        break ;;
+      fence)
+        what='a fence in ## Deferred verifications is never closed, or another is opened inside it, so no entry was judged'
+        how='Close the fence; where the pasted text has fence lines of its own, put it in a longer fence.' ;;
+      entry)
+        [ "$result" = none ] || continue
+        ids="${ids:+$ids, }$id"
+        what="## Deferred verifications has no result and no waiver for $ids"
+        how="Paste each result as a block inside its own entry, below a line that begins **DV-<n> with that entry's number, or write WAIVED with the reason in that entry. $block" ;;
+      whole)   # it has no id, so the result is one field earlier
+        [ "$owner" = none ] || continue
+        what='## Deferred verifications has no result and no waiver'
+        how="Paste the result as a block in that section, or write WAIVED with the reason. $block A story that deferred nothing leaves the section empty." ;;
+    esac
+  done <<< "$(dv_verdicts "$2" 2>/dev/null)"
+  [ -n "$what" ] || return 0
+  if [ "$4" = 1 ]; then
+    printf 'warning: --force overrides the deferred verifications check (%s)\n' "$what"
+    return 0
+  fi
+  die "$1 cannot be set to DONE: $what. Nothing was changed.
+$how The story file is read as it is on disk, so nothing has to be committed first.
+If closing the story anyway is a deliberate decision, record why in its ## Notes. The user may decide to go on:  bash scripts/phase.sh set $1 DONE --force"
+}
+
+# pending_ci_check <id> <file> <phase> <force> <type>
+# A gate the environment would not start has run nowhere until CI ran it, and
+# DONE is the last time anything asks (HARNESS-177): at REVIEW, "pending CI" is
+# enough. Asked whatever phase the story is in, and of the file on disk. A spike
+# owes no gate record. What counts as a quoted run is blocked_gate_verdicts' to say.
+pending_ci_check() {
+  [ "$3" = DONE ] || return 0
+  [ "$5" != spike ] || return 0
+  local kind gate ran gates="" what="" how=""
+  while IFS=$'\t' read -r kind gate _ ran; do
+    case "$kind:$ran" in
+      unnamed:*)
+        what='## Gate results says blocked and no BLOCKED line in it names a gate, so no gate was judged'
+        how="That record is written by bash scripts/gates.sh and never by hand: run it again on the story's branch." ;;
+      gate:norun)
+        gates="${gates:+$gates, }$gate"
+        what="the story quotes no CI run for $gates, which its recorded gate run left BLOCKED"
+        how="Quote the pull request's CI run in ## Notes: for each gate, one line that carries the gate id and the run's URL." ;;
+    esac
+  done <<< "$(blocked_gate_verdicts "$2" 2>/dev/null)"
+  [ -n "$what" ] || return 0
+  if [ "$4" = 1 ]; then
+    printf 'warning: --force overrides the pending CI check (%s)\n' "$what"
+    return 0
+  fi
+  die "$1 cannot be set to DONE: $what. Nothing was changed.
+$how The story file is read as it is on disk, so nothing has to be committed first.
+If closing the story anyway is a deliberate decision, record why in its ## Notes. The user may decide to go on:  bash scripts/phase.sh set $1 DONE --force"
 }
 
 cmd_show() {
@@ -165,7 +288,10 @@ cmd_set() {
   type="$(frontmatter "$file" type)"; [ -z "$type" ] && type="feature"
   branch="$(frontmatter "$file" branch)"; [ -z "$branch" ] && branch="story/$id-$slug"
 
+  guard_alive_check "$id" "$phase" "$force"
   guard_transition "$id" "$file" "$phase" "$branch" "$force"
+  deferred_check "$id" "$file" "$phase" "$force"
+  pending_ci_check "$id" "$file" "$phase" "$force" "$type"
 
   mkdir -p "$(dirname "$STATE")"
   cat > "$STATE" <<EOF

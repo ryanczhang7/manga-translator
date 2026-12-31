@@ -1,16 +1,16 @@
 # Worked cases behind the rules
 
-These are the evidence behind rules in `.claude/harness/rules.md`. That file is
-imported into every turn, so it keeps each rule's statement and points here for
-the incident that taught it; the incidents live in this skill, which is loaded
-by the phase they are about. Each section names the rule it supports. Nothing
-here is a rule of its own: where this file and `rules.md` disagree, `rules.md`
-wins.
+These are the evidence behind rules in `.claude/harness/rules.md` and the agent
+files. Those files keep each rule's statement and point here for the incident
+that taught it; the incidents live in this skill, which is loaded by the phase
+they are about. Each section names the rule it supports. Nothing here is a rule
+of its own: where this file and the file that states the rule disagree, that
+file wins.
 
 ## Four private copies of "a source module"
 
-Supports `# Path ownership`, "A test that needs this answer asks for it; it does
-not reimplement it."
+Supports `.claude/agents/test-developer.md`, "A test that needs this answer asks
+for it; it does not reimplement it."
 
 The alternative to asking `scripts/classify.sh` is each guard carrying its own
 regex for "a source module", and that is not hypothetical:
@@ -22,8 +22,9 @@ was not the rule being asserted.
 
 ## "The default model" against itself
 
-Supports `# The model each agent runs on`: a role's model is declared, and the
-resolved model of every dispatch is recorded by name.
+Supports the model split in `.claude/agents/lead-po.md` and the procedure's
+rules: a role's model is declared, and the resolved model of every dispatch is
+recorded by name.
 
 A session setting or an explicit override can still win, and the orchestrator
 cannot see which did. Two stories once

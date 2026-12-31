@@ -615,6 +615,305 @@ else _ok "AC-2: the push-only workflow's step did not run"; fi
 if has_line "note: not running deploy.yml: it does not trigger on pull_request" "$rout"; then
   _ok "AC-6: a real run names the excluded workflow too"
 else _bad "AC-6: a real run names the excluded workflow too" "output: $rout"; fi
-rm -rf "$TFIX"
+
+# ---------------------------------------------------------------------------
+# HARNESS-166. A third workflow, .github/workflows/selftest-windows.yml, runs
+# the changed suites on windows-latest (Contract C-1), and carries the marker
+# that keeps it out of the local replay (C-5).
+#
+# What is read from THIS repository's files goes through left_pin, one
+# assertion each: a refresh ships no workflow, and a consumer's are its own.
+# The controls run on files this suite writes, on every reading.
+LEFT_SINCE_SELFTEST_WINDOWS="HARNESS-166"
+H166_WF="$REPO_ROOT/.github/workflows/selftest-windows.yml"
+H166_R="$(left_reading "$REPO_ROOT" "$LEFT_SINCE_SELFTEST_WINDOWS")"
+H166_MARK='# ci-local: not replayed (a subset of the gates.yml self-test, on another OS)'
+H166_RUN='if [ -z "${GITHUB_BASE_REF:-}" ]; then bash scripts/selftest.sh; elif bash scripts/selftest-needed.sh "origin/$GITHUB_BASE_REF"; then bash scripts/selftest.sh --changed "origin/$GITHUB_BASE_REF"; else [ "$?" = 1 ]; fi'
+H166_W="$(mktemp -d 2>/dev/null || mktemp -d -t harness.XXXXXX)"
+trap 'rm -rf "$FIX" "${TFIX:?}" "${H166_W:?}"' EXIT
+
+# h166_conc <gates.yml>   The body of its `concurrency:` block, renamed for the
+# Windows job.
+h166_conc() {
+  [ -f "$1" ] || return 0
+  awk '/^concurrency:/ { on = 1; next } /^[^ ]/ { on = 0 } on { gsub(/gates-/, "selftest-windows-"); print }' "$1"
+}
+
+# h166_shape <workflow> <concurrency body>   C-1's shape check: one line per
+# deviation, nothing for a file that has the shape. Comment lines and blank
+# lines count for nothing after line 1. A block is reported as its lines
+# joined by `|`, indentation kept, because in YAML the indentation is content.
+h166_shape() {
+  [ -f "$1" ] || { printf 'no such file\n'; return 0; }
+  MARK="$H166_MARK" CONC="$2" RUN="$H166_RUN" awk '
+    function chk(what, want, got) { if (got != want) print what ": " (got == "" ? "(nothing)" : got) }
+    function top(key,   i, on, c, s) {
+      for (i = 1; i <= n; i++) {
+        if (I[i] == 0) { on = (T[i] == key ":"); c += on; if (!on && index(T[i], key ":") == 1) return T[i]; continue }
+        if (on) s = s (s == "" ? "" : "|") R[i]
+      }
+      return c > 1 ? "written " c " times" : s
+    }
+    NR == 1 { chk("marker", ENVIRON["MARK"], $0) }
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      t = $0; sub(/^ */, "", t); n++; R[n] = $0; T[n] = t; I[n] = length($0) - length(t)
+      if (t ~ /^["\047]?(paths|branches)(-ignore)?["\047]?[ ]*:/) print "filter: " t
+      if (t ~ /^(- )?["\047]?continue-on-error/) print "failure let through: " t
+    }
+    END {
+      chk("on", "  pull_request:|  workflow_dispatch:", top("on"))
+      chk("permissions", "  contents: read", top("permissions"))
+      conc = ENVIRON["CONC"]; gsub(/\n/, "|", conc)
+      chk("concurrency", conc, top("concurrency"))
+
+      for (i = 1; i <= n; i++) {
+        if (I[i] == 0) { injobs = (T[i] == "jobs:"); instep = 0; continue }
+        if (!injobs) continue
+        if (I[i] == 2) { jobs = jobs (jobs == "" ? "" : "|") T[i]; instep = 0; continue }
+        if (R[i] == "    steps:") { instep = 1; continue }
+        if (I[i] == 4) instep = 0
+        if (!instep) { head = head (head == "" ? "" : "|") R[i]; continue }
+        if (I[i] == 6) s++
+        K[i] = s; S[s] = S[s] (S[s] == "" ? "" : "|") R[i]
+        v = T[i]; sub(/^- /, "", v)
+        if (v == N1) p1 = s
+        if (v == N2) p2 = s
+        if (v == N3) p3 = s
+        if (v == N1 || v == N2 || v == N3) names = names (names == "" ? "" : "|") v
+      }
+      chk("jobs", "selftest-windows:", jobs)
+      chk("job", "    if: github.event.repository.private == false|    runs-on: windows-latest|    timeout-minutes: 150|    defaults:|      run:|        shell: bash", head)
+
+      for (i = 1; i <= n; i++) if (T[i] ~ /^(- )?uses:/) {
+        u++; chk("uses", "      - uses: actions/checkout@v5|        with:|          fetch-depth: 0", K[i] ? S[K[i]] : R[i])
+      }
+      if (!u) print "uses: (nothing)"
+      chk("steps", N1 "|" N2 "|" N3, names)
+
+      # The install step, up to the next of the three.
+      for (i = 1; i <= n; i++) if (p1 && K[i] >= p1 && (!p2 || K[i] < p2) && T[i] ~ /^curl / && match(T[i], / -o [^ ]+/)) {
+        c = i; tok = substr(T[i], RSTART + 4, RLENGTH - 4); break
+      }
+      if (!c) print "install: no curl line with -o"
+      else {
+        chk("line after curl", "bash scripts/doctor.sh --verify-sha256 " tok, T[c + 1])
+        base = tok; gsub(/"/, "", base); sub(/.*[\/\\]/, "", base)
+        for (i = 1; i <= n; i++) if (K[i] >= p1 && (!p2 || K[i] < p2) && index(T[i], base)) {
+          if (i < c) print "touched before the download: " T[i]
+          if (i > c + 1) runs = 1
+        }
+        if (!runs) print "install: nothing runs " base " after it is verified"
+      }
+
+      for (i = 1; i <= n; i++) if (p2 && K[i] == p2) {
+        if (T[i] == "bash scripts/doctor.sh --git-bash") gb = 1
+        if (I[i] == 8) keys = keys (keys == "" ? "" : "|") T[i]
+      }
+      if (!gb) print "shell step: no line bash scripts/doctor.sh --git-bash"
+      chk("shell step keys", "run: |", keys)
+      chk("self-test step", "      - " N3 "|        env:|          SELFTEST_JOBS: 4|        run: " ENVIRON["RUN"], p3 ? S[p3] : "")
+    }' N1="name: Install the recorded Git for Windows" N2="name: The shell is the recorded one" \
+       N3="name: Harness self-test, the suites this change can break" "$1"
+}
+
+# h166_marked <workflows dir>   The workflows whose first line is C-5's marker,
+# in name order, on one line.
+h166_marked() {
+  local f l got=""
+  for f in "$1"/*.yml; do
+    [ -f "$f" ] || continue
+    l=""; IFS= read -r l < "$f"
+    case "${l%$'\r'}" in '# ci-local: not replayed ('?*')') got="$got ${f##*/}" ;; esac
+  done
+  printf '%s' "${got# }"
+}
+
+describe "HARNESS-166 AC-1: the Windows job has exactly C-1's shape"
+
+left_pin "$H166_R" "HARNESS-166 AC-1: selftest-windows.yml deviates from C-1 nowhere" \
+  "" "$(h166_shape "$H166_WF" "$(h166_conc "$REPO_ROOT/.github/workflows/gates.yml")")"
+
+# C-1's text, written here, so the check is seen to pass on the shape and to
+# name each departure from it on a tree that has no such workflow.
+H166_CONC='  group: selftest-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == '"'pull_request'"' }}'
+cat > "$H166_W/c1.yml" <<'YML'
+# ci-local: not replayed (a subset of the gates.yml self-test, on another OS)
+name: selftest-windows
+# A comment may stand anywhere after line 1.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  selftest-windows:
+    if: github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install the recorded Git for Windows
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/recorded-git.exe" https://example.invalid/recorded-git-2.7z.exe
+          bash scripts/doctor.sh --verify-sha256 "$RUNNER_TEMP/recorded-git.exe"
+          "$RUNNER_TEMP/recorded-git.exe" -o"$(cygpath -w "$RUNNER_TEMP/recorded-git")" -y
+          cygpath -w "$RUNNER_TEMP/recorded-git/cmd" >> "$GITHUB_PATH"
+          cygpath -w "$RUNNER_TEMP/recorded-git/bin" >> "$GITHUB_PATH"
+      - name: The shell is the recorded one
+        run: |
+          command -v bash git; uname -s; git config --show-origin --get core.autocrlf || true
+          bash scripts/doctor.sh --git-bash
+      - name: Harness self-test, the suites this change can break
+        env:
+          SELFTEST_JOBS: 4
+        run: if [ -z "${GITHUB_BASE_REF:-}" ]; then bash scripts/selftest.sh; elif bash scripts/selftest-needed.sh "origin/$GITHUB_BASE_REF"; then bash scripts/selftest.sh --changed "origin/$GITHUB_BASE_REF"; else [ "$?" = 1 ]; fi
+YML
+# h166_departs <what> <sed expression> <what the check says>
+h166_departs() {
+  sed -E "$2" "$H166_W/c1.yml" > "$H166_W/copy.yml"
+  assert_eq "HARNESS-166 AC-1 control: $1" "$3" "$(h166_shape "$H166_W/copy.yml" "$H166_CONC")"
+}
+H166_ST='      - name: Harness self-test, the suites this change can break|        env:|          SELFTEST_JOBS: 4|        run: '
+h166_departs "C-1's own text deviates nowhere" '' ''
+h166_departs "--ci in place of --changed is named" 's/--changed/--ci/' \
+  "self-test step: $H166_ST${H166_RUN/--changed/--ci}"
+h166_departs "a paths: filter is named" $'s/^  pull_request:$/&\\\n    paths:/' \
+  'filter: paths:
+on:   pull_request:|    paths:|  workflow_dispatch:'
+h166_departs "any status of selftest-needed.sh let through is named" 's/ else \[ .* \]; fi$/ fi/' \
+  "self-test step: $H166_ST${H166_RUN/ else*/ fi}"
+h166_departs "a missing marker is named" 1d 'marker: name: selftest-windows'
+h166_departs "another trigger is named" 's/^  workflow_dispatch:$/  push:/' 'on:   pull_request:|  push:'
+h166_departs "a wider token is named" 's/^  contents: read$/  contents: write/' 'permissions:   contents: write'
+h166_departs "another concurrency group is named" 's/^  group: selftest-windows-/  group: gates-/' \
+  'concurrency:   group: gates-${{ github.event.pull_request.number || github.ref }}|  cancel-in-progress: ${{ github.event_name == '"'pull_request'"' }}'
+h166_departs "a job that also runs on a private repository is named" '/^    if: /d' \
+  'job:     runs-on: windows-latest|    timeout-minutes: 150|    defaults:|      run:|        shell: bash'
+h166_departs "a shallow checkout is named" '/fetch-depth/d' 'uses:       - uses: actions/checkout@v5|        with:'
+h166_departs "a verify line whose failure is swallowed is named" 's/^( *bash .*--verify-sha256 .*)$/\1 || true/' \
+  'line after curl: bash scripts/doctor.sh --verify-sha256 "$RUNNER_TEMP/recorded-git.exe" || true'
+h166_departs "a download run before it is verified is named" $'s/^( *)bash .*--verify-sha256 (.*)$/\\1\\2 -y\\\n&/' \
+  'line after curl: "$RUNNER_TEMP/recorded-git.exe" -y'
+h166_departs "a job that never checks its shell is named" '/--git-bash/d' \
+  'shell step: no line bash scripts/doctor.sh --git-bash'
+h166_departs "a self-test step whose failure does not count is named" $'s/^        env:$/        continue-on-error: true\\\n&/' \
+  "failure let through: continue-on-error: true
+self-test step: ${H166_ST/|        env:/|        continue-on-error: true|        env:}$H166_RUN"
+
+describe "HARNESS-166 AC-1: the self-test line, run as Actions runs it against stubs of the two scripts"
+
+mkdir -p "$H166_W/stubs/scripts"
+cat > "$H166_W/stubs/scripts/selftest-needed.sh" <<'EOF'
+printf ' [selftest-needed.sh%s]' "${*:+ $*}" >> ran
+exit "$H166_NEEDED"
+EOF
+cat > "$H166_W/stubs/scripts/selftest.sh" <<'EOF'
+printf ' [selftest.sh%s]' "${*:+ $*}" >> ran
+exit "$H166_SELF"
+EOF
+H166_LINE=""
+[ ! -f "$H166_WF" ] || H166_LINE="$(awk '
+  $0 == "      - name: Harness self-test, the suites this change can break" { on = 1; next }
+  /^      - / { on = 0 }
+  on && /^        run: / { sub(/^        run: /, ""); print; exit }' "$H166_WF")"
+# h166_row <what> <GITHUB_BASE_REF> <needed exits> <selftest exits> <want>
+h166_row() {
+  local rc
+  : > "$H166_W/stubs/ran"
+  ( cd "$H166_W/stubs" && GITHUB_BASE_REF="$2" H166_NEEDED="$3" H166_SELF="$4" \
+      bash --noprofile --norc -e -o pipefail -c "$H166_LINE" ) >/dev/null 2>&1; rc=$?
+  left_pin "$H166_R" "HARNESS-166 AC-1: $1" "$5" "exit $rc, ran$(cat "$H166_W/stubs/ran")"
+}
+h166_row "no base ref: every suite" "" 99 0 "exit 0, ran [selftest.sh]"
+h166_row "run: the changed suites against the base, and a pass passes" main 0 0 \
+  "exit 0, ran [selftest-needed.sh origin/main] [selftest.sh --changed origin/main]"
+h166_row "run: a failing suite fails the step" main 0 1 \
+  "exit 1, ran [selftest-needed.sh origin/main] [selftest.sh --changed origin/main]"
+h166_row "skip: the step passes and no suite runs" main 1 99 "exit 0, ran [selftest-needed.sh origin/main]"
+h166_row "a usage error (2) fails the step and no suite runs" main 2 99 "exit 1, ran [selftest-needed.sh origin/main]"
+h166_row "a killed selftest-needed.sh (141) fails the step and no suite runs" main 141 99 \
+  "exit 1, ran [selftest-needed.sh origin/main]"
+
+describe "HARNESS-166 AC-5: a workflow whose first line is the marker is not replayed"
+
+left_pin "$H166_R" "HARNESS-166 AC-5: the workflows whose first line is the marker are exactly selftest-windows.yml" \
+  "selftest-windows.yml" "$(h166_marked "$REPO_ROOT/.github/workflows")"
+# Derived from the two files by name, as at the top of this suite, so a step
+# that arrives from anywhere else is a difference. The base is given, so
+# nothing is fetched.
+H166_WANT="$(grep -hE '^[[:space:]]*(-[[:space:]]+)?run:' "$WF"/gates.yml "$WF"/boundaries.yml 2>/dev/null \
+  | sed -E -e 's/^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]*//' -e 's/\$\{\{ github\.base_ref \}\}/main/g')"
+H166_GOT="$(bash "$SCRIPT" --dry-run origin/main 2>"$H166_W/err")"
+left_pin "$H166_R" "HARNESS-166 AC-5: ci-local.sh --dry-run prints exactly the steps of gates.yml then boundaries.yml, and the note for the marked one" \
+  "$H166_WANT
+note: not running selftest-windows.yml: not replayed (a subset of the gates.yml self-test, on another OS)" \
+  "$H166_GOT
+$(cat "$H166_W/err")"
+
+# The rule on a fixture, every spelling in one run: TFIX's workflows are
+# replaced. h166_wf <name> <line 1> [<line after name:>] [<on>]   A workflow
+# whose step is `touch .m-<name>`; an empty line is not written.
+H166_D="${TFIX:?}/.github/workflows"
+rm -f "${H166_D:?}"/*.yml
+h166_wf() {
+  { [ -z "$2" ] || printf '%s\n' "$2"
+    printf 'name: %s\n' "$1"
+    [ -z "${3:-}" ] || printf '%s\n' "$3"
+    printf 'on: %s\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: touch .m-%s\n' "${4:-pull_request}" "$1"
+  } > "$H166_D/$1.yml"
+}
+h166_wf gates ""
+h166_wf m-crlf $'# ci-local: not replayed (why)\r'
+h166_wf m-paren '# ci-local: not replayed (why (and how))'
+h166_wf m-plain '# ci-local: not replayed (why)'
+h166_wf m-push '# ci-local: not replayed (why)' '' push
+h166_wf n-after '# ci-local: not replayed (why), for now'
+h166_wf n-bare '# ci-local: not replayed'
+h166_wf n-deleted ""
+h166_wf n-empty '# ci-local: not replayed ()'
+h166_wf n-indent ' # ci-local: not replayed (why)'
+h166_wf n-line2 "" '# ci-local: not replayed (why)'
+# h166_dry   $h166_out and $h166_err of a dry run in the fixture.
+h166_dry() {
+  h166_out="$( cd "$TFIX" && bash scripts/ci-local.sh --dry-run origin/main 2>"$H166_W/err" )"
+  h166_err="$(cat "$H166_W/err")"
+}
+h166_dry
+assert_eq "HARNESS-166 AC-5: the marked workflows' steps are not listed; with the marker deleted, on line 2, or not exactly it, they are" \
+  "touch .m-gates
+touch .m-n-after
+touch .m-n-bare
+touch .m-n-deleted
+touch .m-n-empty
+touch .m-n-indent
+touch .m-n-line2" "$h166_out"
+assert_eq "HARNESS-166 AC-5: each marked workflow is named on stderr with its reason, before its triggers are read, and nothing else is" \
+  "note: not running m-crlf.yml: not replayed (why)
+note: not running m-paren.yml: not replayed (why (and how))
+note: not running m-plain.yml: not replayed (why)
+note: not running m-push.yml: not replayed (why)" "$h166_err"
+# The marked-set check above, on a copy of gates.yml that carries the marker:
+# this suite names it, and the script drops the same set.
+h166_wf gates '# ci-local: not replayed (why)'
+h166_dry
+assert_eq "HARNESS-166 AC-5 control: the marker on a copy of gates.yml: the marked-set check names it, and ci-local.sh drops the same files" \
+  "gates.yml m-crlf.yml m-paren.yml m-plain.yml m-push.yml
+gates.yml m-crlf.yml m-paren.yml m-plain.yml m-push.yml" \
+  "$(h166_marked "$H166_D")
+$(awk '/: not replayed \(/ { sub(/^note: not running /, ""); sub(/:.*/, ""); s = s (s == "" ? "" : " ") $0 } END { print s }' <<<"$h166_err")"
+rm -rf "${TFIX:?}" "${H166_W:?}"
 
 summary "ci-local"

@@ -1144,7 +1144,7 @@ describe "HARNESS-010 AC-6 and C-4: the hook asks lib.sh rather than re-deriving
 set_phase "$FIX" RED
 
 # C-4 and AC-6. The parser is a named function of lib.sh that the hook ASKS -
-# the rule rules.md already states for classify.sh - and C-5 checked the callers
+# the rule agents/test-developer.md states for classify.sh - and C-5 checked the callers
 # against the tree: `grep -rn CANDIDATES .claude/ scripts/` returns two lines,
 # both in phase-guard.sh, and nothing else reads them. RED re-checked that and
 # it still holds.
@@ -1664,5 +1664,759 @@ assert_allowed "$FIX" "cp 'src/a (1).ts' docs/notes.md" \
   'HARNESS-053 AC-4: cp from a quoted name containing parens, writing docs'
 assert_allowed "$FIX" "git commit -m \"\$(printf '%s' 'a (b) > c')\"" \
   'HARNESS-053 AC-4: parens and arrow inside a quoted command substitution'
+
+# ---------------------------------------------------------------------------
+# HARNESS-162. A guard that could not load lib.sh or paths.conf exited 0, so
+# the write it could not judge went ahead. It now refuses: exit 2, nothing on
+# stdout, one line on stderr (Contract C-2). guard() in _lib.sh reads exit 2 as
+# "allowed", so everything here runs the hook itself and compares its three
+# answers whole.
+#
+# NOTHING HERE TOUCHES THE LIVE HOOK FILES. The guard looks for lib.sh in its
+# own directory, so the lib.sh cases run a copy of the guard with a variant
+# beside it; the paths.conf cases run the live guard on fixtures of their own.
+# These cases have to pass with HARNESS_GUARD_NO_FASTPATH=1 too: guard-equiv
+# runs this suite again that way.
+H162_A="$(make_fixture)"
+H162_D="$(mktemp -d 2>/dev/null || mktemp -d -t harness.XXXXXX)"
+trap 'rm -rf "$FIX" $H031_FIXES $H035_FIXES "${H162_A:?}" "${H162_D:?}"' EXIT
+H162_B="$H162_D/b-tree"
+printf '.claude/state/*\n' >> "$H162_A/.gitignore"
+git -C "$H162_A" add -A >/dev/null 2>&1
+git -C "$H162_A" -c user.email=t@t -c user.name=t commit -qm fixture >/dev/null 2>&1
+git -C "$H162_A" worktree add -q -b story/T-B "$H162_B" HEAD >/dev/null 2>&1
+mkdir -p "$H162_B/.claude/state"
+H162_LIVE="$REPO_ROOT/.claude/hooks/phase-guard.sh"
+H162_PC=".claude/harness/paths.conf"
+H162_LIB=".claude/hooks/lib.sh"
+
+# h162_run <guard> <root> <stdin>   One run of that guard. Sets h_rc, h_out and
+# h_err, the last two byte for byte, trailing newlines included.
+h162_run() {
+  printf '%s' "$3" > "$H162_D/in"
+  CLAUDE_PROJECT_DIR="$2" bash "$1" < "$H162_D/in" > "$H162_D/out" 2> "$H162_D/err"
+  h_rc=$?
+  h_out=""; IFS= read -r -d '' h_out < "$H162_D/out"
+  h_err=""; IFS= read -r -d '' h_err < "$H162_D/err"
+}
+# h162_said   The run's three answers as one text.
+h162_said() { printf 'exit %s\nstdout [%s]\nstderr [%s]' "$h_rc" "$h_out" "$h_err"; }
+# h162_line <file>   C-2's one line, which names the file it could not load.
+h162_line() {
+  printf '%s' "phase-guard: could not load $1, so this call was not judged and is refused. Do not retry it and do not work around it: tell the user. The way out is theirs, from their own terminal: bash scripts/doctor.sh names what is missing or broken, and \"disableAllHooks\": true in .claude/settings.local.json turns the hooks off while it is repaired and is taken out again after."
+}
+# h162_refused <what> <file>   The last run is C-2's refusal for that file.
+h162_refused() {
+  assert_eq "$1" "exit 2
+stdout []
+stderr [$(h162_line "$2")
+]" "$(h162_said)"
+}
+# h162_silent <what>   The last run let the call go ahead and said nothing.
+h162_silent() { assert_eq "$1" "exit 0
+stdout []
+stderr []" "$(h162_said)"; }
+# h162_denied <what> <story> <path>   The last run is an ordinary denial, by
+# that story, on that path: exit 0, the decision on stdout, stderr empty.
+h162_denied() {
+  local got="no denial"
+  case "$h_out" in
+    '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",'*"story:    $2"*"path:     $3\\n"*'"}}'$'\n') got="denied by $2 on $3" ;;
+  esac
+  assert_eq "$1" "exit 0, denied by $2 on $3, stderr []" "exit $h_rc, $got, stderr [$h_err]"
+}
+# h162_write <path>, h162_bash <command>   The hook input for each.
+h162_write() { printf '{"tool_name":"Write","tool_input":{"file_path":"%s","content":"x"}}' "$1"; }
+h162_bash() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1"; }
+H162_W="$(h162_write src/a.ts)"
+
+describe "HARNESS-162 premise: B is a linked worktree of the fixture, with both files"
+assert_eq "HARNESS-162 premise: B is linked, and both trees start with a paths.conf" "linked, A has it, B has it" \
+  "$([ -f "$H162_B/.git" ] && printf 'linked'; [ -f "$H162_A/$H162_PC" ] && printf ', A has it'; [ -f "$H162_B/$H162_PC" ] && printf ', B has it')"
+
+describe "HARNESS-162 AC-2: the guard refuses when lib.sh cannot be loaded"
+
+# h162_copy <name>   $H162_D/<name>/, holding a copy of the guard and no
+# lib.sh. Sets h_g to the copy and h_l to where its lib.sh goes.
+h162_copy() {
+  mkdir -p "$H162_D/$1"
+  h_g="$H162_D/$1/phase-guard.sh"; h_l="$H162_D/$1/lib.sh"
+  cp "$H162_LIVE" "$h_g"
+}
+h035_state "$H162_A" T-A RED
+
+# The control first: with the library whole beside it, the copy judges as the
+# live guard does, so a refusal below is the variant's and not the copy's.
+h162_copy intact; cp "$REPO_ROOT/$H162_LIB" "$h_l"
+h162_run "$h_g" "$H162_A" "$H162_W"
+h162_denied "HARNESS-162 AC-2 control: a copy of the guard with lib.sh whole denies a source write in RED as before" T-A src/a.ts
+h162_run "$h_g" "$H162_A" "$(h162_write docs/a.md)"
+h162_silent "HARNESS-162 AC-2 control: and lets a docs write go ahead, saying nothing"
+
+h162_copy missing
+h162_run "$h_g" "$H162_A" "$H162_W"
+h162_refused "HARNESS-162 AC-2: lib.sh missing: a Write is refused, exit 2 and C-2's line" "$H162_LIB"
+h162_copy directory; mkdir "$h_l"
+h162_run "$h_g" "$H162_A" "$H162_W"
+h162_refused "HARNESS-162 AC-2: lib.sh is a directory: a Write is refused, exit 2 and C-2's line" "$H162_LIB"
+h162_copy unparsed; { cat "$REPO_ROOT/$H162_LIB"; printf 'if then\n'; } > "$h_l"
+h162_run "$h_g" "$H162_A" "$H162_W"
+h162_refused "HARNESS-162 AC-2: lib.sh ends in a line that does not parse: a Write is refused, exit 2 and C-2's line" "$H162_LIB"
+h162_copy returns; { cat "$REPO_ROOT/$H162_LIB"; printf 'return 3\n'; } > "$h_l"
+h162_run "$h_g" "$H162_A" "$H162_W"
+h162_refused "HARNESS-162 AC-2: lib.sh loads and returns 3: a Write is refused, exit 2 and C-2's line" "$H162_LIB"
+h162_copy empty; : > "$h_l"
+h162_run "$h_g" "$H162_A" "$H162_W"
+h162_refused "HARNESS-162 AC-2: lib.sh is zero bytes: a Write is refused, exit 2 and C-2's line" "$H162_LIB"
+
+# With no story active too: without lib.sh the guard cannot know that.
+h035_state "$H162_A" T-A ""
+h162_run "$H162_D/missing/phase-guard.sh" "$H162_A" "$(h162_bash 'git status')"
+h162_refused "HARNESS-162 AC-2: lib.sh missing and no story active: a Bash git status is refused too" "$H162_LIB"
+h162_run "$H162_D/intact/phase-guard.sh" "$H162_A" "$H162_W"
+h162_silent "HARNESS-162 AC-2 control: lib.sh whole and no story active: the source write goes ahead"
+
+describe "HARNESS-162 AC-2: the guard refuses when this tree has no paths.conf and a story is active"
+
+rm -f "${H162_A:?}/${H162_PC:?}"
+h162_run "$H162_LIVE" "$H162_A" "$H162_W"
+h162_silent "HARNESS-162 AC-2: no paths.conf and no story active in any worktree: exit 0, the lock is off"
+h035_state "$H162_A" T-A RED
+h162_run "$H162_LIVE" "$H162_A" "$H162_W"
+h162_refused "HARNESS-162 AC-2: a story active here and no paths.conf: a Write is refused, exit 2 and C-2's line" "$H162_PC"
+h162_run "$H162_LIVE" "$H162_A" "$(h162_bash 'git status')"
+h162_refused "HARNESS-162 AC-2: a story active here and no paths.conf: a Bash git status is refused too" "$H162_PC"
+h035_state "$H162_A" T-A ""
+h035_state "$H162_B" T-B RED
+h162_run "$H162_LIVE" "$H162_A" "$H162_W"
+h162_refused "HARNESS-162 AC-2: a story active only in another worktree and no paths.conf here: a Write is refused" "$H162_PC"
+cp "$H162_B/$H162_PC" "$H162_A/$H162_PC"
+h162_run "$H162_LIVE" "$H162_A" "$H162_W"
+h162_silent "HARNESS-162 AC-2 control: the same input with paths.conf back goes ahead, this tree being idle"
+
+describe "HARNESS-162 AC-2: a write into another worktree that has a story active and no paths.conf is refused"
+
+# Judged by B's lock, which cannot judge it. The file is named by B's own path,
+# so the message says which tree to repair.
+H162_BW="$(h162_write "$H162_B/src/a.ts")"
+h162_run "$H162_LIVE" "$H162_A" "$H162_BW"
+h162_denied "HARNESS-162 AC-2 control: with B's paths.conf there, B's story denies the write into B" T-B src/a.ts
+rm -f "${H162_B:?}/${H162_PC:?}"
+h162_run "$H162_LIVE" "$H162_A" "$H162_BW"
+h162_refused "HARNESS-162 AC-2: this tree idle, B active with no paths.conf: a Write into B is refused, naming B's file" "$H162_B/$H162_PC"
+h035_state "$H162_A" T-A RED
+h162_run "$H162_LIVE" "$H162_A" "$H162_BW"
+h162_refused "HARNESS-162 AC-2: this tree active, B active with no paths.conf: a Write into B is refused, naming B's file" "$H162_B/$H162_PC"
+# B in GREEN, where a source write is legal: the refusal is not a verdict.
+h035_state "$H162_B" T-B GREEN
+h162_run "$H162_LIVE" "$H162_A" "$(h162_bash "echo x > $H162_B/src/a.ts")"
+h162_refused "HARNESS-162 AC-2: a Bash redirect into B, legal in B's phase, is refused too, naming B's file" "$H162_B/$H162_PC"
+h162_run "$H162_LIVE" "$H162_A" "$(h162_write docs/a.md)"
+h162_silent "HARNESS-162 AC-2 control: B without its paths.conf does not refuse a legal write in this tree"
+h035_state "$H162_B" T-B ""
+h162_run "$H162_LIVE" "$H162_A" "$H162_BW"
+h162_silent "HARNESS-162 AC-2 control: B idle with no paths.conf is still not judged: the write into B goes ahead"
+
+describe "HARNESS-162 AC-3: malformed input gives the status it gave at 4986995"
+
+# C-3's table, read out, in a tree with a story active: exit 0, both streams
+# empty. An exit 1 would now be a refusal the guard never decided.
+# h162_malformed <guard> <root>   One line per input: its name, and what the
+# guard answered when that is not C-3's answer.
+h162_malformed() {
+  local name input
+  while IFS='|' read -r name input; do
+    h162_run "$1" "$2" "$input"
+    if [ "$h_rc" -eq 0 ] && [ -z "$h_out$h_err" ]; then printf '%s: as C-3 records\n' "$name"
+    else printf '%s: exit %s, stdout [%s], stderr [%s]\n' "$name" "$h_rc" "$h_out" "$h_err"; fi
+  done <<'INPUTS'
+empty stdin|
+not JSON|not json
+an empty object|{}
+no tool_name|{"tool_input":{"file_path":"src/a.ts"}}
+INPUTS
+}
+_got="$(h162_malformed "$H162_LIVE" "$H162_A")"
+for _name in 'empty stdin' 'not JSON' 'an empty object' 'no tool_name'; do
+  assert_eq "HARNESS-162 AC-3: $_name: exit 0 and both streams empty" "$_name: as C-3 records" \
+    "$(awk -v n="$_name: " 'index($0, n) == 1' <<< "$_got")"
+done
+# The control: a copy of the guard whose last line says `exit 1`. The check has
+# to name an input that reaches it, and what it exited.
+h162_copy exit1; cp "$REPO_ROOT/$H162_LIB" "$h_l"
+awk '{ l[NR] = $0 } END { for (i = 1; i < NR; i++) print l[i]; print (l[NR] == "exit 0" ? "exit 1" : l[NR]) }' "$H162_LIVE" > "$h_g"
+assert_eq "HARNESS-162 AC-3 control: a guard whose last line is exit 1 fails every malformed input, by name" \
+  "empty stdin: exit 1, stdout [], stderr []
+not JSON: exit 1, stdout [], stderr []
+an empty object: exit 1, stdout [], stderr []
+no tool_name: exit 1, stdout [], stderr []" "$(h162_malformed "$h_g" "$H162_A")"
+
+# ---------------------------------------------------------------------------
+# HARNESS-163 AC-1. Every run of the guard leaves an empty file named after the
+# session, so that phase.sh and doctor.sh can tell a guard that ran from one
+# that was never asked to. h162_run (above) runs a guard on a whole input and
+# keeps its three answers; HARNESS_RUN_QUEUE_DIR in front of it says where the
+# stamp goes.
+#
+# NOTHING HERE WRITES UNDER THE REAL $HOME: every call that carries a session
+# id names a queue directory, or a HOME, that this block made. These cases hold
+# with HARNESS_GUARD_NO_FASTPATH=1 too: guard-equiv runs this suite that way.
+H163_A="$(make_fixture)"
+trap 'rm -rf "$FIX" $H031_FIXES $H035_FIXES "${H162_A:?}" "${H162_D:?}" "${H163_A:?}"' EXIT
+H163_D="$H162_D/h163"; mkdir -p "$H163_D"
+
+# h163_in <session id> <rest of the input>   A hook input as the client writes
+# it: `session_id` first, then what h162_write or h162_bash composed.
+h163_in() { printf '{"session_id":"%s",%s' "$1" "${2#\{}"; }
+# h163_look <queue dir> <id>   What is at the stamp's place, against a file
+# written just before the call: a stamp that was already there and was not
+# touched is older than that file.
+h163_look() {
+  local f="$1/guard-alive/$2"
+  if [ ! -e "$f" ]; then printf 'no stamp'
+  elif [ ! -f "$f" ]; then printf 'not a file'
+  elif [ -s "$f" ]; then printf 'a stamp with something in it'
+  elif [ "$f" -ot "$H163_D/mark" ]; then printf 'a stamp from before the call'
+  else printf 'a stamp from this call'; fi
+}
+# h163_mark   That file, written the way the guard writes the stamp, so both
+# times come from one clock.
+h163_mark() { rm -f "$H163_D/mark"; : > "$H163_D/mark"; }
+# h163_path <what> <guard> <input> <check> [args]   One path through the guard:
+# its answer, which is <check>'s to pin and is what it was before the stamp;
+# a stamp where there was none, directory included; and a stamp 2000 seconds
+# old brought up to date.
+h163_path() {
+  local what="$1" g="$2" in q="$H163_D/q" id=h163-path before
+  in="$(h163_in "$id" "$3")"; shift 3
+  rm -rf "${q:?}"; mkdir -p "$q"
+  h163_mark; before="$(h163_look "$q" "$id")"
+  HARNESS_RUN_QUEUE_DIR="$q" h162_run "$g" "$H163_A" "$in"
+  "$1" "HARNESS-163 AC-1: $what: the guard answers as it does without a session id" "${@:2}"
+  assert_eq "HARNESS-163 AC-1: $what: the guard leaves a stamp where there was none" \
+    "no stamp, then a stamp from this call" "$before, then $(h163_look "$q" "$id")"
+  mkdir -p "$q/guard-alive"; : > "$q/guard-alive/$id"; touch -d '2000 seconds ago' "$q/guard-alive/$id"
+  h163_mark; before="$(h163_look "$q" "$id")"
+  HARNESS_RUN_QUEUE_DIR="$q" h162_run "$g" "$H163_A" "$in"
+  assert_eq "HARNESS-163 AC-1: $what: the guard brings an old stamp up to date" \
+    "a stamp from before the call, then a stamp from this call" "$before, then $(h163_look "$q" "$id")"
+}
+
+describe "HARNESS-163 AC-1: the guard leaves a stamp on every path through it"
+
+H163_W="$(h162_write src/a.ts)"
+set_phase "$H163_A" ""
+h163_path "no story active, a Bash git status" "$H162_LIVE" "$(h162_bash 'git status')" h162_silent
+h163_path "no story active, a source Write" "$H162_LIVE" "$H163_W" h162_silent
+set_phase "$H163_A" RED
+h163_path "RED, a Bash git status (the fast path)" "$H162_LIVE" "$(h162_bash 'git status')" h162_silent
+h163_path "RED, a Bash redirect into docs (parsed, allowed)" "$H162_LIVE" "$(h162_bash 'echo hi > docs/x.md')" h162_silent
+h163_path "RED, a Bash redirect into source (parsed, denied)" "$H162_LIVE" "$(h162_bash 'echo hi > src/a.ts')" h162_denied T-1 src/a.ts
+h163_path "RED, a docs Write (allowed)" "$H162_LIVE" "$(h162_write docs/a.md)" h162_silent
+h163_path "RED, a source Write (denied)" "$H162_LIVE" "$H163_W" h162_denied T-1 src/a.ts
+h163_path "RED, lib.sh missing (refused)" "$H162_D/missing/phase-guard.sh" "$H163_W" h162_refused "$H162_LIB"
+mv "$H163_A/$H162_PC" "$H163_D/paths.conf"
+h163_path "RED, paths.conf missing (refused)" "$H162_LIVE" "$H163_W" h162_refused "$H162_PC"
+mv "$H163_D/paths.conf" "$H163_A/$H162_PC"
+
+describe "HARNESS-163 AC-1 control: a guard without the line that writes the stamp leaves none"
+
+# On copies, never on the live guard. Until the guard has the line there is
+# nothing to take out, and the first of these two says so.
+h162_copy h163-whole; cp "$REPO_ROOT/$H162_LIB" "$h_l"; H163_WHOLE="$h_g"
+h162_copy h163-cut; cp "$REPO_ROOT/$H162_LIB" "$h_l"; H163_CUT="$h_g"
+sed 's/^\( *\){ : > "$__pg_alive\/$__pg_sid"; } 2>\/dev\/null$/\1{ :; } 2>\/dev\/null/' "$H162_LIVE" > "$H163_CUT"
+assert_eq "HARNESS-163 AC-1 control: the copy differs from the guard in one line, the one that writes the stamp" 1 \
+  "$(awk 'NR == FNR { a[FNR] = $0; next } a[FNR] != $0 { n++ } END { print n + 0 }' "$H163_WHOLE" "$H163_CUT")"
+h163_copy() { # <guard>   what one call on that copy leaves
+  rm -rf "${H163_D:?}/q"; h163_mark
+  HARNESS_RUN_QUEUE_DIR="$H163_D/q" h162_run "$1" "$H163_A" "$(h163_in h163-copy "$H163_W")"
+  h163_look "$H163_D/q" h163-copy
+}
+assert_eq "HARNESS-163 AC-1 control: the whole copy leaves a stamp and the copy without the line leaves none" \
+  "whole: a stamp from this call; cut: no stamp" "whole: $(h163_copy "$H163_WHOLE"); cut: $(h163_copy "$H163_CUT")"
+
+describe "HARNESS-163 AC-1: which session ids become a file name"
+
+# h163_left <input>   One call; h_left is then every file it left anywhere in a
+# scratch directory of its own, by name. guard-alive/a/ is there beforehand, so
+# an id holding a slash has somewhere to land if it is let through.
+h163_left() {
+  rm -rf "${H163_D:?}/ids"; mkdir -p "$H163_D/ids/q/guard-alive/a"
+  HARNESS_RUN_QUEUE_DIR="$H163_D/ids/q" h162_run "$H162_LIVE" "$H163_A" "$1"
+  h_left="$( cd "$H163_D/ids" && find . -type f )"
+}
+_128="h163-$(printf '%0123d' 0)"
+for _id in h163-0bec0f5e-1630-4163-8163-0123456789ab "$_128" h163_A-z; do
+  h163_left "$(h163_in "$_id" "$H163_W")"
+  assert_eq "HARNESS-163 AC-1: a session id of ${#_id} characters, ${_id:0:9}..., leaves that one stamp" "./q/guard-alive/$_id" \
+    "$h_left"
+done
+# h163_none <what> <input>   No file, and the source write is denied as ever.
+h163_none() {
+  h163_left "$2"
+  h162_denied "HARNESS-163 AC-1: $1: the write is judged as before" T-1 src/a.ts
+  assert_eq "HARNESS-163 AC-1: $1: no stamp anywhere" "" "$h_left"
+}
+h163_none "no session_id in the input" "$H163_W"
+h163_none "an empty session_id" "$(h163_in '' "$H163_W")"
+h163_none "a session_id of 129 characters" "$(h163_in "${_128}0" "$H163_W")"
+h163_none "a session_id that climbs out, ../h163-x" "$(h163_in '../h163-x' "$H163_W")"
+h163_none "a session_id holding a slash, a/h163-x" "$(h163_in 'a/h163-x' "$H163_W")"
+h163_none "a session_id holding a space" "$(h163_in 'h163 x' "$H163_W")"
+h163_none "a session_id holding a dot" "$(h163_in 'h163.x' "$H163_W")"
+h163_none "a session_id holding a backslash" "$(h163_in 'a\\h163-x' "$H163_W")"
+h163_none "a session_id only inside tool_input" \
+  '{"tool_name":"Write","tool_input":{"session_id":"h163-inside","file_path":"src/a.ts","content":"x"}}'
+h163_none "a session_id only after tool_input" \
+  '{"tool_name":"Write","tool_input":{"file_path":"src/a.ts","content":"x"},"session_id":"h163-after"}'
+h163_none "a session_id only in the text of the file" \
+  '{"tool_name":"Write","tool_input":{"file_path":"src/a.ts","content":"{\"session_id\":\"h163-text\"}"}}'
+for _in in '' 'not json'; do
+  h163_left "$_in"
+  h162_silent "HARNESS-163 AC-1: the input [$_in]: exit 0 and both streams empty, as before"
+  assert_eq "HARNESS-163 AC-1: the input [$_in]: no stamp anywhere" "" "$h_left"
+done
+
+describe "HARNESS-163 AC-1: where the stamp goes, and what happens when it cannot be written"
+
+# Each case is a denied Write, so the answer has something in it to lose. The
+# first two are the ones that can be written; HOME is this block's own.
+H163_IN="$(h163_in h163-home "$H163_W")"
+# h163_env <NAME=value | -u NAME>...   The denied Write with that environment.
+h163_env() {
+  printf '%s' "$H163_IN" > "$H162_D/in"
+  env "$@" CLAUDE_PROJECT_DIR="$H163_A" bash "$H162_LIVE" < "$H162_D/in" > "$H162_D/out" 2> "$H162_D/err"
+  h_rc=$?
+  h_out=""; IFS= read -r -d '' h_out < "$H162_D/out"
+  h_err=""; IFS= read -r -d '' h_err < "$H162_D/err"
+}
+for _q in unset empty; do
+  rm -rf "${H163_D:?}/home"; mkdir -p "$H163_D/home"; h163_mark
+  if [ "$_q" = unset ]; then h163_env -u HARNESS_RUN_QUEUE_DIR HOME="$H163_D/home"
+  else h163_env HARNESS_RUN_QUEUE_DIR= HOME="$H163_D/home"; fi
+  assert_eq "HARNESS-163 AC-1: with HARNESS_RUN_QUEUE_DIR $_q the stamp goes under \$HOME/.cache/agentic-harness" \
+    "a stamp from this call" "$(h163_look "$H163_D/home/.cache/agentic-harness" h163-home)"
+done
+h163_still() { h162_denied "HARNESS-163 AC-1: $1: the denial stands and nothing is said on stderr" T-1 src/a.ts; }
+rm -rf "${H163_D:?}/q"; mkdir -p "$H163_D/q/guard-alive/h163-home"
+h163_env HARNESS_RUN_QUEUE_DIR="$H163_D/q"
+h163_still "a directory where the stamp goes"
+rm -rf "${H163_D:?}/q"; mkdir -p "$H163_D/q"; : > "$H163_D/q/guard-alive"
+h163_env HARNESS_RUN_QUEUE_DIR="$H163_D/q"
+h163_still "a file where guard-alive goes"
+: > "$H163_D/file"
+h163_env HARNESS_RUN_QUEUE_DIR="$H163_D/file"
+h163_still "a file where the queue directory goes"
+h163_env -u HARNESS_RUN_QUEUE_DIR HOME="$H163_D/file"
+h163_still "a HOME that is a file"
+h163_env -u HARNESS_RUN_QUEUE_DIR -u HOME
+h163_still "neither HARNESS_RUN_QUEUE_DIR nor HOME set"
+h163_env HARNESS_RUN_QUEUE_DIR= HOME=
+h163_still "both of them empty"
+
+# ---------------------------------------------------------------------------
+# HARNESS-174. Each write is judged in the directory the shell is in when it
+# runs, not in the one the command ends in. One row, one guard call, one
+# assertion, on the whole answer: `denied on <the path: line>`, or `allowed`,
+# which is status 0 with stdout, stderr and the decline log all empty. guard()
+# merges the streams and cannot see the log, so h162_run (above) asks. These
+# rows hold with HARNESS_GUARD_NO_FASTPATH=1 too: guard-equiv runs them so.
+#
+# In a command below, OUT is an absolute directory outside the fixture and
+# ROOT is the fixture's root; h174_row puts the paths in.
+H174_A="$(make_fixture)"
+trap 'rm -rf "$FIX" $H031_FIXES $H035_FIXES "${H162_A:?}" "${H162_D:?}" "${H163_A:?}" "${H174_A:?}"' EXIT
+H174_D="$H162_D/h174"; H174_OUT="$H174_D/out"; mkdir -p "$H174_OUT"
+H174_LOG="$H174_A/.claude/state/phase-guard-declined.log"
+set_phase "$H174_A" RED
+
+# h174_ask <command> [cwd]   One Bash call on the fixture, the session standing
+# in <cwd> (its root when not given). Sets h_got to the answer, and h_log to
+# the decline log, byte for byte.
+h174_ask() {
+  local c="${1//OUT/$H174_OUT}" p
+  c="${c//ROOT/$H174_A}"
+  : > "$H174_LOG"
+  GUARD_CWD="${2:-$H174_A}"
+  h162_run "$H162_LIVE" "$H174_A" \
+    "{$(hook_cwd_field)\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$(json_str "$c")\"}}"
+  GUARD_CWD=""
+  h_log=""; IFS= read -r -d '' h_log < "$H174_LOG"
+  h_got="$(h162_said), log [$h_log]"
+  case "$h_rc|$h_err|$h_out" in
+    '0||') [ -z "$h_log" ] && h_got=allowed ;;
+    '0||{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",'*'\n  path:     '*)
+      p="${h_out#*'\n  path:     '}"; h_got="denied on ${p%%'\n'*}" ;;
+  esac
+}
+# h174_row <AC-n> <command> <answer> [cwd, as the row names it]
+h174_row() {
+  h174_ask "$2" "${4:+${4//ROOT/$H174_A}}"
+  assert_eq "HARNESS-174 $1: ${2//$'\n'/ (newline) }${4:+ (cwd $4)}" "$3" "$h_got"
+}
+
+describe "HARNESS-174 AC-1: a write before a cd is judged where it is written"
+
+h174_row AC-1 'echo a > src/main.ts; cd OUT' 'denied on src/main.ts'
+h174_row AC-1 'rm src/main.ts && cd docs && ls' 'denied on src/main.ts'
+h174_row AC-1 'cd src; rm main.ts; cd OUT' 'denied on src/main.ts'
+h174_row AC-1 'cd src && touch new.ts && cd ../docs && touch new.md' 'denied on src/new.ts'
+h174_row AC-1 $'rm src/main.ts\ncd OUT' 'denied on src/main.ts'
+h174_row AC-1 'rm src/main.ts; cd "$HOME"' 'denied on src/main.ts'
+h174_row AC-1 'rm src/main.ts; cd -' 'denied on src/main.ts'
+h174_row AC-1 'rm src/main.ts; cd' 'denied on src/main.ts'
+h174_row AC-1 'rm src/main.ts; cd ~/x' 'denied on src/main.ts'
+# The controls: not a guard that refuses whatever precedes a cd, and the write
+# after a cd still judged after it.
+h174_row 'AC-1 control' 'touch tests/a.test.ts; cd src' allowed
+h174_row 'AC-1 control' 'cd src && rm main.ts' 'denied on src/main.ts'
+
+describe "HARNESS-174 AC-2: a write between a cd away and a cd back is judged where it is written"
+
+h174_row AC-2 'cd OUT && touch fns.sh; cd ROOT && git status' allowed
+h174_row AC-2 'cd OUT && rm -rf src; cd ROOT/src' allowed
+h174_row AC-2 'cd ROOT/docs; touch x.conf; cd ROOT; git status' allowed
+h174_row AC-2 'cd docs && touch x.conf && cd .. && git status' allowed
+h174_row AC-2 'rm main.ts; cd ..' 'denied on src/main.ts' ROOT/src
+# The second write of each is in the root, where the name is source: "allowed"
+# above is not a guard that stopped judging after a cd.
+h174_row 'AC-2 control' 'cd OUT && touch fns.sh; cd ROOT && touch fns.sh' 'denied on fns.sh'
+h174_row 'AC-2 control' 'cd ROOT/docs; touch x.conf; cd ROOT; touch x.conf' 'denied on x.conf'
+
+describe "HARNESS-174 AC-3: a cd inside ( ) or \$( ) ends with it"
+
+h174_row AC-3 '( cd OUT; ls ); rm src/main.ts' 'denied on src/main.ts'
+h174_row AC-3 'x=$(cd OUT && pwd); rm src/main.ts' 'denied on src/main.ts'
+h174_row AC-3 '( cd "$HOME"; ls ); rm src/main.ts' 'denied on src/main.ts'
+h174_row AC-3 '( cd OUT; ls ) > src/out.ts' 'denied on src/out.ts'
+h174_row AC-3 'cd src && ( cd ../docs && touch new.md ) && rm main.ts' 'denied on src/main.ts'
+h174_row AC-3 '( cd docs ); touch new.ts' 'denied on new.ts'
+h174_row 'AC-3 control' '(cd src && echo x > a.ts)' 'denied on src/a.ts'
+h174_row 'AC-3 control' 'cd src && (echo x > a.ts)' 'denied on src/a.ts'
+h174_row 'AC-3 control' '( cd OUT && touch x )' allowed
+h174_row 'AC-3 control' '( cd docs && touch x.conf ); cd src && ls' allowed
+# Contract C-2, two rows the criterion's table does not reach: a redirect on
+# the cd itself is opened before the cd runs, and the `)` of a case pattern
+# closes nothing, so the directory stays src.
+h174_row 'AC-3 (C-2)' 'cd OUT > src/out.ts' 'denied on src/out.ts'
+h174_row 'AC-3 (C-2)' 'cd src; case x in x) rm main.ts;; esac' 'denied on src/main.ts'
+
+describe "HARNESS-174 AC-4: a cd the guard cannot follow hides only what comes after it, and says so"
+
+# h174_skipped <command> <target>...   Allowed, both streams empty, and the log
+# holds exactly one line per target, in this order.
+h174_skipped() {
+  local c="$1" want="" t; shift
+  for t in "$@"; do want="${want}declined T-1 in RED: unaccountable directory for $t"$'\n'; done
+  h174_ask "$c"
+  assert_eq "HARNESS-174 AC-4: $c: allowed, and the log names each target skipped: $*" \
+    "exit 0
+stdout []
+stderr [], log [$want]" "$(h162_said), log [$h_log]"
+}
+h174_row AC-4 'rm src/main.ts; cd -; rm src/lib/layer-imports.ts' 'denied on src/main.ts'
+h174_skipped 'cd "$TMPDIR" && rm -rf src' src
+h174_skipped 'cd - && rm src/a.ts src/b.ts' src/a.ts src/b.ts
+h174_row AC-4 'cd - && rm ROOT/src/main.ts' 'denied on src/main.ts'
+h174_row 'AC-4 control' 'touch docs/new.md; cd -' allowed
+# Contract C-2: an absolute cd makes the directory known again, a relative one
+# does not.
+h174_row 'AC-4 (C-2)' 'cd -; cd ROOT/src; rm main.ts' 'denied on src/main.ts'
+h174_skipped 'cd -; cd src; rm main.ts' main.ts
+
+describe "HARNESS-174 AC-5: the word cd changes the directory only where the shell would run it"
+
+h174_row AC-5 'echo cd OUT; rm src/main.ts' 'denied on src/main.ts'
+h174_row AC-5 'grep -n cd OUT/x; rm src/main.ts' 'denied on src/main.ts'
+# Data, not a command: one line of a heredoc body that is the word cd alone.
+h174_row AC-5 $'cat > docs/x.md <<EOF\ncd\nEOF\nrm src/main.ts' 'denied on src/main.ts'
+# After a backslash-newline the word is still the first of its command. The
+# guard used to miss this cd, so the root was judged as if it were OUT.
+h174_row AC-5 $'cd OUT && \\\ncd ROOT && rm src/main.ts' 'denied on src/main.ts'
+# The control: a guard that stopped recognising cd altogether fails each.
+h174_row 'AC-5 control' 'builtin cd OUT; rm src/main.ts' allowed
+h174_row 'AC-5 control' 'if cd OUT; then rm src/main.ts; fi' allowed
+h174_row 'AC-5 control' 'X=1 cd src && rm main.ts' 'denied on src/main.ts'
+h174_row 'AC-5 control' 'command cd src && rm main.ts' 'denied on src/main.ts'
+h174_row 'AC-5 control' '{ cd src; rm main.ts; }' 'denied on src/main.ts'
+# The rest of the criterion's word list in one call: a word left out drops its
+# directory from the path.
+h174_row 'AC-5 control' \
+  'if cd a; then cd b; elif cd c; then ls; else cd d; fi; while cd e; do cd f; done; until cd g; do ls; done; ! cd h; time cd i; rm main.ts' \
+  'denied on a/b/c/d/e/f/g/h/i/main.ts'
+
+# AM-1: the words the criterion's list was missing. Each of the first five moves
+# the directory from docs to src; the sixth is the same in the other direction.
+h174_row 'AC-5 (AM-1)' 'cd docs; eval cd ../src; touch new.ts' 'denied on src/new.ts'
+h174_row 'AC-5 (AM-1)' 'cd docs; command -p cd ../src; touch new.ts' 'denied on src/new.ts'
+h174_row 'AC-5 (AM-1)' 'cd docs; time -p cd ../src; touch new.ts' 'denied on src/new.ts'
+h174_row 'AC-5 (AM-1)' 'cd docs; builtin -- cd ../src; touch new.ts' 'denied on src/new.ts'
+h174_row 'AC-5 (AM-1)' 'cd docs; a[0]=1 cd ../src; touch new.ts' 'denied on src/new.ts'
+h174_row 'AC-5 (AM-1)' 'eval cd OUT; rm src/main.ts' allowed
+# The control: -v only looks the name up, so not every option word is passed over.
+h174_row 'AC-5 (AM-1) control' 'command -v cd docs; rm src/main.ts' 'denied on src/main.ts'
+
+describe "HARNESS-174 R-1: text that is not ASCII in front of a cd moves no cut"
+
+# awk gives the cuts in bytes; under a UTF-8 locale bash slices in characters
+# unless told otherwise. So the guard runs under one here, through a wrapper,
+# and this shell's own locale stays as it is. H174_LC is the first locale in
+# which bash counts e-acute, two bytes, as one character and warns of nothing.
+# With none, the rows below would pass whatever the guard does, so the premise
+# fails instead of the rows being skipped.
+H174_LC=""; _tried=""
+for _l in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
+  _n="$(LC_ALL="$_l" bash -c 'v=$'\''\303\251'\''; printf %s "${#v}"' 2>&1)"
+  [ "$_n" = 1 ] && { H174_LC="$_l"; break; }
+  _tried="$_tried $_l"
+done
+assert_eq "HARNESS-174 R-1 premise: this host has a UTF-8 locale in which bash counts characters" \
+  "found" "$([ -n "$H174_LC" ] && printf found || printf 'none of:%s' "$_tried")"
+printf 'LC_ALL=%q exec bash %q\n' "$H174_LC" "$H162_LIVE" > "$H174_D/utf8.sh"
+H174_E=$'\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251\303\251'
+H162_LIVE="$H174_D/utf8.sh" h174_row R-1 "echo \"$H174_E\"; cd docs; touch a.ts" allowed
+H162_LIVE="$H174_D/utf8.sh" h174_row R-1 "echo \"$H174_E\"; cd docs; touch a.ts; cd ../src; touch b.ts" 'denied on src/b.ts'
+
+describe "HARNESS-174 R-2: a command in several pieces is logged as a write with no target only when it is a write"
+
+# The guard marks each piece with a write of its own. Here no target is left to
+# judge, so the marks must not be what makes the command a write.
+h174_row R-2 'cd docs; echo trm; cd ..' allowed
+h174_ask 'cd docs; rm -rf; cd ..'
+assert_eq "HARNESS-174 R-2: cd docs; rm -rf; cd ..: allowed, and the log is the one no-candidate line" \
+  "exit 0
+stdout []
+stderr [], log [declined T-1 in RED: no-candidate write command: cd docs; rm -rf; cd ..
+]" "$(h162_said), log [$h_log]"
+
+describe "HARNESS-174 AC-6: the session id is read from the first 4096 characters of the input"
+
+set_phase "$H174_A" ""
+# h174_run <input file>   One run on that file, no story active, with a queue
+# directory of its own. h_left is every file it left there, by name; h_cpu the
+# CPU it used, user plus system, in milliseconds. The same shape every time:
+# one bash, a file on stdin, nothing else inside `time`.
+h174_run() {
+  local TIMEFORMAT='%U %S' t
+  rm -rf "${H174_D:?}/q"; mkdir -p "$H174_D/q"
+  t="$( { time HARNESS_RUN_QUEUE_DIR="$H174_D/q" CLAUDE_PROJECT_DIR="$H174_A" \
+      bash "$H162_LIVE" < "$1" > "$H174_D/run.out" 2> "$H174_D/run.err"; } 2>&1 )"
+  h_cpu="$(awk '{ printf "%d", ($1 + $2) * 1000 + 0.5 }' <<< "$t")"
+  h_left="$( find "$H174_D/q" -type f )"; h_left="${h_left//"$H174_D/q/"/}"
+}
+# h174_as <n>   n letters a.
+h174_as() { printf "%0${1}d" 0 | tr 0 a; }
+{ printf '%s' '{"session_id":"h174-big","cwd":"/x","tool_name":"Write","tool_input":{"file_path":"docs/a.md","content":"'
+  h174_as 524288; printf '"}}'; } > "$H174_D/W"
+sed 's/"tool_input"/"tool_inpux"/' "$H174_D/W" > "$H174_D/N"
+h174_run "$H174_D/N"; _ncpu=$h_cpu; _nleft=$h_left
+h174_run "$H174_D/W"; _wcpu=$h_cpu
+_said="at most 3 times"
+[ "$_ncpu" -le $((3 * _wcpu)) ] || _said="more than 3 times: $_ncpu ms without the key, $_wcpu ms with it"
+assert_eq "HARNESS-174 AC-6: 512 KB with no tool_input key costs at most 3 times the CPU of the same bytes with it" \
+  "at most 3 times" "$_said"
+assert_eq "HARNESS-174 AC-6: and each of the two runs leaves its stamp" \
+  "guard-alive/h174-big, guard-alive/h174-big" "$_nleft, $h_left"
+
+# h174_head <n> <id>   An input whose id's CLOSING quote is character n, a
+# field of letters a in front of it.
+h174_head() {
+  printf '{"pad":"%s","session_id":"%s","tool_name":"Write","tool_input":{"file_path":"docs/a.md","content":"x"}}' \
+    "$(h174_as $(($1 - 8 - 16 - ${#2} - 1)))" "$2"
+}
+printf '{"pad":"%s","session_id":"h174-late","tool_name":"Write","tool_input":{"file_path":"docs/a.md","content":"x"}}' \
+  "$(h174_as 4096)" > "$H174_D/late"
+h174_run "$H174_D/late"
+assert_eq "HARNESS-174 AC-6: an id after a field of 4096 characters leaves no stamp" "" "$h_left"
+h174_head 4097 h174-cut > "$H174_D/cut"
+h174_run "$H174_D/cut"
+assert_eq "HARNESS-174 AC-6: an id whose closing quote is character 4097 leaves no file of any name" "" "$h_left"
+h174_head 4096 h174-fits > "$H174_D/fits"
+h174_run "$H174_D/fits"
+assert_eq "HARNESS-174 AC-6 control: an id whose closing quote is character 4096 leaves its stamp" \
+  "guard-alive/h174-fits" "$h_left"
+
+# ---------------------------------------------------------------------------
+# HARNESS-182. The guard asked only whether paths.conf is there. An empty or
+# cut-short one lost its `test` rules, a test file was then `source`, and in
+# GREEN it could be written with nothing said. A damaged file is refused in
+# HARNESS-162's words, so its helpers judge every case here.
+#
+# Whole means at least one `test` rule and the rule `docs | **/*.md`, which the
+# shipped file has last. Every file below is made from the shipped one by what
+# its lines say, never by number, and only the fixtures' copies are written.
+# These cases hold with HARNESS_GUARD_NO_FASTPATH=1 too: guard-equiv runs them so.
+H182_A="$(make_fixture)"
+trap 'rm -rf "$FIX" $H031_FIXES $H035_FIXES "${H162_A:?}" "${H162_D:?}" "${H163_A:?}" "${H174_A:?}" "${H182_A:?}"' EXIT
+H182_D="$H162_D/h182"; H182_B="$H182_D/b-tree"; mkdir -p "$H182_D/f"
+printf '.claude/state/*\n' >> "$H182_A/.gitignore"
+git -C "$H182_A" add -A >/dev/null 2>&1
+git -C "$H182_A" -c user.email=t@t -c user.name=t commit -qm fixture >/dev/null 2>&1
+git -C "$H182_A" worktree add -q -b story/T-B "$H182_B" HEAD >/dev/null 2>&1
+mkdir -p "$H182_B/.claude/state"
+H182_LAST='docs | **/*.md'
+
+# h182_utf16 <file>   The file as UTF-16 with its byte order mark, which is what
+# `>` writes in Windows PowerShell 5.1: every character with a NUL after it.
+h182_utf16() {
+  printf "$(od -An -v -tu1 "$1" | awk 'BEGIN { printf "\\377\\376" }
+    { for (i = 1; i <= NF; i++) printf "\\%03o\\000", $i }')"
+}
+# The files, in $H182_D/f. A project that takes this suite may hold the rule
+# higher up in its own paths.conf; `shipped` is then that file with it moved last.
+(
+  cd "$H182_D/f" || exit 1
+  tr -d '\r' < "$H182_A/$H162_PC" > shipped
+  if [ "$(awk '!/^[ \t]*(#|$)/ { l = $0 } END { print l }' shipped)" != "$H182_LAST" ]; then
+    { grep -vxF "$H182_LAST" shipped; printf '%s\n' "$H182_LAST"; } > moved; mv moved shipped
+  fi
+  : > zero
+  head -c 300 shipped > first300
+  printf 'not a rules file\n# test | **/tests/**\n# %s\n' "$H182_LAST" > norule
+  awk '/^[ \t]*test[ \t]*\|/ { exit } { print }' shipped > beforetest
+  awk '{ print } /^[ \t]*test[ \t]*\|/ && ++n == 2 { exit }' shipped > aftersecond
+  awk '{ l[NR] = $0 } !/^[ \t]*(#|$)/ { n = NR }
+    END { for (i = 1; i < n; i++) print l[i]; printf "%s", l[n] }' shipped > ends
+  _t="$(cat ends)"; printf '%s' "${_t%?}" > insidelast
+  awk '!/^[ \t]*test[ \t]*\|/' shipped > notest
+  awk -v r="$H182_LAST" '$0 == r { print r "x"; next } { print }' shipped > longer
+  h182_utf16 shipped > utf16
+  crlf_copy shipped crlf
+  { cat shipped; printf 'config | foo.cfg\n'; } > appended
+  awk -v r="$H182_LAST" '$0 == r { print "docs|**/*.md"; next } { print }' shipped > spelled
+  awk -v r="$H182_LAST" '$0 == r { next } /^[ \t]*test[ \t]*\|/ && !d { print r; d = 1 } { print }' shipped > above
+)
+# h182_facts <name>   What that file holds, read by a parser of the test's own:
+# its `test` rules, where the catch-all stands, and what its bytes are like.
+h182_facts() {
+  local f="$H182_D/f/$1" all
+  all="$(grep -cE '^[ \t]*test[ \t]*\|' "$H182_D/f/shipped")"
+  printf '%s: %s' "$1" "$(LC_ALL=C awk -F'|' -v all="$all" '
+    { sub(/\r$/, "") } /^[ \t]*(#|$)/ || NF < 2 { next }
+    { k = $1; g = $2; gsub(/[ \t]/, "", k); gsub(/[ \t]/, "", g); if (k !~ /^[a-z]+$/) next; n++; last = 0 }
+    k == "test" { t++ } k == "docs" && g == "**/*.md" { d = 1; last = 1 }
+    END { if (!n) { print "no rule"; exit }
+      printf "%s test rules, catch-all %s", (t == all ? "all" : t + 0), (!d ? "gone" : last ? "last" : "not last") }' "$f")"
+  [ "$(tr -d '\000' < "$f" | wc -c)" -eq "$(wc -c < "$f")" ] || printf ', NULs'
+  [ "$(tr -d '\r' < "$f" | wc -c)" -eq "$(wc -c < "$f")" ] || printf ', CRs'
+  case "$1" in
+    zero|first300) printf ', %d bytes' "$(wc -c < "$f")" ;;
+    longer) printf ', last rule [%s]' "$(awk '!/^[ \t]*(#|$)/ { l = $0 } END { print l }' "$f")" ;;
+    ends|insidelast) printf ', ends in [%s]' "$(awk '{ l = $0 } END { print l }' "$f")"
+      [ -z "$(tail -c 1 "$f")" ] || printf ' and no newline' ;;
+  esac
+  printf '\n'
+}
+# h182_put <tree> <name>   That tree's paths.conf is that file.
+h182_put() { cp "$H182_D/f/$2" "$1/$H162_PC"; }
+H182_T="$(h162_write tests/a.test.ts)"
+H182_R="$(h162_bash 'echo x > tests/a.test.ts')"
+H182_S="$(h162_write src/a.ts)"
+
+describe "HARNESS-182 premise: the damaged files lack a rule the guard needs, and the whole ones do not"
+assert_eq "HARNESS-182 AC-1 premise: what each damaged file holds" "zero: no rule, 0 bytes
+first300: no rule, 300 bytes
+norule: no rule
+beforetest: 0 test rules, catch-all gone
+aftersecond: 2 test rules, catch-all gone
+insidelast: all test rules, catch-all gone, ends in [docs | **/*.m] and no newline
+notest: 0 test rules, catch-all last
+longer: all test rules, catch-all gone, last rule [docs | **/*.mdx]
+utf16: no rule, NULs" "$(for _n in zero first300 norule beforetest aftersecond insidelast notest longer utf16; do h182_facts "$_n"; done)"
+assert_eq "HARNESS-182 AC-2 premise: what each whole file holds" "shipped: all test rules, catch-all last
+crlf: all test rules, catch-all last, CRs
+ends: all test rules, catch-all last, ends in [docs | **/*.md] and no newline
+appended: all test rules, catch-all not last
+spelled: all test rules, catch-all last
+above: all test rules, catch-all not last" "$(for _n in shipped crlf ends appended spelled above; do h182_facts "$_n"; done)"
+
+describe "HARNESS-182 AC-1: with a story in GREEN and a damaged paths.conf, a write to a test is refused"
+
+h035_state "$H182_A" T-A GREEN
+while IFS='|' read -r _n _what; do
+  h182_put "$H182_A" "$_n"
+  h162_run "$H162_LIVE" "$H182_A" "$H182_T"
+  h162_refused "HARNESS-182 AC-1: $_what: a Write to tests/a.test.ts is refused, naming the file" "$H162_PC"
+  h162_run "$H162_LIVE" "$H182_A" "$H182_R"
+  h162_refused "HARNESS-182 AC-1: $_what: a Bash redirect to tests/a.test.ts is refused, naming the file" "$H162_PC"
+done <<'EOF_KINDS'
+zero|zero bytes
+first300|the first 300 bytes
+norule|text that holds no rule
+beforetest|cut just before the first test rule
+aftersecond|cut after the second test rule
+insidelast|cut inside the last rule
+notest|without its test rules
+longer|with a longer glob in the last rule, docs | **/*.mdx
+utf16|as UTF-16
+EOF_KINDS
+h182_put "$H182_A" zero
+h162_run "$H162_LIVE" "$H182_A" "$H182_S"
+h162_refused "HARNESS-182 AC-1: zero bytes: a Write to src/a.ts, legal in GREEN, is refused too" "$H162_PC"
+
+describe "HARNESS-182 AC-2 control: with a whole paths.conf the same writes are judged as before"
+
+while IFS='|' read -r _n _what; do
+  h182_put "$H182_A" "$_n"
+  h162_run "$H162_LIVE" "$H182_A" "$H182_T"
+  h162_denied "HARNESS-182 AC-2: $_what: a Write to tests/a.test.ts is denied by the story" T-A tests/a.test.ts
+  h162_run "$H162_LIVE" "$H182_A" "$H182_R"
+  h162_denied "HARNESS-182 AC-2: $_what: a Bash redirect to tests/a.test.ts is denied by the story" T-A tests/a.test.ts
+  h162_run "$H162_LIVE" "$H182_A" "$H182_S"
+  h162_silent "HARNESS-182 AC-2: $_what: a Write to src/a.ts goes ahead, saying nothing"
+done <<'EOF_KINDS'
+shipped|the shipped file
+crlf|the shipped file with CRLF endings
+ends|cut right after the last character of the last rule
+appended|with a rule appended below the last one
+spelled|with the last rule spelled without spaces
+above|with the last rule standing above the test rules
+EOF_KINDS
+
+describe "HARNESS-182 AC-3 control: a zero-byte paths.conf refuses nothing that was not a write it had to judge"
+
+# Every case with the fast path on, then off. The switch may be set already.
+_nofast="${HARNESS_GUARD_NO_FASTPATH-}"
+h182_put "$H182_A" zero
+for _v in "" 1; do
+  if [ -z "$_v" ]; then unset HARNESS_GUARD_NO_FASTPATH; _how="NO_FASTPATH unset"
+  else export HARNESS_GUARD_NO_FASTPATH=1; _how="NO_FASTPATH=1"; fi
+  h035_state "$H182_A" T-A ""; h035_state "$H182_B" T-B ""
+  h162_run "$H162_LIVE" "$H182_A" "$H182_T"
+  h162_silent "HARNESS-182 AC-3: $_how: no story active in any worktree: a Write to tests/a.test.ts goes ahead"
+  # Without a story in B the guard leaves before it looks at paths.conf at all.
+  h035_state "$H182_B" T-B GREEN
+  h162_run "$H162_LIVE" "$H182_A" "$H182_T"
+  h162_silent "HARNESS-182 AC-3: $_how: this tree idle, a story active in another worktree: the same Write goes ahead"
+  h035_state "$H182_B" T-B ""; h035_state "$H182_A" T-A GREEN
+  h162_run "$H162_LIVE" "$H182_A" "$(h162_bash 'git status')"
+  h162_silent "HARNESS-182 AC-3: $_how: a story in GREEN here: a Bash git status goes ahead"
+  h162_run "$H162_LIVE" "$H182_A" "$(h162_bash "git checkout -- $H162_PC")"
+  h162_silent "HARNESS-182 AC-3: $_how: a story in GREEN here: the git checkout that restores the file goes ahead"
+  # The command doctor and the README give: from HEAD, so a staged damaged copy is restored too.
+  h162_run "$H162_LIVE" "$H182_A" "$(h162_bash "git checkout HEAD -- $H162_PC")"
+  h162_silent "HARNESS-183 AC-5: $_how: a story in GREEN here: the git checkout from HEAD that restores the file goes ahead"
+  h162_run "$H162_LIVE" "$H182_A" "$(h162_write "$H182_D/outside.txt")"
+  h162_silent "HARNESS-182 AC-3: $_how: a story in GREEN here: a Write outside the repository goes ahead"
+done
+if [ -n "$_nofast" ]; then export HARNESS_GUARD_NO_FASTPATH="$_nofast"; else unset HARNESS_GUARD_NO_FASTPATH; fi
+
+describe "HARNESS-182 AC-4: a write into another worktree is judged by that worktree's paths.conf"
+
+# This tree is whole and in GREEN for the first two, so the guard does not leave
+# early on an idle tree, and B's story is all that differs between them.
+H182_BT="$(h162_write "$H182_B/tests/a.test.ts")"
+h182_put "$H182_A" shipped; h182_put "$H182_B" zero
+h035_state "$H182_B" T-B GREEN
+h162_run "$H162_LIVE" "$H182_A" "$H182_BT"
+h162_refused "HARNESS-182 AC-4: B in GREEN with a zero-byte paths.conf: a Write to B's test is refused, naming B's file" "$H182_B/$H162_PC"
+h035_state "$H182_B" T-B ""
+h162_run "$H162_LIVE" "$H182_A" "$H182_BT"
+h162_silent "HARNESS-182 AC-4 control: B idle with a zero-byte paths.conf: the same Write goes ahead"
+h182_put "$H182_A" zero; h182_put "$H182_B" shipped
+h035_state "$H182_A" T-A ""; h035_state "$H182_B" T-B GREEN
+h162_run "$H162_LIVE" "$H182_A" "$H182_BT"
+h162_denied "HARNESS-182 AC-4 control: B's file whole, this tree idle with a zero-byte one: B's story denies the Write" T-B tests/a.test.ts
 
 summary "phase-guard"
