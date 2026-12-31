@@ -38,10 +38,11 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 import pytest
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt, QTimer
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QColor,
     QDragEnterEvent,
+    QDragMoveEvent,
     QDropEvent,
     QFocusEvent,
     QGuiApplication,
@@ -57,6 +58,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidgetItem,
     QPlainTextEdit,
+    QPushButton,
     QWidget,
 )
 
@@ -1219,3 +1221,479 @@ def test_under_the_windows_11_style_focus_moves_nothing(  # type: ignore[no-unty
     sheet(_packaged())
     rig = _rig(qtbot, _line(SHORT, "edited", final_en=LONG), width=COLUMN_MAX)
     _assert_focus_moves_nothing(qtbot, rig)
+
+
+# =============================================================================
+# The return for diff review round 1: scrolling the list, the clipboard, drops,
+# and what was right with nothing holding it (story, `## Regressions`, R-1)
+# =============================================================================
+
+LOW = 220  # a column whose list is lower than a long row is tall
+
+
+def _caret_rects(editor: LineEditor) -> set[tuple[int, int, int, int]]:
+    """Every caret position's rectangle, in the editor's visible text area."""
+    cursor = QTextCursor(editor.document())
+    rects = set()
+    for position in range(len(editor.text()) + 1):
+        cursor.setPosition(position)
+        rects.add(editor.cursorRect(cursor).getRect())
+    return rects
+
+
+def _in_list(rig: _Rig, index: int, rect: QRect) -> QRect:
+    """`rect` of the row's text area, in the coordinates of the list's viewport."""
+    area = rig.editor(index).viewport()
+    return QRect(area.mapTo(rig.column.list.viewport(), rect.topLeft()), rect.size())
+
+
+def _assert_caret_in_view(rig: _Rig, index: int, when: str) -> None:
+    caret = _in_list(rig, index, rig.editor(index).cursorRect())
+    view = rig.column.list.viewport().rect()
+    assert view.contains(caret), (
+        f"{when}: the caret {caret.getRect()} is outside the list's view {view.getRect()}"
+    )
+
+
+def _assert_taller_than_the_list(rig: _Rig, index: int = 1) -> None:
+    row, view = rig.row(index).height(), rig.column.list.viewport().height()
+    assert row > view, f"precondition: the row is {row} px, in a list of {view}"
+
+
+def _six_rows(qtbot) -> _Rig:  # type: ignore[no-untyped-def]
+    """Six short rows in a column too low for them all, scrolled to the top."""
+    column, saves = _fill([_line(SHORT, index=i) for i in range(6)])
+    column.resize(COLUMN_WIDE, 240)
+    _show(qtbot, column)
+    assert column.list.verticalScrollBar().maximum() > 0, "precondition: the rows all fit"
+    assert column.list.verticalScrollBar().value() == 0
+    return _Rig(column, column, saves, [])
+
+
+def _last_whole_row(rig: _Rig) -> int:
+    """The last row that is wholly in view, which is not the last row."""
+    view = rig.column.list.viewport().rect()
+    whole = [i for i in range(rig.column.list.count()) if view.contains(rig.rect(i))]
+    assert whole and whole[-1] < rig.column.list.count() - 1, f"precondition: rows in view {whole}"
+    return whole[-1]
+
+
+def test_every_part_of_a_row_taller_than_the_list_can_be_scrolled_into_view(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """AC-1: the list is what scrolls, so its stops must reach all of the text."""
+    rig = _rig(qtbot, _line(LONG), width=COLUMN_NARROW, height=LOW)
+    _assert_visible(rig)
+    _assert_taller_than_the_list(rig)
+    carets = _caret_rects(rig.editor())
+    bar, view = rig.column.list.verticalScrollBar(), rig.column.list.viewport().rect()
+    stops = range(bar.minimum(), bar.maximum() + 1)
+
+    unseen = set(carets)
+    for stop in stops:
+        bar.setValue(stop)
+        unseen -= {r for r in unseen if view.contains(_in_list(rig, 1, QRect(*r)))}
+
+    assert not unseen, (
+        f"{len(unseen)} of {len(carets)} caret places are in the list's view at none of its"
+        f" {len(stops)} scroll positions"
+    )
+
+
+def test_no_wheel_notch_scrolls_past_more_than_the_list_shows(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """From the top to the end: a longer jump skips text the user never sees."""
+    rig = _rig(qtbot, _line(LONG), width=COLUMN_NARROW, height=LOW)
+    _assert_taller_than_the_list(rig)
+    view, bar = rig.column.list.viewport(), rig.column.list.verticalScrollBar()
+    assert (bar.value(), bar.maximum() > 0) == (0, True), "precondition: at the top of a range"
+    at = QPointF(view.mapTo(rig.window, view.rect().center()))
+    notch = 0
+    while bar.value() < bar.maximum():
+        notch, before = notch + 1, rig.rect(0).top()
+        QTest.wheelEvent(rig.window.windowHandle(), at, QPoint(0, -120))
+        _settle()
+        moved = before - rig.rect(0).top()
+        assert 0 < moved < view.height(), (
+            f"notch {notch} moved {moved} px of a {view.height()} px view"
+        )
+
+
+@pytest.mark.parametrize("way", ["typed", "pasted"])
+def test_the_list_follows_the_caret_as_the_row_grows_past_its_edge(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    way: str,
+) -> None:
+    rig = _six_rows(qtbot)
+    index = _last_whole_row(rig)
+    editor = rig.editor(index)
+    _focus(qtbot, editor)
+    _put_caret(editor, len(SHORT))
+    _assert_caret_in_view(rig, index, "control, before any text is added")
+    short = rig.row(index).height()
+    if way == "typed":
+        QTest.keyClicks(editor, LONG)
+    else:
+        QGuiApplication.clipboard().setText(LONG)
+        QTest.keyClick(editor, Key.Key_V, CTRL)
+    _settle()
+    assert editor.text() == SHORT + LONG, "fixture: the text did not go in"
+    assert rig.row(index).height() > short, "fixture: the row did not grow"
+
+    _assert_caret_in_view(rig, index, f"after the text was {way}")
+
+
+def test_the_list_follows_the_caret_through_a_row_taller_than_it(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """`Down` to the last visual line and `Up` to the first; and a caret that
+    stays in view does not scroll the list."""
+    rig = _rig(qtbot, _line(LONG), width=COLUMN_NARROW, height=LOW)
+    editor, bar = rig.editor(), rig.column.list.verticalScrollBar()
+    _assert_taller_than_the_list(rig)
+    rig.column.select(1)
+    _focus(qtbot, editor)
+    _put_caret(editor, 0)
+    _assert_caret_in_view(rig, 1, "control, on the first visual line")
+    last = _visual_lines(editor) - 1
+
+    for key, end in ((Key.Key_Down, last), (Key.Key_Up, 0)):
+        for press in range(1, last + 1):
+            origin, scrolled = _in_list(rig, 1, QRect(0, 0, 1, 1)).topLeft(), bar.value()
+            _key(editor, key)
+            _assert_caret_in_view(rig, 1, f"{key.name} pressed {press} times")
+            unscrolled = editor.cursorRect().translated(origin)
+            if rig.column.list.viewport().rect().contains(unscrolled):
+                assert bar.value() == scrolled, "the list scrolled for a caret already in view"
+        assert _caret_line(editor) == end, "fixture: the caret did not reach the end"
+    assert rig.column.list.currentRow() == 1
+
+
+@pytest.mark.parametrize("focused", [False, True], ids=["no-editor-focused", "another-focused"])
+def test_a_row_that_grows_without_the_focus_does_not_scroll_the_list(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    focused: bool,
+) -> None:
+    rig = _six_rows(qtbot)
+    index = _last_whole_row(rig)
+    _focus(qtbot, rig.editor(0) if focused else rig.column.list)
+    short = rig.row(index).height()
+    rig.row(index).set_line(_line(LONG, index=index))
+    _settle()
+    assert not rig.editor(index).hasFocus()
+    assert rig.row(index).height() > short, "fixture: the row did not grow"
+
+    assert rig.column.list.verticalScrollBar().value() == 0
+
+
+def test_a_list_scrolled_away_from_the_caret_stays_there_when_another_row_grows(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """The list follows the focused editor's own changes only. The row that
+    grows is the last, so nothing above the view moves."""
+    rig = _six_rows(qtbot)
+    editor, bar = rig.editor(0), rig.column.list.verticalScrollBar()
+    _focus(qtbot, editor)
+    _put_caret(editor, len(SHORT))
+    _assert_caret_in_view(rig, 0, "control, before scrolling away")
+    bar.setValue(bar.maximum())
+    _settle()
+    scrolled = bar.value()
+    caret = _in_list(rig, 0, editor.cursorRect())
+    assert not rig.column.list.viewport().rect().intersects(caret), "precondition: still in view"
+    short = rig.row(5).height()
+    rig.row(5).set_line(_line(LONG, index=5))
+    _settle()
+    assert editor.hasFocus(), "fixture: the focus moved"
+    assert rig.row(5).height() > short, "fixture: the row did not grow"
+
+    assert bar.value() == scrolled, "the list went back to a caret that did not move"
+
+
+# -- the clipboard and a drag out ----------------------------------------------------
+
+
+@pytest.mark.parametrize("way", ["Ctrl+C", "drag"])
+def test_copied_and_dragged_text_is_the_line_as_plain_text_character_for_character(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    way: str,
+) -> None:
+    """AC-5's exactness on the way out: U+00A0 stays U+00A0."""
+    rig = _rig(qtbot, _line(EXACT))
+    editor = rig.editor()
+    _focus(qtbot, editor)
+    editor.selectAll()
+    if way == "Ctrl+C":
+        _key(editor, Key.Key_C, CTRL)
+        data = QGuiApplication.clipboard().mimeData()
+    else:
+        data = editor.createMimeDataFromSelection()
+
+    assert data.text() == EXACT
+    assert data.formats() == ["text/plain"]
+
+
+def test_a_line_cut_and_pasted_back_is_not_an_edit(qtbot, base_sheet: None) -> None:  # type: ignore[no-untyped-def]
+    rig = _rig(qtbot, _line(EXACT))
+    editor = rig.editor()
+    _focus(qtbot, editor)
+    editor.selectAll()
+    _key(editor, Key.Key_X, CTRL)
+    assert editor.text() == "", "fixture: nothing was cut"
+    _key(editor, Key.Key_V, CTRL)
+    assert editor.text() == EXACT
+    _key(editor, Key.Key_Return)
+    editor.flush()
+
+    assert (rig.statuses, rig.saves[1].calls) == ([], [])
+
+
+# -- drops ---------------------------------------------------------------------------
+
+
+def _drag_and_drop(editor: LineEditor, mime: QMimeData) -> list[bool]:
+    """Whether the editor accepted the drag's enter, its move and its drop. All
+    three are sent whatever the answers, so each refusal is the editor's own."""
+    target = editor.viewport()
+    at, copy, left = target.rect().center(), Qt.DropAction.CopyAction, Qt.MouseButton.LeftButton
+    accepted = []
+    for event in (
+        QDragEnterEvent(at, copy, mime, left, NO),
+        QDragMoveEvent(at, copy, mime, left, NO),
+        QDropEvent(QPointF(at), copy, mime, left, NO),
+    ):
+        event.ignore()
+        QApplication.sendEvent(target, event)
+        accepted.append(event.isAccepted())
+    _settle()
+    return accepted
+
+
+def test_a_folder_dropped_on_the_editor_is_refused_and_not_typed_as_a_url(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _rig(qtbot, _line(SHORT))
+    editor = rig.editor()
+    folder = QMimeData()
+    folder.setUrls([QUrl.fromLocalFile("C:/x/chapter 01")])
+    assert not folder.hasFormat("text/plain"), "precondition: the data holds file URLs only"
+    accepted = _drag_and_drop(editor, folder)
+    editor.flush()
+    assert (editor.text(), accepted) == (SHORT, [False, False, False])
+    assert (rig.statuses, rig.saves[1].calls) == ([], [])
+
+    words = QMimeData()
+    words.setText("tea")
+    assert _drag_and_drop(editor, words) == [True, True, True], "control: text is not accepted"
+    assert sorted(editor.text()) == sorted(SHORT + "tea"), "control: text does not go in"
+
+
+# -- right today, and held here ------------------------------------------------------
+
+
+def test_a_paste_with_emoji_before_its_line_breaks_becomes_one_logical_line(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """A document counts an emoji as two positions and `str` as one."""
+    rig = _rig(qtbot, _line(SHORT))
+    editor = rig.editor()
+    _focus(qtbot, editor)
+    editor.clear()
+    QGuiApplication.clipboard().setText("\U0001f600\nx\r\n\U0001f600\u2028y")
+    _key(editor, Key.Key_V, CTRL)
+
+    assert editor.text() == "\U0001f600 x \U0001f600 y"
+    assert editor.document().blockCount() == 1
+
+
+@pytest.mark.parametrize(
+    ("key", "current"), [(Key.Key_Up, 0), (Key.Key_Down, 2)], ids=["Up", "Down"]
+)
+def test_up_and_down_from_the_middle_of_a_removed_line_move_the_row(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    key: Qt.Key,
+    current: int,
+) -> None:
+    """A read-only editor's caret takes no keys, so there is none to move."""
+    rig = _rig(qtbot, _line(LONG, "excluded"))
+    editor = rig.editor()
+    assert editor.isReadOnly()
+    rig.column.select(1)
+    _focus(qtbot, editor)
+    _put_caret(editor, _middle(editor))
+    assert 0 < _caret_line(editor) < _visual_lines(editor) - 1, "fixture: the caret's line"
+    _key(editor, key)
+
+    assert (rig.column.list.currentRow(), editor.text()) == (current, LONG)
+
+
+@pytest.mark.parametrize("key", [Key.Key_Up, Key.Key_Down], ids=["Up", "Down"])
+def test_shift_with_up_or_down_at_the_edge_of_a_line_selects_and_keeps_the_row(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    key: Qt.Key,
+) -> None:
+    """C-4: to the start of the line from its first visual line, and to its end
+    from the last."""
+    rig = _rig(qtbot, _line(LONG))
+    editor = rig.editor()
+    _assert_long(editor)
+    _assert_lines(editor, 3)
+    rig.column.select(1)
+    _focus(qtbot, editor)
+    line = 0 if key == Key.Key_Up else _visual_lines(editor) - 1
+    caret = _line_span(editor, line)[0] + 2
+    _put_caret(editor, caret)
+    assert _caret_line(editor) == line, "fixture: the caret's line"
+    _key(editor, key, SHIFT)
+
+    assert (rig.column.list.currentRow(), editor.text()) == (1, LONG)
+    selected = LONG[:caret] if key == Key.Key_Up else LONG[caret:]
+    assert editor.textCursor().selectedText() == selected
+
+
+@pytest.mark.parametrize("key", [Key.Key_Up, Key.Key_Down], ids=["Ctrl+Up", "Ctrl+Down"])
+@pytest.mark.parametrize("where", ["first", "middle", "last", "fits"])
+def test_ctrl_with_up_or_down_does_nothing_anywhere_in_a_line(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    key: Qt.Key,
+    where: str,
+) -> None:
+    """AC-7, C-4: as in the single-line field, neither the caret nor the current
+    row moves (measured on `main`), whichever visual line the caret is on."""
+    text = SHORT if where == "fits" else LONG
+    rig = _rig(qtbot, _line(text))
+    editor = rig.editor()
+    _assert_lines(editor, 1 if where == "fits" else 3)
+    rig.column.select(1)
+    _focus(qtbot, editor)
+    line = {"first": 0, "middle": 1, "last": _visual_lines(editor) - 1, "fits": 0}[where]
+    caret = _line_span(editor, line)[0] + 2
+    _put_caret(editor, caret)
+    assert _caret_line(editor) == line, "fixture: the caret's line"
+    _key(editor, key, CTRL)
+    editor.flush()
+
+    assert (rig.column.list.currentRow(), _caret(editor), editor.text()) == (1, caret, text)
+    assert (rig.statuses, rig.saves[1].calls) == ([], [])
+
+
+@pytest.mark.parametrize("key", [Key.Key_PageUp, Key.Key_PageDown], ids=["PageUp", "PageDown"])
+def test_page_up_and_page_down_do_not_move_the_caret(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    key: Qt.Key,
+) -> None:
+    """C-4: the keys are not the editor's. What the list does is not pinned."""
+    rig, editor, position = _editing(qtbot, _line(LONG))
+    _key(editor, key)
+    editor.flush()
+
+    assert (_caret(editor), editor.text()) == (position, LONG)
+    assert (rig.statuses, rig.saves[1].calls) == ([], [])
+
+
+def _beside(row: TranslationRow) -> dict[str, tuple[int, int, int]]:
+    """(top, width, height), in the row, of all that stands beside the editor:
+    the gutter, the badge and the buttons that show."""
+    parts: dict[str, QWidget] = {"gutter": row.gutter, "badge": row.badge}
+    parts |= {b.text(): b for b in row.findChildren(QPushButton) if b.isVisible()}
+    return {name: (w.y(), w.width(), w.height()) for name, w in parts.items()}
+
+
+def test_everything_beside_a_long_line_stays_at_the_top_as_beside_a_short_one(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """D-4."""
+    lines = [
+        _line(SHORT),
+        _line(SHORT, "edited", index=1, final_en=LONG),
+        _line(LONG, "edited", index=2, final_en=SHORT),
+    ]
+    column, saves = _fill(lines)
+    column.resize(COLUMN_MAX, 700)
+    _show(qtbot, column)
+    rig = _Rig(column, column, saves, [])
+    editor, short = rig.editor(1), rig.editor(2)
+    _assert_long(editor)
+    _assert_lines(editor, 3)
+    assert _visual_lines(short) == 1, "precondition: the other row's text fits"
+    assert set(_beside(rig.row(2))) == {"gutter", "badge", "Revert", "Remove"}, "fixture"
+
+    def assert_at_the_top() -> None:
+        beside = _beside(rig.row(1))
+        tops = {name: top for name, (top, _, _) in beside.items()}
+        assert tops == dict.fromkeys(beside, editor.y()), "not level with the editor's top"
+        cells = (rig.row(1).gutter.height(), rig.row(1).badge.height())
+        assert cells == (short.height(), short.height()), "a cell is not one line tall"
+        assert beside == _beside(rig.row(2)), "not as beside a short line"
+
+    assert_at_the_top()
+    before = _visual_lines(editor)
+    _focus(qtbot, editor)
+    _put_caret(editor, len(LONG))
+    QTest.keyClicks(editor, " Do hurry, or it will sail.")
+    _settle()
+    assert _visual_lines(editor) > before, "fixture: no visual line was added"
+    assert_at_the_top()
+
+
+def test_a_row_with_no_room_for_any_text_comes_to_rest(qtbot, base_sheet: None) -> None:  # type: ignore[no-untyped-def]
+    """C-5: a height taken from a text area of no width drops the list's scroll
+    bar, which makes room again, which brings the bar back, for ever."""
+    texts = (SHORT, LONG, SHORT)
+    column, saves = _fill([_line(text, "proposed", index=i) for i, text in enumerate(texts)])
+    column.resize(COLUMN_MIN, 700)
+    _show(qtbot, column)
+    rig = _Rig(column, column, saves, [])
+    editor = rig.editor()
+    for _ in range(3):
+        _settle()
+    changes: list[int] = []
+    for i in range(len(texts)):
+        rig.editor(i).heightChanged.connect(lambda i=i: changes.append(i))
+    narrowest = editor.viewport().width()
+    for _ in range(12):
+        QApplication.processEvents()
+        narrowest = min(narrowest, editor.viewport().width())
+
+    assert narrowest <= 2 * editor.document().documentMargin(), (
+        f"precondition: the text area has room, {narrowest} px"
+    )
+    assert changes == [], f"{len(changes)} changes of height in 12 event passes"
+    assert rig.row().height() == rig.rect().height()
+
+
+# -- the selection when focus leaves -------------------------------------------------
+
+
+def test_tab_out_of_a_line_drops_its_selection(qtbot, base_sheet: None) -> None:  # type: ignore[no-untyped-def]
+    """As a single-line field does: at most one row shows a selection."""
+    rig = _rig(qtbot, _line(LONG))
+    editor = rig.editor()
+    _focus(qtbot, editor)
+    editor.selectAll()
+    assert editor.textCursor().hasSelection(), "fixture: nothing is selected"
+    _key(editor, Key.Key_Tab)
+    assert not editor.hasFocus(), "fixture: the key did not leave the field"
+
+    assert not editor.textCursor().hasSelection(), "the selection outlived the focus"
+    assert (editor.text(), rig.statuses) == (LONG, [])
+
+
+def test_a_context_menu_opening_keeps_the_selection(qtbot, base_sheet: None) -> None:  # type: ignore[no-untyped-def]
+    """Its Copy and Cut are about that selection."""
+    rig = _rig(qtbot, _line(LONG))
+    editor = rig.editor()
+    _focus(qtbot, editor)
+    editor.selectAll()
+    popup = Qt.FocusReason.PopupFocusReason
+    for kind in (QEvent.Type.FocusOut, QEvent.Type.FocusIn):
+        QApplication.sendEvent(editor, QFocusEvent(kind, popup))
+        assert editor.textCursor().selectedText() == LONG, f"lost at {kind.name}"
