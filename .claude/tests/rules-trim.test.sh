@@ -2595,8 +2595,8 @@ d="$WORK/h154-adopted"; rm -rf "$d"; mkdir -p "$d"
 f0=$_fail; n0=$((_pass + _fail)); h154_cm adopted-fixture "$d"; h154_adopted="$((_pass + _fail - n0)) $((_fail - f0))"
 assert_eq "AC-7: h154_cm executes 8 assertions on the real tree, on a bootstrapped tree and on an adopted one (CLAUDE.md absent), failing none on the last two (real | bootstrapped n failed | adopted n failed)" \
   "8 | 8 0 | 8 0" "$h154_real | $h154_boot | $h154_adopted"
-assert_eq "AC-7, C-7: LEFT_SINCE_CLAUDE_MD is HARNESS-154, and this tree reads template by it" \
-  "HARNESS-154 template" "$LEFT_SINCE_CLAUDE_MD $(left_reading "$REPO_ROOT" "$LEFT_SINCE_CLAUDE_MD")"
+left_since_pin "AC-7, C-7: LEFT_SINCE_CLAUDE_MD is HARNESS-154, and this tree reads by it what its project.conf and story files say it should" \
+  "$REPO_ROOT" "$LEFT_SINCE_CLAUDE_MD" HARNESS-154
 
 d="$WORK/h154-boot-agent"; rm -rf "$d"; mkdir -p "$d/.claude/harness" "$d/.claude/agents"
 printf 'BOOTSTRAPPED=yes\n' > "$d/.claude/harness/project.conf"

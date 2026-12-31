@@ -153,7 +153,7 @@ gates 1288
 guard-equiv 453
 grep-count 88
 host-load 72
-lib 356
+lib 398
 mutate 330
 new-story 84
 phase 286
@@ -188,7 +188,7 @@ assert_eq "and each records the executed count measured on this tree" "" "$wrong
 # lands. See the note at the foot of floors.conf.
 assert_eq "profiles is floored at its 132 executed assertions, not its call-site count" \
   132 "$(floor_of profiles "$REAL")"
-assert_eq "lib is floored at its 356 executed assertions, not its call-site count" \
-  356 "$(floor_of lib "$REAL")"
+assert_eq "lib is floored at its 398 executed assertions, not its call-site count" \
+  398 "$(floor_of lib "$REAL")"
 
 summary "floors"

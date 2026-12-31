@@ -1302,4 +1302,118 @@ assert_eq "HARNESS-145 AC-4: left_drop given a reading that is none of the three
 assert_eq "HARNESS-145 AC-1: left_drop bootstrapped over an empty verdict prints nothing" \
   "" "$(printf '' | left_drop bootstrapped CLAUDE.md)"
 
+# ---------------------------------------------------------------------------
+describe "HARNESS-186 left_witness, left_since_pin: a constant pinned by a second reader"
+
+# Trees are h145_tree's; the ids asked for are HARNESS-900 unless a row says
+# otherwise. A function that is not there is named by the row that needs it, so
+# no row can pass by comparing nothing with nothing.
+h186_absent() { ! declare -F "$1" >/dev/null && printf '%s is not defined in _lib.sh' "$1"; }
+
+# h186_words <tree> <id>   `<witness> exit <status> | <reading>`. stdout and
+# stderr of the witness are read together, so a word on either shows.
+h186_words() {
+  h186_absent left_witness && return 0
+  left_witness "$1" "$2" 2>&1; printf ' exit %s | ' "$?"; left_reading "$1" "$2" 2>&1
+}
+# h186_pin <tree> <constant value> <pinned id>   `<executed> <failed>`, from a
+# subshell with its own counters, as h145_pin.
+h186_pin() {
+  h186_absent left_since_pin && return 0
+  ( _pass=0; _fail=0; left_since_pin t "$@" >/dev/null 2>&1; printf '%s %s' "$((_pass + _fail))" "$_fail" )
+}
+# h186_said <tree> <constant value> <pinned id>   what a pin prints, whole,
+# without the indent.
+h186_said() {
+  h186_absent left_since_pin && return 0
+  ( _pass=0; _fail=0; left_since_pin "the title" "$@" ) 2>&1 | sed -e 's/^ *//'
+}
+# h186_row <what> <tree> <id asked> <witness> <reading> <pin>   two assertions
+h186_row() {
+  assert_eq "HARNESS-186 $1: the witness, its exit status, and the reading" \
+    "$4 exit 0 | $5" "$(h186_words "$2" "$3")"
+  assert_eq "HARNESS-186 $1: the pin's assertions, executed and failed" \
+    "$6" "$(h186_pin "$2" "$3" "$3")"
+}
+
+h186_no=$'BOOTSTRAPPED=no\n'
+h186_row "AC-1: set up, no story file" \
+  "$(h145_tree w1 $'BOOTSTRAPPED=yes\n' no)" HARNESS-900 bootstrapped bootstrapped "1 0"
+h186_row "AC-1: set up, HARNESS-900 and HARNESS-950" \
+  "$(h145_tree w2 $'BOOTSTRAPPED=yes\n' yes HARNESS-950.md)" HARNESS-900 bootstrapped bootstrapped "1 0"
+h186_row "AC-3: not set up, HARNESS-900" \
+  "$(h145_tree w3 "$h186_no" yes)" HARNESS-900 template template "1 0"
+h186_gone="$(h145_tree w4 "$h186_no" no HARNESS-901.md)"
+h186_row "AC-4: not set up, HARNESS-900 gone and HARNESS-901 there" \
+  "$h186_gone" HARNESS-900 template adopted "1 1"
+h186_row "AC-2: not set up, only HARNESS-899" \
+  "$(h145_tree w5 "$h186_no" no HARNESS-899.md)" HARNESS-900 adopted adopted "1 0"
+h186_row "AC-2: not set up, no stories directory" \
+  "$(h145_tree w6 "$h186_no" no)" HARNESS-900 adopted adopted "1 0"
+h186_row "AC-2: not set up, only another prefix's CAL-950" \
+  "$(h145_tree w7 "$h186_no" no CAL-950.md)" HARNESS-900 adopted adopted "1 0"
+h186_t="$(h145_tree w8 "$h186_no" no HARNESS-950-draft.md)"
+: > "$h186_t/docs/backlog/stories/HARNESS-abc.md"
+h186_row "AC-2: not set up, only HARNESS-950-draft and HARNESS-abc" \
+  "$h186_t" HARNESS-900 adopted adopted "1 0"
+# 089 and 090 are not octal numbers, and 089 is below 090.
+h186_row "AC-2: not set up, only HARNESS-089, asked for HARNESS-090" \
+  "$(h145_tree w9 "$h186_no" no HARNESS-089.md)" HARNESS-090 adopted adopted "1 0"
+h186_row "AC-4: not set up, only HARNESS-099, asked for HARNESS-090" \
+  "$(h145_tree w10 "$h186_no" no HARNESS-099.md)" HARNESS-090 template adopted "1 1"
+# The highest number is not the last name in a listing, nor the greatest string.
+h186_t="$(h145_tree w11 "$h186_no" no HARNESS-1000.md)"
+: > "$h186_t/docs/backlog/stories/HARNESS-200.md"
+h186_row "AC-4: not set up, HARNESS-200 and HARNESS-1000, asked for HARNESS-900" \
+  "$h186_t" HARNESS-900 template adopted "1 1"
+
+# The constant is not the pinned id: one failure, both ids printed.
+h186_t="$h145/w3"
+assert_eq "HARNESS-186 AC-4: the constant says HARNESS-901, pinned HARNESS-900: the witness, its exit status, and the constant's reading" \
+  "template exit 0 | adopted" "$(h186_absent left_witness || { left_witness "$h186_t" HARNESS-900 2>&1; printf ' exit %s | ' "$?"; left_reading "$h186_t" HARNESS-901; })"
+assert_eq "HARNESS-186 AC-4: the constant says HARNESS-901, pinned HARNESS-900: the pin's assertions, executed and failed" \
+  "1 1" "$(h186_pin "$h186_t" HARNESS-901 HARNESS-900)"
+assert_eq "HARNESS-186 AC-4: and the pin prints its title, then both ids with their words" \
+  "FAIL the title
+expected: HARNESS-900 template
+actual:   HARNESS-901 adopted" "$(h186_said "$h186_t" HARNESS-901 HARNESS-900)"
+assert_eq "HARNESS-186 AC-4: HARNESS-900 gone and HARNESS-901 there: the pin prints its title, then template against adopted" \
+  "FAIL the title
+expected: HARNESS-900 template
+actual:   HARNESS-900 adopted" "$(h186_said "$h186_gone" HARNESS-900 HARNESS-900)"
+assert_eq "HARNESS-186 AC-4 control: on that tree a pin made with left_pin executes one assertion and passes, so it could not see the file go" \
+  "1 0" "$(h145_pin "$(h145_read "$h186_gone")" t template adopted)"
+
+# A malformed id has no witness, on any tree. The constant is the same id, so
+# only the missing word can fail the pin.
+for h186_case in "HARNESS- w1" "HARNESS-9x w6"; do
+  h186_id="${h186_case% *}"; h186_t="$h145/${h186_case#* }"
+  assert_eq "HARNESS-186 C-1: asked for the malformed id $h186_id the witness prints nothing" \
+    "" "$(h186_absent left_witness || left_witness "$h186_t" "$h186_id" 2>&1)"
+  assert_eq "HARNESS-186 C-1: a pin given the malformed id $h186_id executes one assertion and fails it" \
+    "1 1" "$(h186_pin "$h186_t" "$h186_id" "$h186_id")"
+done
+
+# C-1's independence: a left_reading that has gone wrong does not take the
+# witness with it.
+assert_eq "HARNESS-186 C-1: with left_reading answering adopted for every tree, the witness of a set-up tree is still bootstrapped" \
+  "bootstrapped" "$(h186_absent left_witness || { left_reading() { printf adopted; }; left_witness "$h145/w1" HARNESS-900 2>&1; })"
+
+# The ten project.conf spellings, on the trees HARNESS-145's rows built.
+while read -r h186_t h186_word h186_what; do
+  assert_eq "HARNESS-186 AC-5: $h186_what: the witness prints $h186_word and nothing else, exits 0, and the reading is the same word" \
+    "$h186_word exit 0 | $h186_word" "$(h186_words "$h145/$h186_t" HARNESS-900)"
+done <<'SPELLINGS'
+r1 bootstrapped BOOTSTRAPPED=yes and no story file
+r2 bootstrapped BOOTSTRAPPED=yes and the story file
+r3 template BOOTSTRAPPED=no and the story file
+r4 adopted BOOTSTRAPPED=no and only an earlier story file
+r5 bootstrapped yes padded with spaces
+r6 bootstrapped yes with a CRLF
+r7 template no on the first line and yes on the second
+r8 template YES in capitals
+r9 template yes only inside a comment
+r10 template no project.conf
+SPELLINGS
+
 summary "lib"
