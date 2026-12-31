@@ -150,6 +150,11 @@ These are typesetting decisions, and they belong with the font choice.
   generally.
 - **Centred horizontally and vertically** in the bubble's inscribed area, with
   `typeset.padding-ratio` (0.12 of the bubble's short axis) of clearance.
+  The centre is one point for the whole block: every line's middle is at its x
+  and the block's vertical middle is at its y. It is the middle of the bounding
+  box of the area left inside that clearance, unless the block fits only about
+  that area's centroid or is set strictly larger about it, and then it is the
+  centroid; in a symmetric bubble the two are the same point (MT-199).
 - **Line breaking**: break on spaces, and after a hyphen the text already
   holds. A word is broken with a drawn hyphen only as a last resort, under the
   rule in §7.1;
