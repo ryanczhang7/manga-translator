@@ -12,10 +12,16 @@ is the block as it was before (the *unbroken* block).
 MT-199 C-1 (`typeset-font.md` §7): a block is centred on the middle of the fitting
 area's bounding box (the *box centre*), or on the area's centroid (the *centre of
 area*) where that fits and the box centre does not, or sets the block larger.
+
+MT-200 C-1 (`typeset-font.md` §7): in a very tall, thin balloon a block more than
+`COLUMN_MAX_RATIO` times as tall as its widest line (a *column*) gives way to the
+largest block that is not one (the *compact block*), where that costs no more than a
+fifth of the size.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +42,9 @@ LINE_HEIGHT_RATIO: float = 1.08  # == TOKENS["typeset.line-height"]
 FIT_INSET_RATIO: float = 0.12  # == TOKENS["typeset.padding-ratio"]
 HYPHENATE_MIN_GAIN: float = 1.10  # == float(TOKENS["typeset.hyphenate-min-gain"]) ("1.1")
 HYPHENATE_MAX_CONSECUTIVE: int = 2  # == TOKENS["typeset.hyphenate-max-consecutive"]
+TALL_BALLOON_RATIO: float = 4.0  # == float(TOKENS["typeset.tall-balloon-ratio"])
+COLUMN_MAX_RATIO: float = 2.0  # == float(TOKENS["typeset.column-max-ratio"])
+COLUMN_MIN_SIZE_RATIO: float = 0.8  # == float(TOKENS["typeset.column-min-size-ratio"])
 
 #: W-4: a line that starts and ends at an inserted break holds at least this many
 #: characters (all letters, since both breaks are between letters).
@@ -46,6 +55,8 @@ _HYPHEN = "-"  # U+002D, the drawn hyphen (W-6)
 #: keeps the low end, so a width is never generous and is at most 0.01 px short
 #: (C-5 requires <= 0.01 px).
 HALF_WIDTH_TOLERANCE_PX: float = 0.005
+#: How closely the inscribed circle is found, in page px (MT-200 C-2).
+_INSCRIBED_TOLERANCE_PX = 0.25
 
 Point = tuple[float, float]
 Polygon = Sequence[Point]
@@ -108,6 +119,16 @@ def centres(area: ShapelyPolygon) -> tuple[Point, ...]:
     box_centre = _centre(area.bounds)
     area_centre = (area.centroid.x, area.centroid.y)
     return (box_centre,) if area_centre == box_centre else (box_centre, area_centre)
+
+
+def _is_very_tall(area: ShapelyPolygon) -> bool:
+    """The area is at least `TALL_BALLOON_RATIO` times as tall as its inscribed width
+    (MT-200 C-2). ``area`` is not empty."""
+    # The line runs from the inscribed circle's centre to the boundary: a radius.
+    circle = shapely.maximum_inscribed_circle(area, tolerance=_INSCRIBED_TOLERANCE_PX)
+    radius: float = circle.length
+    height: float = area.bounds[3] - area.bounds[1]
+    return height >= TALL_BALLOON_RATIO * 2 * radius
 
 
 def _top(cy: float, size_px: float, n: int) -> float:
@@ -383,6 +404,12 @@ def _inside(area: ShapelyPolygon, lines: Sequence[Line]) -> bool:
     return all(area.covers(shapely.box(*ink)) for ink in boxes)
 
 
+def _is_column(lines: Sequence[Line], max_ratio: float) -> bool:
+    """The lines are more than ``max_ratio`` times as tall as the widest is wide
+    (MT-200 C-2)."""
+    return sum(line.height for line in lines) > max_ratio * max(line.advance for line in lines)
+
+
 def _prepare(
     text: str, faces: Faces, size_px: float
 ) -> tuple[list[tuple[str, Style]], list[float]]:
@@ -399,6 +426,7 @@ def layout_at(
     word_breaks: bool = False,
     centre: Point | None = None,
     area: ShapelyPolygon | None = None,
+    max_ratio: float = math.inf,
 ) -> TypesetBlock | None:
     """The block at ``size_px`` with every glyph's ink inside the fitting area, or None.
 
@@ -407,7 +435,8 @@ def layout_at(
     (MT-202 C-1); ``None`` builds it here.
     With ``word_breaks`` a word may break at its `break_points` (MT-187 C-4); the
     candidates, one per line count, are tried in order of (inserted hyphens,
-    cost, line count).
+    cost, line count). One that is a column over ``max_ratio`` does not count as
+    fitting (MT-200 C-1); the default refuses none.
     """
     chars, advances = _prepare(text, faces, size_px)
     normalised = "".join(c for c, _ in chars)
@@ -428,7 +457,7 @@ def layout_at(
         n += 1
     for _, _, _, split in sorted(candidates, key=lambda c: (c[0], c[1], c[2])):
         lines = _place(chars, split, centre, faces, size_px)
-        if _inside(area, lines):
+        if not _is_column(lines, max_ratio) and _inside(area, lines):
             return TypesetBlock(lines, size_px, False, normalised)
     return None
 
@@ -448,15 +477,20 @@ def min_broken_size(unbroken_px: float) -> float | None:
 
 
 def _typeset_unbroken(
-    text: str, polygon: Polygon, faces: Faces, centre: Point | None, area: ShapelyPolygon
+    text: str,
+    polygon: Polygon,
+    faces: Faces,
+    centre: Point | None,
+    area: ShapelyPolygon,
+    max_ratio: float,
 ) -> TypesetBlock:
     """The block with no word broken: the largest size that fits, else overflow.
-    ``area`` is ``polygon``'s `fitting_area`."""
+    ``area`` is ``polygon``'s `fitting_area`; ``max_ratio`` is `layout_at`'s."""
     chars, advances = _prepare(text, faces, MIN_SIZE_PX)
     if not chars:
         return TypesetBlock((), MAX_SIZE_PX, False, "")
     for size in _sizes():
-        block = layout_at(text, polygon, faces, size, centre=centre, area=area)
+        block = layout_at(text, polygon, faces, size, centre=centre, area=area, max_ratio=max_ratio)
         if block is not None:
             return block
     bounds = ShapelyPolygon(polygon).bounds if area.is_empty else area.bounds
@@ -479,6 +513,7 @@ def _typeset_about(
     area: ShapelyPolygon,
     *,
     word_breaks: bool,
+    max_ratio: float,
 ) -> TypesetBlock:
     """The block about one centre: the largest size that fits, else overflow.
 
@@ -486,9 +521,9 @@ def _typeset_about(
     one only when the unbroken one overflows, or when it fits at
     `min_broken_size` of the unbroken size or larger; it is then the one at the
     largest size at which any fits. Both are laid out about ``centre``.
-    ``area`` is ``polygon``'s `fitting_area`.
+    ``area`` is ``polygon``'s `fitting_area`; ``max_ratio`` is `layout_at`'s, for both.
     """
-    unbroken = _typeset_unbroken(text, polygon, faces, centre, area)
+    unbroken = _typeset_unbroken(text, polygon, faces, centre, area, max_ratio)
     if not word_breaks or not unbroken.lines:
         return unbroken
     floor = MIN_SIZE_PX if unbroken.overflowed else min_broken_size(unbroken.size_px)
@@ -498,7 +533,16 @@ def _typeset_about(
     for size in _sizes():
         if size < floor:
             break
-        block = layout_at(text, polygon, faces, size, word_breaks=True, centre=centre, area=area)
+        block = layout_at(
+            text,
+            polygon,
+            faces,
+            size,
+            word_breaks=True,
+            centre=centre,
+            area=area,
+            max_ratio=max_ratio,
+        )
         if block is not None:
             return block
     return unbroken
@@ -516,9 +560,31 @@ def typeset(
 
     MT-202 C-1: the fitting area is built once here and handed to every layout. It is
     not kept for the next call: ``polygon`` is the caller's and may change in place.
+
+    MT-200 C-1: a column in a very tall, thin balloon gives way to the compact block,
+    found by the same search with a column not counting as fitting, if there is one at
+    `COLUMN_MIN_SIZE_RATIO` of the column's size or more.
     """
     area = fitting_area(polygon)
     about = (None,) if area.is_empty else centres(area)  # an empty area has no centroid
-    blocks = [_typeset_about(text, polygon, faces, c, area, word_breaks=word_breaks) for c in about]
-    # `max` keeps the first of equals, which is the box centre's block.
-    return max(blocks, key=lambda block: (not block.overflowed, block.size_px))
+
+    def largest(max_ratio: float) -> TypesetBlock:
+        blocks = [
+            _typeset_about(
+                text, polygon, faces, c, area, word_breaks=word_breaks, max_ratio=max_ratio
+            )
+            for c in about
+        ]
+        # `max` keeps the first of equals, which is the box centre's block.
+        return max(blocks, key=lambda block: (not block.overflowed, block.size_px))
+
+    block = largest(math.inf)
+    # An empty area sets no text that fits, so it stops here too.
+    if block.overflowed or not block.lines:
+        return block
+    if not _is_column(block.lines, COLUMN_MAX_RATIO) or not _is_very_tall(area):
+        return block
+    compact = largest(COLUMN_MAX_RATIO)  # overflowed: there is no compact block
+    if not compact.overflowed and compact.size_px >= COLUMN_MIN_SIZE_RATIO * block.size_px:
+        return compact
+    return block

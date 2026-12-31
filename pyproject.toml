@@ -74,8 +74,9 @@ dependencies = [
     # an inward `buffer` and tests line boxes with `covers`. Detector polygons are
     # raw `findContours` rings, not convex, so an exact offset and covered-by
     # without a geometry library would be a story of its own. 2.x for the
-    # vectorised GEOS API and immutable geometries.
-    "shapely>=2,<3",
+    # vectorised GEOS API and immutable geometries. 2.1 for
+    # `maximum_inscribed_circle` (MT-200), which 2.0.7 does not have.
+    "shapely>=2.1,<3",
 ]
 
 [project.scripts]

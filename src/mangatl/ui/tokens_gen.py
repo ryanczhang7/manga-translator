@@ -133,6 +133,9 @@ TYPESET_HYPHENATE_MIN_AFTER = 3
 TYPESET_HYPHENATE_MIN_GAIN = 1.1
 TYPESET_HYPHENATE_MAX_CONSECUTIVE = 2
 TYPESET_HYPHENATE_STRETCH_RUN = 3
+TYPESET_TALL_BALLOON_RATIO = 4.0
+TYPESET_COLUMN_MAX_RATIO = 2.0
+TYPESET_COLUMN_MIN_SIZE_RATIO = 0.8
 TYPESET_MAX_LINES = 0
 
 TOKENS: dict[str, str] = {
@@ -268,6 +271,9 @@ TOKENS: dict[str, str] = {
     "typeset.hyphenate-min-gain": "1.1",
     "typeset.hyphenate-max-consecutive": "2",
     "typeset.hyphenate-stretch-run": "3",
+    "typeset.tall-balloon-ratio": "4.0",
+    "typeset.column-max-ratio": "2.0",
+    "typeset.column-min-size-ratio": "0.8",
     "typeset.max-lines": "0",
 }
 
