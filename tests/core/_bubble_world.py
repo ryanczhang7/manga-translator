@@ -495,3 +495,35 @@ ROW_POLYGONS: tuple[Ring, ...] = (
 def long_balloon_page() -> BubblePage:
     """R-2's one long closed balloon."""
     return ellipses_page([LONG_CENTRE], LONG_A, LONG_B)
+
+
+# -- MT-199: a closed balloon with a side lobe -----------------------------------------
+#
+# MT-199 AC-7, C-5's `LOBE_DEEP` drawn on the 640 x 560 dark-texture page, moved by
+# (60, 100): a body 200 x 300 with a lobe 120 px wide and 100 px tall at its lower
+# left. Drawn as the pages above are: the interior is the union of two rectangles
+# at 255, the outline that union grown by `OUTLINE_PX` on every side, minus it, at
+# 0. The region is a 60 x 200 column in the body's middle, whose window (its bbox
+# grown by 200 px per side) holds the whole balloon strictly, so rule 5a accepts
+# the flood and the interior is the balloon. Half-open rects `(x0, y0, x1, y1)`.
+
+LOBED_BODY: world.Rect = (260, 100, 460, 400)
+LOBED_LOBE: world.Rect = (140, 300, 260, 400)
+#: The Japanese column, `bubble`, centred on the body: x 330..390, y 150..350.
+LOBED_POLYGON: Ring = ring(330, 150, 390, 350)
+#: Mask strokes strictly inside the column.
+LOBED_STROKES: tuple[world.Rect, ...] = ((340, 170, 346, 330), (374, 170, 380, 330))
+
+
+def lobed_balloon_page() -> BubblePage:
+    """AC-7's closed balloon with a side lobe; `interior` is the two rects' union."""
+    inner = np.zeros((PAGE_H, PAGE_W), dtype=bool)
+    outer = np.zeros((PAGE_H, PAGE_W), dtype=bool)
+    for x0, y0, x1, y1 in (LOBED_BODY, LOBED_LOBE):
+        inner[y0:y1, x0:x1] = True
+        outer[y0 - OUTLINE_PX : y1 + OUTLINE_PX, x0 - OUTLINE_PX : x1 + OUTLINE_PX] = True
+    outline = outer & ~inner
+    rgb = dark_texture()
+    rgb[inner] = 255
+    rgb[outline] = 0
+    return BubblePage(rgb, grey_of(rgb), inner, outline, np.zeros_like(inner))
