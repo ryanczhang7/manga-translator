@@ -1320,6 +1320,28 @@ def test_no_wheel_notch_scrolls_past_more_than_the_list_shows(  # type: ignore[n
         )
 
 
+def test_a_wheel_notch_over_a_first_row_taller_than_the_list_moves_less_than_a_view(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """Qt's own scroll step is the first row's height, so a long first line
+    would make every notch a whole view."""
+    column, saves = _fill([_line(LONG), _line(SHORT, index=1), _line(SHORT, index=2)])
+    column.resize(COLUMN_NARROW, LOW)
+    _show(qtbot, column)
+    rig = _Rig(column, column, saves, [])
+    _assert_taller_than_the_list(rig, 0)
+    view, bar = column.list.viewport(), column.list.verticalScrollBar()
+    assert bar.value() == 0, "precondition: at the top"
+    assert bar.maximum() > view.height(), "precondition: no room to scroll a whole view"
+    before = rig.rect(0).top()
+    at = QPointF(view.mapTo(column, view.rect().center()))
+    QTest.wheelEvent(column.windowHandle(), at, QPoint(0, -120))
+    _settle()
+
+    moved = before - rig.rect(0).top()
+    assert 0 < moved < view.height(), f"one notch moved {moved} px of a {view.height()} px view"
+
+
 @pytest.mark.parametrize("way", ["typed", "pasted"])
 def test_the_list_follows_the_caret_as_the_row_grows_past_its_edge(
     qtbot,  # type: ignore[no-untyped-def]
@@ -1343,6 +1365,29 @@ def test_the_list_follows_the_caret_as_the_row_grows_past_its_edge(
     assert rig.row(index).height() > short, "fixture: the row did not grow"
 
     _assert_caret_in_view(rig, index, f"after the text was {way}")
+
+
+def test_the_list_follows_the_caret_when_a_paste_brings_the_lists_scroll_bar(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """The bar narrows every row, so the long one above wraps again and pushes
+    the caret down once more after the first fit."""
+    column, saves = _fill([_line(LONG), _line(SHORT, index=1)])
+    column.resize(384, 300)
+    _show(qtbot, column)
+    rig = _Rig(column, column, saves, [])
+    editor, bar = rig.editor(1), column.list.verticalScrollBar()
+    assert bar.maximum() == 0, "precondition: the rows do not all fit"
+    above = rig.row(0).height()
+    _focus(qtbot, editor)
+    _put_caret(editor, len(SHORT))
+    QGuiApplication.clipboard().setText(LONG[:70])
+    _key(editor, Key.Key_V, CTRL)
+    assert editor.text() == SHORT + LONG[:70], "fixture: the text did not go in"
+    assert bar.maximum() > 0, "precondition: the paste brought no scroll bar"
+    assert rig.row(0).height() > above, "precondition: the row above did not wrap again"
+
+    _assert_caret_in_view(rig, 1, "after the paste")
 
 
 def test_the_list_follows_the_caret_through_a_row_taller_than_it(  # type: ignore[no-untyped-def]
@@ -1397,7 +1442,10 @@ def test_a_list_scrolled_away_from_the_caret_stays_there_when_another_row_grows(
     rig = _six_rows(qtbot)
     editor, bar = rig.editor(0), rig.column.list.verticalScrollBar()
     _focus(qtbot, editor)
-    _put_caret(editor, len(SHORT))
+    before = _caret(editor)
+    QTest.keyClicks(editor, "!")
+    _settle()
+    assert _caret(editor) == before + 1, "precondition: the caret moved, so the list followed it"
     _assert_caret_in_view(rig, 0, "control, before scrolling away")
     bar.setValue(bar.maximum())
     _settle()
@@ -1492,6 +1540,40 @@ def test_a_folder_dropped_on_the_editor_is_refused_and_not_typed_as_a_url(  # ty
     assert sorted(editor.text()) == sorted(SHORT + "tea"), "control: text does not go in"
 
 
+@pytest.mark.parametrize(
+    ("key", "modifiers"),
+    [
+        pytest.param(Key.Key_V, CTRL, id="Ctrl+V"),
+        pytest.param(Key.Key_Insert, SHIFT, id="Shift+Insert"),
+    ],
+)
+def test_a_folder_pasted_into_the_editor_is_refused_and_not_typed_as_a_url(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    key: Qt.Key,
+    modifiers: Qt.KeyboardModifier,
+) -> None:
+    """C-1: a paste does not ask what a drop asks, so it is refused by itself."""
+    rig = _rig(qtbot, _line(SHORT))
+    editor = rig.editor()
+    _focus(qtbot, editor)
+    folder = QMimeData()
+    folder.setUrls([QUrl.fromLocalFile("C:/x/chapter 01")])
+    QGuiApplication.clipboard().setMimeData(folder)
+    held = QGuiApplication.clipboard().mimeData()
+    assert held.hasUrls() and not held.hasFormat("text/plain"), (
+        f"precondition: the clipboard holds {held.formats()}, not file URLs only"
+    )
+    _key(editor, key, modifiers)
+    editor.flush()
+    assert editor.text() == SHORT
+    assert (rig.statuses, rig.saves[1].calls) == ([], [])
+
+    QGuiApplication.clipboard().setText("tea")
+    _key(editor, key, modifiers)
+    assert editor.text() == SHORT + "tea", "control: text does not go in"
+
+
 # -- right today, and held here ------------------------------------------------------
 
 
@@ -1557,16 +1639,26 @@ def test_shift_with_up_or_down_at_the_edge_of_a_line_selects_and_keeps_the_row(
     assert editor.textCursor().selectedText() == selected
 
 
-@pytest.mark.parametrize("key", [Key.Key_Up, Key.Key_Down], ids=["Ctrl+Up", "Ctrl+Down"])
+@pytest.mark.parametrize(
+    ("key", "modifiers"),
+    [
+        pytest.param(Key.Key_Up, CTRL, id="Ctrl+Up"),
+        pytest.param(Key.Key_Down, CTRL, id="Ctrl+Down"),
+        pytest.param(Key.Key_Up, CTRL | SHIFT, id="Ctrl+Shift+Up"),
+        pytest.param(Key.Key_Down, CTRL | SHIFT, id="Ctrl+Shift+Down"),
+    ],
+)
 @pytest.mark.parametrize("where", ["first", "middle", "last", "fits"])
 def test_ctrl_with_up_or_down_does_nothing_anywhere_in_a_line(
     qtbot,  # type: ignore[no-untyped-def]
     base_sheet: None,
     key: Qt.Key,
+    modifiers: Qt.KeyboardModifier,
     where: str,
 ) -> None:
     """AC-7, C-4: as in the single-line field, neither the caret nor the current
-    row moves (measured on `main`), whichever visual line the caret is on."""
+    row moves (measured on `main`), whichever visual line the caret is on, and
+    `Shift` as well selects nothing."""
     text = SHORT if where == "fits" else LONG
     rig = _rig(qtbot, _line(text))
     editor = rig.editor()
@@ -1577,10 +1669,11 @@ def test_ctrl_with_up_or_down_does_nothing_anywhere_in_a_line(
     caret = _line_span(editor, line)[0] + 2
     _put_caret(editor, caret)
     assert _caret_line(editor) == line, "fixture: the caret's line"
-    _key(editor, key, CTRL)
+    _key(editor, key, modifiers)
     editor.flush()
 
     assert (rig.column.list.currentRow(), _caret(editor), editor.text()) == (1, caret, text)
+    assert not editor.textCursor().hasSelection()
     assert (rig.statuses, rig.saves[1].calls) == ([], [])
 
 
@@ -1697,3 +1790,35 @@ def test_a_context_menu_opening_keeps_the_selection(qtbot, base_sheet: None) -> 
     for kind in (QEvent.Type.FocusOut, QEvent.Type.FocusIn):
         QApplication.sendEvent(editor, QFocusEvent(kind, popup))
         assert editor.textCursor().selectedText() == LONG, f"lost at {kind.name}"
+
+
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
+def test_the_window_losing_focus_and_getting_it_back_keeps_the_selection(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    dirty: bool,
+) -> None:
+    """As a single-line field does: look a word up in another window, come back
+    and type over it. An edit is still committed on the way out, once."""
+    rig = _rig(qtbot, _line(LONG))
+    editor = rig.editor()
+    _focus(qtbot, editor)
+    if dirty:
+        QTest.keyClicks(editor, "Z")
+    text = LONG + "Z" if dirty else LONG
+    assert editor.text() == text, "fixture: the text before the switch"
+    cursor = editor.textCursor()
+    cursor.setPosition(4)
+    cursor.setPosition(20, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    _settle()
+    assert editor.textCursor().selectedText() == text[4:20], "fixture: nothing is selected"
+    statuses = ["edited"] if dirty else []
+
+    window = Qt.FocusReason.ActiveWindowFocusReason
+    for kind in (QEvent.Type.FocusOut, QEvent.Type.FocusIn):
+        QApplication.sendEvent(editor, QFocusEvent(kind, window))
+        assert rig.statuses == statuses, f"at {kind.name}"
+        assert editor.textCursor().selectedText() == text[4:20], f"lost at {kind.name}"
+    editor.flush()
+    assert rig.saves[1].calls == ([(text, "edited")] if dirty else [])
