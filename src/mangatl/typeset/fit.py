@@ -8,6 +8,10 @@ MT-187 C-4 (`typeset-font.md` §7.1): a word may break, with a drawn hyphen, at
 the points `wordbreak.break_points` lists, and only where that sets the block at
 least `HYPHENATE_MIN_GAIN` times larger or ends an overflow. `word_breaks=False`
 is the block as it was before (the *unbroken* block).
+
+MT-199 C-1 (`typeset-font.md` §7): a block is centred on the middle of the fitting
+area's bounding box (the *box centre*), or on the area's centroid (the *centre of
+area*) where that fits and the box centre does not, or sets the block larger.
 """
 
 from __future__ import annotations
@@ -43,7 +47,8 @@ _HYPHEN = "-"  # U+002D, the drawn hyphen (W-6)
 #: (C-5 requires <= 0.01 px).
 HALF_WIDTH_TOLERANCE_PX: float = 0.005
 
-Polygon = Sequence[tuple[float, float]]
+Point = tuple[float, float]
+Polygon = Sequence[Point]
 Style = tuple[bool, bool]  # (italic, bold)
 NO_BREAK_SPACE = chr(0x00A0)  # kept, placed, and never a break (C-5)
 
@@ -92,18 +97,29 @@ def fitting_area(polygon: Polygon) -> ShapelyPolygon:
     return inner
 
 
-def _centre(bounds: tuple[float, float, float, float]) -> tuple[float, float]:
+def _centre(bounds: tuple[float, float, float, float]) -> Point:
     x0, y0, x1, y1 = bounds
     return (x0 + x1) / 2, (y0 + y1) / 2
+
+
+def centres(area: ShapelyPolygon) -> tuple[Point, ...]:
+    """The centres to try, in order: the box centre, then the centre of area unless
+    it is the same point (compared exactly). ``area`` is not empty (MT-199 C-2)."""
+    box_centre = _centre(area.bounds)
+    area_centre = (area.centroid.x, area.centroid.y)
+    return (box_centre,) if area_centre == box_centre else (box_centre, area_centre)
 
 
 def _top(cy: float, size_px: float, n: int) -> float:
     return cy - n * size_px * LINE_HEIGHT_RATIO / 2
 
 
-def line_widths(area: ShapelyPolygon, size_px: float, n: int) -> list[float]:
-    """Per line box, the widest rectangle centred on cx that the area covers."""
-    cx, cy = _centre(area.bounds)
+def line_widths(
+    area: ShapelyPolygon, size_px: float, n: int, *, centre: Point | None = None
+) -> list[float]:
+    """Per line box, the widest rectangle centred on ``centre``'s x that the area
+    covers, the ``n`` boxes being centred on its y. ``None`` is the box centre."""
+    cx, cy = centre or _centre(area.bounds)
     a = size_px * LINE_HEIGHT_RATIO
     top = _top(cy, size_px, n)
     reach = max(cx - area.bounds[0], area.bounds[2] - cx)
@@ -325,7 +341,7 @@ def break_lines(
 def _place(
     chars: Sequence[tuple[str, Style]],
     split: _Split,
-    centre: tuple[float, float],
+    centre: Point,
     faces: Faces,
     size_px: float,
 ) -> tuple[Line, ...]:
@@ -375,10 +391,17 @@ def _prepare(
 
 
 def layout_at(
-    text: str, polygon: Polygon, faces: Faces, size_px: float, *, word_breaks: bool = False
+    text: str,
+    polygon: Polygon,
+    faces: Faces,
+    size_px: float,
+    *,
+    word_breaks: bool = False,
+    centre: Point | None = None,
 ) -> TypesetBlock | None:
     """The block at ``size_px`` with every glyph's ink inside the fitting area, or None.
 
+    The block is laid out about ``centre``; ``None`` is the box centre.
     With ``word_breaks`` a word may break at its `break_points` (MT-187 C-4); the
     candidates, one per line count, are tried in order of (inserted hyphens,
     cost, line count).
@@ -389,13 +412,14 @@ def layout_at(
     if area.is_empty:
         return None
     hyphens = _hyphen_advances(chars, faces, size_px) if word_breaks else {}
-    centre = _centre(area.bounds)
+    centre = centre or _centre(area.bounds)
     height = area.bounds[3] - area.bounds[1]
     pieces = len(_opportunities(normalised)) + len(hyphens) + 1
     candidates: list[tuple[int, float, int, _Split]] = []
     n = 1
     while n <= pieces and n * size_px * LINE_HEIGHT_RATIO <= height:
-        split = _best_split(chars, advances, line_widths(area, size_px, n), inserted=hyphens)
+        widths = line_widths(area, size_px, n, centre=centre)
+        split = _best_split(chars, advances, widths, inserted=hyphens)
         if split is not None:
             candidates.append((split.hyphens, split.cost, n, split))
         n += 1
@@ -420,13 +444,15 @@ def min_broken_size(unbroken_px: float) -> float | None:
     return None
 
 
-def _typeset_unbroken(text: str, polygon: Polygon, faces: Faces) -> TypesetBlock:
+def _typeset_unbroken(
+    text: str, polygon: Polygon, faces: Faces, centre: Point | None
+) -> TypesetBlock:
     """The block with no word broken: the largest size that fits, else overflow."""
     chars, advances = _prepare(text, faces, MIN_SIZE_PX)
     if not chars:
         return TypesetBlock((), MAX_SIZE_PX, False, "")
     for size in _sizes():
-        block = layout_at(text, polygon, faces, size)
+        block = layout_at(text, polygon, faces, size, centre=centre)
         if block is not None:
             return block
     area = fitting_area(polygon)
@@ -438,22 +464,21 @@ def _typeset_unbroken(text: str, polygon: Polygon, faces: Faces) -> TypesetBlock
         # Never given word breaks: the overflow block breaks no word (W-8).
         split = _best_split(chars, advances, [width] * n, allow_wide_words=True)
         n += 1
-    lines = _place(chars, split, _centre(bounds), faces, MIN_SIZE_PX)
+    lines = _place(chars, split, centre or _centre(bounds), faces, MIN_SIZE_PX)
     return TypesetBlock(lines, MIN_SIZE_PX, True, "".join(c for c, _ in chars))
 
 
-def typeset(
-    text: str, polygon: Polygon, faces: Faces, *, word_breaks: bool = HYPHENATE
+def _typeset_about(
+    text: str, polygon: Polygon, faces: Faces, centre: Point | None, *, word_breaks: bool
 ) -> TypesetBlock:
-    """The largest size on the grid at which ``text`` fits; else overflow at the minimum.
+    """The block about one centre: the largest size that fits, else overflow.
 
-    ``word_breaks=False`` is the unbroken block. With ``word_breaks`` (the
-    default, `wordbreak.HYPHENATE`), W-1: a block with a broken word replaces
-    the unbroken one only when the unbroken one overflows, or when it fits at
+    With ``word_breaks``, W-1: a block with a broken word replaces the unbroken
+    one only when the unbroken one overflows, or when it fits at
     `min_broken_size` of the unbroken size or larger; it is then the one at the
-    largest size at which any fits.
+    largest size at which any fits. Both are laid out about ``centre``.
     """
-    unbroken = _typeset_unbroken(text, polygon, faces)
+    unbroken = _typeset_unbroken(text, polygon, faces, centre)
     if not word_breaks or not unbroken.lines:
         return unbroken
     floor = MIN_SIZE_PX if unbroken.overflowed else min_broken_size(unbroken.size_px)
@@ -463,7 +488,24 @@ def typeset(
     for size in _sizes():
         if size < floor:
             break
-        block = layout_at(text, polygon, faces, size, word_breaks=True)
+        block = layout_at(text, polygon, faces, size, word_breaks=True, centre=centre)
         if block is not None:
             return block
     return unbroken
+
+
+def typeset(
+    text: str, polygon: Polygon, faces: Faces, *, word_breaks: bool = HYPHENATE
+) -> TypesetBlock:
+    """The largest size on the grid at which ``text`` fits; else overflow at the minimum.
+
+    MT-199 C-1: the text is typeset about each of the fitting area's `centres`. A
+    block that fits beats one that overflows, then the larger size wins, and a tie
+    goes to the box centre. ``word_breaks=False`` is the unbroken block; the default
+    is `wordbreak.HYPHENATE` (`_typeset_about` has the rule).
+    """
+    area = fitting_area(polygon)
+    about = (None,) if area.is_empty else centres(area)  # an empty area has no centroid
+    blocks = [_typeset_about(text, polygon, faces, c, word_breaks=word_breaks) for c in about]
+    # `max` keeps the first of equals, which is the box centre's block.
+    return max(blocks, key=lambda block: (not block.overflowed, block.size_px))
