@@ -192,6 +192,12 @@ building:
   it does not jar. Subjective, and deliberately not a gate — but it is the thing
   S1 is a proxy for, and if S1 is met while S4 is not, S1 is measuring the wrong
   thing.
+
+  *Recorded 2026-12-30.* The user read a whole lettered chapter (held-out
+  pages), judging by reading and not against the Japanese: the
+  translations were fine and no line read wrong. What jarred was
+  lettering size in some balloons (EPIC-06, "The user's chapter review,
+  recorded 2026-12-30"; MT-199).
 - **S5 — Cost: a benchmark chapter run costs under $2**, as reported by the app
   and confirmed against the provider's billing at least once.
 

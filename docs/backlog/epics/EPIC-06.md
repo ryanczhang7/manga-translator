@@ -2,7 +2,7 @@
 id: EPIC-06
 title: Cleaning and typesetting — the pages come out looking like a release
 status: todo
-stories: [MT-019, MT-065, MT-020, MT-021, MT-066, MT-027, MT-123, MT-173]
+stories: [MT-019, MT-065, MT-020, MT-021, MT-066, MT-027, MT-123, MT-173, MT-199]
 ---
 
 ## Goal
@@ -47,6 +47,23 @@ anywhere on the page.
   configured font is missing, unparseable, or short of the glyphs and styles
   comic lettering needs. Last in the epic because it records its fallback on
   MT-021's `BakeReport`.
+
+- **MT-199** (fix; filed 2026-12-30) — a block is centred on the middle of
+  its fitting area's box or on the area's centre of area, whichever sets
+  it larger, so English in a lopsided balloon (a second lobe, a tail, an
+  L-shaped space) is no longer set small or overflowed. Measured on the
+  development pages only: 89 of 252 blocks larger, 25 by a tenth or more,
+  none smaller. The inset is not in it (MT-199 `## Notes`, Q-2).
+
+## The user's chapter review, recorded 2026-12-30
+
+The user read a whole lettered chapter, on held-out pages, and judged it
+**by reading the English, not against the Japanese**. The translations
+were judged fine: no line read wrong. Their main complaint is size: "The
+text still seems a little small compared to bubbles", and of single
+balloons "small and egregious". No number is taken from those pages.
+MT-199 is filed from it, derived on the development pages; the inset
+(MT-187 Q-3, "File it", 2026-12-08) is still unfiled.
 
 ## Deliberately not in this epic
 

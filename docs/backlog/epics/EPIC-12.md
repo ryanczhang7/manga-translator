@@ -159,6 +159,16 @@ Page numbers are of `D:\bench\all-jp`, all outside the held-out pages 3-58
 (Q-5). The user's wording answers Q-1 as "both, eventually"; it settles
 nothing else above.
 
+## A known gap: narration with no balloon and no region (2026-12-30)
+
+Recorded from the user's reading of a lettered chapter. Narration drawn
+straight on the art, with no balloon round it and no region found by the
+detector, stays in Japanese: v1 has nothing to erase or letter there. It
+is **not covered by this epic's plan either**, which is about signs and
+sound effects (Q-1) and labels beside the art (Q-2). It is neither: it
+is prose to translate and set. Whoever un-parks this epic decides whether
+it belongs here or in its own; nothing is decided now.
+
 ## Done when (v2)
 
 Decided at un-parking, from the answers above. At minimum: the user can read,
