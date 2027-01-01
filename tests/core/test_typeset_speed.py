@@ -7,9 +7,9 @@ build that reached the fitting area by a route this test does not see, which
 scores 0. Before MT-202 the counts were 91, 51, 61, 60 and 2 (C-4).
 
 **Read out, not derived.** The sizes, line counts, centre and widths are MT-199's
-baselines as the story states them. The shapes and texts are those of
-`test_typeset_centre.py` and, for `THIN`, `test_typeset_fit.py`, copied here as each
-typeset test file does.
+baselines, moved by MT-201 (its C-6). The shapes and texts are those of
+`test_typeset_centre.py` and, for `COLLINEAR`, `test_typeset_inset.py`, copied here as
+each typeset test file does.
 
 **What passes before the change.** AC-2 and AC-3: nothing is remembered between
 calls today. They are the guard on how the area comes to be built once: a cache that
@@ -39,8 +39,8 @@ RECT: list[Point] = [(0, 0), (500, 0), (500, 300), (0, 300), (0, 0)]
 #: 200 px and 500 px wide about one centre, (650, 150), which no other shape here has.
 NARROW: list[Point] = [(550, 0), (750, 0), (750, 300), (550, 300), (550, 0)]
 WIDE: list[Point] = [(400, 0), (900, 0), (900, 300), (400, 300), (400, 0)]
-#: A diagonal band so thin that its fitting area is empty.
-THIN: list[Point] = [(0, 0), (4, 0), (100, 96), (100, 100), (96, 100), (0, 4), (0, 0)]
+#: A ring with no area, so that its fitting area is empty.
+COLLINEAR: list[Point] = [(0, 0), (100, 0), (200, 0), (0, 0)]
 
 BRIDGE = "Nobody told me the bridge was closed."
 FERRY = "The ferry leaves at nine, so we still have time for one more cup of tea."
@@ -85,7 +85,7 @@ def _set_as(block: TypesetBlock) -> tuple[bool, float, int]:
         pytest.param(LOBE_DEEP, BRIDGE, id="fits-only-about-the-second-centre"),
         pytest.param(LOBE_SHALLOW, BRIDGE, id="two-centres-and-a-broken-word"),
         pytest.param(LOBE_DEEP, FERRY_X4, id="overflows-about-both-centres"),
-        pytest.param(THIN, BRIDGE, id="empty-fitting-area"),
+        pytest.param(COLLINEAR, BRIDGE, id="empty-fitting-area"),
         pytest.param(RECT, BRIDGE, id="fits-at-the-first-size"),
     ],
 )
@@ -115,7 +115,7 @@ def test_a_balloon_is_set_the_same_before_and_after_another_balloon(faces: Faces
     first = typeset(BRIDGE, LOBE_DEEP, faces)
     between = typeset(BRIDGE, RECT, faces)
     again = typeset(BRIDGE, LOBE_DEEP, faces)
-    assert _set_as(first) == (False, 26.0, 6)
+    assert _set_as(first) == (False, 33.0, 6)
     assert _set_as(between) == (False, 42.0, 2)
     assert again == first  # every glyph: character, face, size, position, ink
 
@@ -123,7 +123,7 @@ def test_a_balloon_is_set_the_same_before_and_after_another_balloon(faces: Faces
 @pytest.mark.parametrize(
     ("before", "set_as", "after"),
     [
-        pytest.param(LOBE_DEEP, (False, 26.0, 6), RECT, id="another-shape"),
+        pytest.param(LOBE_DEEP, (False, 33.0, 6), RECT, id="another-shape"),
         # One centre and one number of points, so that widths remembered by size, line
         # count and centre are wrong too, not only a remembered area.
         pytest.param(NARROW, (False, 38.0, 6), WIDE, id="same-centre-wider"),
@@ -145,10 +145,10 @@ def test_a_polygon_changed_in_place_is_typeset_as_what_it_now_is(
 
 
 def test_layout_at_called_directly_builds_its_own_fitting_area(faces: Faces) -> None:
-    centre = (294.275453794417, 155.9851886564853)
-    block = layout_at(BRIDGE, LOBE_SHALLOW, faces, 34.0, centre=centre)
+    centre = (293.35292075740267, 156.54503605993548)
+    block = layout_at(BRIDGE, LOBE_SHALLOW, faces, 36.0, centre=centre)
     assert block is not None
-    assert _set_as(block) == (False, 34.0, 6)
+    assert _set_as(block) == (False, 36.0, 6)
     assert layout_at(BRIDGE, LOBE_SHALLOW, faces, 35.0) is None
 
 

@@ -17,8 +17,8 @@ are the story's `## Contract` (C-2 to C-9). Three halves:
 collected while `wordbreak` and `_hyph_en_us` do not exist: each test fails on
 its own, and a missing module cannot stop the whole unit run at collection.
 
-**Fitting areas are computed here**, from the literal 0.12
-(`_typeset_oracle.PINNED_INSET_RATIO`), never by calling `fit.fitting_area`; the
+**Fitting areas are the oracle's** (`_typeset_oracle.fitting_area`, from its own
+literal 0.12 of the inscribed width, MT-201), never `fit.fitting_area`'s; the
 expected advances and ink boxes are read from the font with fontTools
 (`_typeset_oracle`). The 1.10 of W-1 is written out here too.
 
@@ -63,8 +63,7 @@ from types import ModuleType
 
 import _typeset_oracle as oracle
 import pytest
-from shapely.geometry import MultiPolygon, box
-from shapely.geometry import Polygon as ShapelyPolygon
+from shapely.geometry import box
 
 from mangatl.typeset import fit
 from mangatl.typeset.fit import PlacedGlyph, TypesetBlock, layout_at, typeset
@@ -104,16 +103,6 @@ def ellipse(w: float, h: float) -> list[tuple[float, float]]:
         (400 + w / 2 * math.cos(2 * math.pi * k / 96), 400 + h / 2 * math.sin(2 * math.pi * k / 96))
         for k in range(96)
     ]
-
-
-def expected_area(polygon: Sequence[tuple[float, float]]) -> ShapelyPolygon:
-    """The fitting area from the pinned 0.12 - independent of `fit.fitting_area`."""
-    shape = ShapelyPolygon(polygon)
-    x0, y0, x1, y1 = shape.bounds
-    inner = shape.buffer(-oracle.PINNED_INSET_RATIO * min(x1 - x0, y1 - y0))
-    if isinstance(inner, MultiPolygon):
-        inner = max(inner.geoms, key=lambda g: g.area)
-    return inner
 
 
 def line_texts(block: TypesetBlock) -> list[str]:
@@ -625,7 +614,7 @@ def test_an_inserted_hyphen_is_a_hyphen_glyph_in_the_face_of_the_letter_before_i
     faces: Faces, text: str, face: str
 ) -> None:
     polygon = ellipse(150, 300)
-    area = expected_area(polygon)
+    area = oracle.fitting_area(polygon)
     block = typeset(text, polygon, faces)
 
     (hyphen,) = inserted(block)
@@ -788,13 +777,13 @@ def test_a_no_break_space_ends_a_word_so_each_word_breaks_at_its_own_point(
 
 
 def test_a_balloon_with_an_empty_fitting_area_overflows_unbroken(faces: Faces) -> None:
-    thin = [(0, 0), (4, 0), (100, 96), (100, 100), (96, 100), (0, 4), (0, 0)]
-    assert expected_area(thin).is_empty  # fixture check
-    assert layout_at("Unexpected...", thin, faces, fit.MIN_SIZE_PX, word_breaks=True) is None
+    flat = [(0, 0), (100, 0), (200, 0), (0, 0)]  # a ring with no area (MT-201 C-5)
+    assert oracle.fitting_area(flat).is_empty  # fixture check
+    assert layout_at("Unexpected...", flat, faces, fit.MIN_SIZE_PX, word_breaks=True) is None
 
-    block = typeset("Unexpected...", thin, faces, word_breaks=True)
+    block = typeset("Unexpected...", flat, faces, word_breaks=True)
 
-    assert block == unbroken("Unexpected...", thin, faces)
+    assert block == unbroken("Unexpected...", flat, faces)
     assert block.overflowed and inserted(block) == []
 
 

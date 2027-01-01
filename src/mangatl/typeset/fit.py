@@ -55,7 +55,7 @@ _HYPHEN = "-"  # U+002D, the drawn hyphen (W-6)
 #: keeps the low end, so a width is never generous and is at most 0.01 px short
 #: (C-5 requires <= 0.01 px).
 HALF_WIDTH_TOLERANCE_PX: float = 0.005
-#: How closely the inscribed circle is found, in page px (MT-200 C-2).
+#: How closely the inscribed circle is found, in page px (MT-200 C-2, MT-201 C-2).
 _INSCRIBED_TOLERANCE_PX = 0.25
 
 Point = tuple[float, float]
@@ -97,11 +97,24 @@ class TypesetBlock:
 # --- geometry ----------------------------------------------------------------------
 
 
-def fitting_area(polygon: Polygon) -> ShapelyPolygon:
-    """The polygon buffered inward by 0.12 x its bbox's short side; may be empty."""
-    shape = ShapelyPolygon(polygon)
+def _inscribed_width(shape: ShapelyPolygon) -> float:
+    """The diameter of the largest circle inside ``shape`` (MT-201 C-2); 0.0 for a shape
+    whose box has no width or no height, which is not asked for its circle: numpy warns
+    on a ring of one repeated point."""
     x0, y0, x1, y1 = shape.bounds
-    inner = shape.buffer(-FIT_INSET_RATIO * min(x1 - x0, y1 - y0))
+    if x0 == x1 or y0 == y1:
+        return 0.0
+    # The line runs from the circle's centre to the boundary: a radius.
+    circle = shapely.maximum_inscribed_circle(shape, tolerance=_INSCRIBED_TOLERANCE_PX)
+    radius: float = circle.length
+    return 2 * radius
+
+
+def fitting_area(polygon: Polygon) -> ShapelyPolygon:
+    """The polygon buffered inward by 0.12 x its inscribed width, its largest part if
+    that splits it (MT-201 C-1); empty for a ring with no area."""
+    shape = ShapelyPolygon(polygon)
+    inner = shape.buffer(-FIT_INSET_RATIO * _inscribed_width(shape))
     if isinstance(inner, MultiPolygon):
         inner = max(inner.geoms, key=lambda g: g.area)
     shapely.prepare(inner)
@@ -124,11 +137,8 @@ def centres(area: ShapelyPolygon) -> tuple[Point, ...]:
 def _is_very_tall(area: ShapelyPolygon) -> bool:
     """The area is at least `TALL_BALLOON_RATIO` times as tall as its inscribed width
     (MT-200 C-2). ``area`` is not empty."""
-    # The line runs from the inscribed circle's centre to the boundary: a radius.
-    circle = shapely.maximum_inscribed_circle(area, tolerance=_INSCRIBED_TOLERANCE_PX)
-    radius: float = circle.length
     height: float = area.bounds[3] - area.bounds[1]
-    return height >= TALL_BALLOON_RATIO * 2 * radius
+    return height >= TALL_BALLOON_RATIO * _inscribed_width(area)
 
 
 def _top(cy: float, size_px: float, n: int) -> float:

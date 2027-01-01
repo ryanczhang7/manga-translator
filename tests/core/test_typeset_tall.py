@@ -7,11 +7,12 @@ ratio is over 2.0. In a balloon of slenderness 4.0 or more a column gives way to
 column's size (the story's C-1).
 
 **Read out, not derived.** Sizes, line breaks and centres are the story's C-6,
-written here as literals. **The oracle** is this file's own, as in
+written here as literals. The margin is 0.12 of the inscribed width
+(MT-201), and `TALL_LOBE`'s literals are MT-201's C-6. **The oracle** is the tests' own, as in
 `test_typeset_centre.py`: `_expected_block` lays pinned line texts out about a pinned
 point from the font's own tables, so "today's block, glyph for glyph" compares
 against a block no function of `typeset/fit.py` produced; and the fitting area comes
-from `_typeset_oracle.PINNED_INSET_RATIO`, never from `fitting_area`.
+from `_typeset_oracle.fitting_area`, never from `fit`'s.
 
 **What passes before the change.** The criteria that say a block does NOT change
 (AC-2's first half, AC-3, AC-4, AC-5), because today nothing changes any block, and
@@ -28,8 +29,8 @@ from typing import Any
 import _typeset_oracle as oracle
 import pytest
 import shapely
-from shapely.geometry import MultiPolygon, box
 from shapely.geometry import Polygon as ShapelyPolygon
+from shapely.geometry import box
 
 from mangatl.typeset import fit
 from mangatl.typeset.fit import Line, PlacedGlyph, TypesetBlock, typeset
@@ -92,7 +93,7 @@ UP_COLUMN = ["So", "we", "go", "up", "to", "it", "as", "he", "is", "on", "it."]
 TALL_CENTRE = (120.0, 500.0)
 SLIT_CENTRE = (35.0, 500.0)
 #: `TALL_LOBE`'s centre of area; its box centre is (180, 500).
-LOBE_CENTRE = (235.949, 513.406)
+LOBE_CENTRE = (233.597, 518.750)
 LOBE_BOX_CENTRE = (180.0, 500.0)
 
 #: C-3: the comparison's tolerance for a centre, in px.
@@ -111,16 +112,6 @@ def faces() -> Faces:
 
 
 # --- the test's own geometry and layout -----------------------------------------------
-
-
-def _expected_area(polygon: Sequence[Point]) -> ShapelyPolygon:
-    """The fitting area from the pinned 0.12, independent of `fitting_area`."""
-    shape = ShapelyPolygon(polygon)
-    x0, y0, x1, y1 = shape.bounds
-    inner = shape.buffer(-oracle.PINNED_INSET_RATIO * min(x1 - x0, y1 - y0))
-    if isinstance(inner, MultiPolygon):
-        inner = max(inner.geoms, key=lambda g: g.area)
-    return inner
 
 
 def _expected_block(
@@ -327,10 +318,11 @@ def test_a_text_that_overflows_a_very_tall_balloon_is_the_overflow_block_it_was(
 def test_a_lopsided_tall_balloons_compact_block_is_centred_on_the_centre_of_area(
     faces: Faces,
 ) -> None:
-    block = typeset(BRIDGE, TALL_LOBE, faces)
-    assert _set_as(block) == (False, 38.0, BRIDGE_COMPACT)  # no `[-]`: no drawn hyphen
+    # MT-201 AC-4. Without the exception this is a 42 px column of 12 lines.
+    block = typeset(FERRY, TALL_LOBE, faces)
+    assert _set_as(block) == (False, 34.0, FERRY_COMPACT)
     x, y = LOBE_CENTRE
-    assert _middles(block) == pytest.approx([x] * 6, abs=CENTRE_TOLERANCE_PX)
+    assert _middles(block) == pytest.approx([x] * 8, abs=CENTRE_TOLERANCE_PX)
     assert _vertical_middle(block) == pytest.approx(y, abs=CENTRE_TOLERANCE_PX)
 
 
@@ -338,7 +330,7 @@ def test_a_lopsided_tall_balloons_compact_block_is_centred_on_the_centre_of_area
 
 COMPACT = [
     pytest.param(FERRY, TALL, 37.0, id="tall"),
-    pytest.param(BRIDGE, TALL_LOBE, 38.0, id="tall-with-a-lobe"),
+    pytest.param(FERRY, TALL_LOBE, 34.0, id="tall-with-a-lobe"),
 ]
 
 
@@ -348,7 +340,7 @@ def test_every_glyph_of_the_compact_block_is_inside_the_twelve_percent_inset(
 ) -> None:
     block = typeset(text, polygon, faces)
     assert (block.overflowed, block.size_px) == (False, size_px), "not the compact block"
-    assert _outside(block, _expected_area(polygon)) == []
+    assert _outside(block, oracle.fitting_area(polygon)) == []
 
 
 @pytest.mark.parametrize(("text", "polygon", "size_px"), COMPACT)
@@ -367,8 +359,8 @@ def test_control_the_twelve_line_column_is_over_three_times_as_tall_as_its_wides
 
 def test_control_the_compact_block_about_the_box_centre_leaves_the_fitting_area() -> None:
     # The containment check rejects the right block put about the wrong centre.
-    block = _expected_block(BRIDGE_COMPACT, 38.0, LOBE_BOX_CENTRE)
-    assert len(_outside(block, _expected_area(TALL_LOBE))) >= 5
+    block = _expected_block(FERRY_COMPACT, 34.0, LOBE_BOX_CENTRE)
+    assert len(_outside(block, oracle.fitting_area(TALL_LOBE))) >= 5
 
 
 # --- AC-8: the three numbers are design tokens --------------------------------------------

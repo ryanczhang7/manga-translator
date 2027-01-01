@@ -21,6 +21,10 @@ import itertools
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import shapely
+from shapely.geometry import MultiPolygon
+from shapely.geometry import Polygon as ShapelyPolygon
+
 #: Where C-2 puts the four faces and C-7 puts `OFL.txt`. Spelled out from the
 #: repository root rather than read from `mangatl.typeset.font.FONT_DIR`, so a
 #: test comparing the two is a comparison and not a tautology.
@@ -43,7 +47,35 @@ FILENAMES: dict[str, str] = {
 #: grows, and only an area computed from this literal notices.
 PINNED_INSET_RATIO = 0.12
 
+#: How closely the inscribed circle is found, in page px (MT-201 C-2); written out
+#: here and NOT read from `fit`.
+PINNED_INSCRIBED_TOLERANCE_PX = 0.25
+
 Adv = Callable[[int, int], float]
+
+
+# --- the fitting area, from the literals above ------------------------------------
+
+
+def inscribed_width(polygon: Sequence[tuple[float, float]]) -> float:
+    """The diameter of the widest circle inside `polygon` (MT-201 C-2); 0.0 for a ring
+    whose box has no width or no height."""
+    shape = ShapelyPolygon(polygon)
+    x0, y0, x1, y1 = shape.bounds
+    if x0 == x1 or y0 == y1:
+        return 0.0
+    # The line runs from the circle's centre to the nearest boundary point: a radius.
+    circle = shapely.maximum_inscribed_circle(shape, tolerance=PINNED_INSCRIBED_TOLERANCE_PX)
+    return 2 * circle.length
+
+
+def fitting_area(polygon: Sequence[tuple[float, float]]) -> ShapelyPolygon:
+    """`polygon` buffered inward by 0.12 of its inscribed width, the largest part of
+    several (MT-201 C-1); independent of `fit.fitting_area`."""
+    inner = ShapelyPolygon(polygon).buffer(-PINNED_INSET_RATIO * inscribed_width(polygon))
+    if isinstance(inner, MultiPolygon):
+        inner = max(inner.geoms, key=lambda g: g.area)
+    return inner
 
 
 # --- fontTools, read directly ---------------------------------------------------

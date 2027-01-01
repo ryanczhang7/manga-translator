@@ -1,10 +1,11 @@
 """MT-020 AC-1, AC-2, AC-3, AC-5 (file level), AC-6, and the C-5 numbers.
 
-**Expected fitting areas are computed in this file**, from the literal `0.12`
-(`_typeset_oracle.PINNED_INSET_RATIO`), never by calling `fitting_area` (C-9).
+**Expected fitting areas are computed by the oracle** (`_typeset_oracle.fitting_area`),
+from its own literal `0.12` of the inscribed width (MT-201), never by calling the
+module's `fitting_area` (C-9).
 A rectangle `W x H` gives the rectangle inset by `0.12 * min(W, H)` on every
-side, written out by hand below; other shapes use shapely's `buffer` on the
-input with that literal. Containment is asserted with **no epsilon**.
+side, written out by hand below; other shapes use the oracle. Containment
+is asserted with **no epsilon**.
 
 The shapes:
 
@@ -12,10 +13,10 @@ The shapes:
   and its centre is (250, 150).
 - `SMALL` 60 x 40 at the origin. d = 4.8: [4.8, 55.2] x [4.8, 35.2], centre
   (30, 20), bbox width 50.4. Nothing of `LONG` fits in it at 14 px.
-- `THIN`  a band about 5.7 px across along the diagonal of a 100 x 100 box.
-  d = 12 exceeds its half-width, so the fitting area is EMPTY.
+- `COLLINEAR` a ring with no area, 200 px long: the fitting area is EMPTY.
 - `DUMBBELL` a 100 x 100 square joined by a 10 px neck to a 60 x 60 square.
-  d = 12 removes the neck, so the buffer is a MultiPolygon of two parts.
+  d = 11.98 (its inscribed width is found as 99.80) removes the neck, so the buffer
+  is a MultiPolygon of two parts.
 - `ELLIPSE` a 64-gon, semi-axes 160 and 110, centred on (200, 150).
 """
 
@@ -25,7 +26,6 @@ import dataclasses
 import importlib
 import math
 import shutil
-from collections.abc import Sequence
 from pathlib import Path
 
 import _typeset_oracle as oracle
@@ -64,9 +64,9 @@ SMALL = _rect(0, 0, 60, 40)
 SMALL_CENTRE = (30.0, 20.0)
 SMALL_AREA_WIDTH = 50.4  # 60 - 2 * 0.12 * 40
 
-THIN = [(0, 0), (4, 0), (100, 96), (100, 100), (96, 100), (0, 4), (0, 0)]
-THIN_CENTRE = (50.0, 50.0)  # input bbox centre: the area has none (C-6, amended)
-THIN_WIDTH = 100.0  # input bbox width: the overflow layout's W when the area is empty
+COLLINEAR = [(0, 0), (100, 0), (200, 0), (0, 0)]
+COLLINEAR_CENTRE = (100.0, 0.0)  # input bbox centre: the area has none (C-6, amended)
+COLLINEAR_WIDTH = 200.0  # input bbox width: the overflow layout's W when the area is empty
 
 DUMBBELL = [
     (0, 0), (100, 0), (100, 45), (140, 45), (140, 20), (200, 20),
@@ -92,16 +92,6 @@ ELLIPSE_TEXT = "Are you serious? You walked all the way here in the rain just to
 @pytest.fixture(scope="module")
 def faces() -> Faces:
     return load_faces()
-
-
-def _expected_area(polygon: Sequence[tuple[float, float]]) -> ShapelyPolygon:
-    """The fitting area, from the pinned 0.12 - independent of `fitting_area`."""
-    shape = ShapelyPolygon(polygon)
-    x0, y0, x1, y1 = shape.bounds
-    inner = shape.buffer(-oracle.PINNED_INSET_RATIO * min(x1 - x0, y1 - y0))
-    if isinstance(inner, MultiPolygon):
-        inner = max(inner.geoms, key=lambda g: g.area)
-    return inner
 
 
 def _centre(area: ShapelyPolygon) -> tuple[float, float]:
@@ -213,13 +203,14 @@ def test_fitting_area_of_a_split_buffer_is_its_largest_part() -> None:
     assert isinstance(raw, MultiPolygon)  # fixture check: the neck really goes
     area = fitting_area(DUMBBELL)
     assert area.geom_type == "Polygon"
-    assert area.symmetric_difference(_expected_area(DUMBBELL)).area < 1e-6
-    assert area.bounds[0] == pytest.approx(12.0) and area.bounds[2] < 100.0
+    expected = oracle.fitting_area(DUMBBELL)
+    assert area.symmetric_difference(expected).area < 1e-6
+    assert area.bounds[0] == pytest.approx(expected.bounds[0]) and area.bounds[2] < 100.0
 
 
-def test_fitting_area_of_a_polygon_thinner_than_the_inset_is_empty() -> None:
-    assert _expected_area(THIN).is_empty  # fixture check
-    assert fitting_area(THIN).is_empty
+def test_fitting_area_of_a_ring_with_no_area_is_empty() -> None:
+    assert oracle.fitting_area(COLLINEAR).is_empty  # fixture check
+    assert fitting_area(COLLINEAR).is_empty
 
 
 def test_line_widths_in_a_rectangle_are_its_inner_width_or_zero_outside_it() -> None:
@@ -232,7 +223,7 @@ def test_line_widths_in_a_rectangle_are_its_inner_width_or_zero_outside_it() -> 
 
 
 def test_line_widths_in_an_ellipse_follow_its_outline_narrow_wide_narrow() -> None:
-    expected_area = _expected_area(ELLIPSE)
+    expected_area = oracle.fitting_area(ELLIPSE)
     cx, cy = _centre(expected_area)
     size, n = 30.0, 3
     a = size * 1.08
@@ -288,7 +279,7 @@ def test_a_short_line_in_a_roomy_bubble_sits_at_the_maximum_size(faces: Faces) -
 def test_in_an_ellipse_every_glyph_is_inside_and_each_line_fits_its_own_width(
     faces: Faces,
 ) -> None:
-    expected_area = _expected_area(ELLIPSE)
+    expected_area = oracle.fitting_area(ELLIPSE)
     block = typeset(ELLIPSE_TEXT, ELLIPSE, faces)
     assert not block.overflowed
     assert len(block.lines) >= 3
@@ -352,7 +343,7 @@ def test_each_line_is_centred_horizontally_and_the_block_vertically(
     faces: Faces, which: str
 ) -> None:
     polygon, text = (RECT, LONG) if which == "rect" else (ELLIPSE, ELLIPSE_TEXT)
-    cx, cy = _centre(_expected_area(polygon))
+    cx, cy = _centre(oracle.fitting_area(polygon))
     block = typeset(text, polygon, faces)
     assert len(block.lines) >= 2
     for line in block.lines:
@@ -439,19 +430,20 @@ def test_a_bubble_with_an_empty_fitting_area_overflows_centred_on_the_outline(
     faces: Faces,
 ) -> None:
     text = "Look out behind you!"
-    block = typeset(text, THIN, faces)
+    assert oracle.fitting_area(COLLINEAR).is_empty  # fixture check
+    block = typeset(text, COLLINEAR, faces)
     assert block.overflowed is True
     assert block.size_px == MIN_SIZE_PX
     assert block.text == "Look out behind you!"
     assert oracle.join_lines(_line_texts(block)) == block.text
-    assert layout_at(text, THIN, faces, MIN_SIZE_PX) is None
-    assert layout_at(text, THIN, faces, MAX_SIZE_PX) is None
+    assert layout_at(text, COLLINEAR, faces, MIN_SIZE_PX) is None
+    assert layout_at(text, COLLINEAR, faces, MAX_SIZE_PX) is None
 
     def adv(s: int, e: int) -> float:
         return oracle.advance_px(text[s:e], "regular", 14.0)
 
-    assert len(block.lines) == oracle.min_lines_allowing_wide_words(text, THIN_WIDTH, adv)
-    cx, cy = THIN_CENTRE
+    assert len(block.lines) == oracle.min_lines_allowing_wide_words(text, COLLINEAR_WIDTH, adv)
+    cx, cy = COLLINEAR_CENTRE
     for line in block.lines:
         assert line.left + line.advance / 2 == pytest.approx(cx, abs=1e-6)
     a = 14.0 * 1.08

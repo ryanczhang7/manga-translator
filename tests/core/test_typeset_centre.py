@@ -5,8 +5,9 @@ area* is the area's centroid. C-1: the larger of the two blocks is used, one tha
 fits beats one that overflows, and a tie goes to the box centre.
 
 **Read out, not derived.** Sizes, line breaks and centres are the story's C-6,
-written here as literals. **The oracle** is this file's own: the fitting area from
-`_typeset_oracle.PINNED_INSET_RATIO`, never `fitting_area`; and `_expected_block`,
+written here as literals. The margin is 0.12 of the inscribed width
+(MT-201), and the literals are MT-201's C-6. **The oracle** is the tests' own: the
+fitting area from `_typeset_oracle.fitting_area`, never `fit`'s; and `_expected_block`,
 which lays pinned line texts out about a pinned point from the font's own tables
 (`_typeset_oracle.advance_px`, `ink_px`, `hhea`) and the pinned line height. So
 "equal to today's block, glyph for glyph" compares against a block no function of
@@ -27,8 +28,8 @@ from math import cos, pi, sin
 
 import _typeset_oracle as oracle
 import pytest
-from shapely.geometry import MultiPolygon, box
 from shapely.geometry import Polygon as ShapelyPolygon
+from shapely.geometry import box
 
 from mangatl.typeset import fit
 from mangatl.typeset.fit import Line, PlacedGlyph, TypesetBlock, typeset
@@ -63,12 +64,13 @@ HI = "Hi!"
 
 #: (shape, box centre, centre of area).
 CENTRES: dict[str, tuple[list[Point], Point, Point]] = {
-    "lobe-deep": (LOBE_DEEP, (240.0, 150.0), (286.692, 160.901)),
-    "lobe-shallow": (LOBE_SHALLOW, (275.0, 150.0), (294.275, 155.985)),
-    "half-disc": (HALF_DISC, (174.995, 150.0), (165.844, 150.0)),
+    "lobe-deep": (LOBE_DEEP, (240.0, 150.0), (280.775, 164.161)),
+    "lobe-shallow": (LOBE_SHALLOW, (275.0, 150.0), (293.353, 156.545)),
+    "half-disc": (HALF_DISC, (174.995, 150.0), (165.843, 150.0)),
 }
 
 BRIDGE_IN_THE_BODY = ["Nobody", "told", "me the", "bridge", "was", "closed."]
+BRIDGE_IN_THE_DEEP_LOBE = ["No-", "body", "told", "me the", "bridge", "was closed."]
 FERRY_ABOUT_THE_BOX = [
     "The", "ferry", "leaves at", "nine, so we", "still have", "time for", "one more", "cup of",
     "tea.",
@@ -94,23 +96,13 @@ def faces() -> Faces:
 # --- the test's own geometry and layout -----------------------------------------------
 
 
-def _expected_area(polygon: Sequence[Point]) -> ShapelyPolygon:
-    """The fitting area from the pinned 0.12, independent of `fitting_area`."""
-    shape = ShapelyPolygon(polygon)
-    x0, y0, x1, y1 = shape.bounds
-    inner = shape.buffer(-oracle.PINNED_INSET_RATIO * min(x1 - x0, y1 - y0))
-    if isinstance(inner, MultiPolygon):
-        inner = max(inner.geoms, key=lambda g: g.area)
-    return inner
-
-
 def _box_centre(polygon: Sequence[Point]) -> Point:
-    x0, y0, x1, y1 = _expected_area(polygon).bounds
+    x0, y0, x1, y1 = oracle.fitting_area(polygon).bounds
     return (x0 + x1) / 2, (y0 + y1) / 2
 
 
 def _area_centre(polygon: Sequence[Point]) -> Point:
-    centroid = _expected_area(polygon).centroid
+    centroid = oracle.fitting_area(polygon).centroid
     return centroid.x, centroid.y
 
 
@@ -198,7 +190,7 @@ def _outside(block: TypesetBlock, area: ShapelyPolygon) -> list[str]:
 @pytest.mark.parametrize("name", list(CENTRES))
 def test_a_lopsided_area_has_two_centres_the_box_centre_first(name: str) -> None:
     polygon, box_centre, area_centre = CENTRES[name]
-    found = fit.centres(_expected_area(polygon))
+    found = fit.centres(oracle.fitting_area(polygon))
     assert isinstance(found, tuple)
     assert len(found) == 2
     assert found[0] == pytest.approx(box_centre, abs=0.001)
@@ -206,7 +198,7 @@ def test_a_lopsided_area_has_two_centres_the_box_centre_first(name: str) -> None
 
 
 def test_an_area_whose_two_centres_are_the_same_point_has_one_centre() -> None:
-    assert fit.centres(_expected_area(RECT)) == ((250.0, 150.0),)
+    assert fit.centres(oracle.fitting_area(RECT)) == ((250.0, 150.0),)
 
 
 def test_two_centres_a_fraction_of_a_pixel_apart_are_still_two_centres() -> None:
@@ -226,7 +218,7 @@ def test_centre_is_a_keyword_only_parameter_that_defaults_to_none(name: str) -> 
 def test_line_widths_are_measured_about_the_centre_they_are_given() -> None:
     # RECT's area is [36, 464] x [36, 264]. About x = 136 the half-width is 100.
     # About y = 46 a 21.6 px line starts at y = 35.2, above the area: no width.
-    area = _expected_area(RECT)
+    area = oracle.fitting_area(RECT)
     assert fit.line_widths(area, 20.0, 1, centre=(136.0, 150.0)) == pytest.approx(
         [200.0], abs=0.021
     )
@@ -248,25 +240,25 @@ def test_layout_at_about_a_point_outside_the_area_is_none(faces: Faces) -> None:
 # --- AC-1, AC-2: a lopsided balloon's line is set at the larger size --------------------
 
 
-def test_a_line_the_deep_lobed_balloons_body_holds_is_set_at_26_px_not_overflowed(
+def test_a_line_the_deep_lobed_balloons_body_holds_is_set_at_33_px_not_overflowed(
     faces: Faces,
 ) -> None:
     block = typeset(BRIDGE, LOBE_DEEP, faces)
-    assert _set_as(block) == (False, 26.0, BRIDGE_IN_THE_BODY)
+    assert _set_as(block) == (False, 33.0, ["No[-]", *BRIDGE_IN_THE_DEEP_LOBE[1:]])
 
 
-def test_a_line_in_the_shallow_lobed_balloon_is_set_at_34_px_with_no_word_broken(
+def test_a_line_in_the_shallow_lobed_balloon_is_set_at_36_px_with_no_word_broken(
     faces: Faces,
 ) -> None:
     block = typeset(BRIDGE, LOBE_SHALLOW, faces)
-    assert _set_as(block) == (False, 34.0, BRIDGE_IN_THE_BODY)
+    assert _set_as(block) == (False, 36.0, BRIDGE_IN_THE_BODY)
 
 
 def test_with_word_breaking_off_the_larger_of_the_two_centres_is_used_too(faces: Faces) -> None:
     # C-1 runs the whole procedure per centre, so it holds for the unbroken block:
-    # 23 px about the box centre, 34 about the centre of area.
+    # 27 px about the box centre, 36 about the centre of area.
     block = typeset(BRIDGE, LOBE_SHALLOW, faces, word_breaks=False)
-    assert _set_as(block) == (False, 34.0, BRIDGE_IN_THE_BODY)
+    assert _set_as(block) == (False, 36.0, BRIDGE_IN_THE_BODY)
 
 
 def test_words_are_broken_about_each_centre_before_the_two_blocks_are_compared(
@@ -277,7 +269,7 @@ def test_words_are_broken_about_each_centre_before_the_two_blocks_are_compared(
     # 34. Choosing the centre on whole words and then breaking them gives 31.
     block = typeset("Forever and ever.", HALF_DISC, faces)
     assert _set_as(block) == (False, 34.0, ["For[-]", "ever", "and", "ever."])
-    assert _middles(block) == pytest.approx([165.844] * 4, abs=CENTRE_TOLERANCE_PX)
+    assert _middles(block) == pytest.approx([165.843] * 4, abs=CENTRE_TOLERANCE_PX)
 
 
 # --- AC-3: about the centre of area, and inside the fitting area ----------------------
@@ -294,19 +286,20 @@ def test_every_line_and_the_block_are_centred_on_the_centre_of_area(
     assert _vertical_middle(block) == pytest.approx(y, abs=CENTRE_TOLERANCE_PX)
 
 
-@pytest.mark.parametrize(("name", "size_px"), [("lobe-deep", 26.0), ("lobe-shallow", 34.0)])
+@pytest.mark.parametrize(("name", "size_px"), [("lobe-deep", 33.0), ("lobe-shallow", 36.0)])
 def test_every_glyph_of_the_larger_block_is_inside_the_twelve_percent_inset(
     faces: Faces, name: str, size_px: float
 ) -> None:
     block = typeset(BRIDGE, CENTRES[name][0], faces)
     assert (block.overflowed, block.size_px) == (False, size_px), "not the larger block"
-    assert _outside(block, _expected_area(CENTRES[name][0])) == []
+    assert _outside(block, oracle.fitting_area(CENTRES[name][0])) == []
 
 
 def test_control_the_same_block_about_the_box_centre_leaves_the_fitting_area() -> None:
-    # The containment check rejects the right block put about the wrong centre.
-    block = _expected_block(BRIDGE_IN_THE_BODY, 26.0, _box_centre(LOBE_DEEP))
-    assert len(_outside(block, _expected_area(LOBE_DEEP))) >= 10
+    # The containment check rejects the right block put about the wrong centre:
+    # these 9 of its 32 ink boxes (measured in MT-201's RED from the font's tables).
+    block = _expected_block(BRIDGE_IN_THE_DEEP_LOBE, 33.0, _box_centre(LOBE_DEEP))
+    assert _outside(block, oracle.fitting_area(LOBE_DEEP)) == list("Nbotomebr")
 
 
 # --- AC-4: the box centre is kept where it gives the larger block -------------------
@@ -325,7 +318,7 @@ def test_control_about_the_centre_of_area_that_line_fits_at_18_px_and_not_at_19(
     centre = _area_centre(HALF_DISC)
     smaller = fit.layout_at(FERRY, HALF_DISC, faces, 18.0, centre=centre)
     assert smaller is not None
-    assert _middles(smaller) == pytest.approx([165.844] * 9, abs=CENTRE_TOLERANCE_PX)
+    assert _middles(smaller) == pytest.approx([165.843] * 9, abs=CENTRE_TOLERANCE_PX)
     assert fit.layout_at(FERRY, HALF_DISC, faces, 19.0, centre=centre) is None
 
 
@@ -334,7 +327,7 @@ def test_another_line_in_the_same_half_disc_is_set_larger_about_the_centre_of_ar
 ) -> None:
     block = typeset(BRIDGE, HALF_DISC, faces)
     assert _set_as(block) == (False, 22.0, BRIDGE_IN_THE_BODY)
-    assert _middles(block) == pytest.approx([165.844] * 6, abs=CENTRE_TOLERANCE_PX)
+    assert _middles(block) == pytest.approx([165.843] * 6, abs=CENTRE_TOLERANCE_PX)
 
 
 # --- AC-5: a tie goes to the box centre --------------------------------------------------
@@ -352,7 +345,7 @@ def test_control_that_short_line_fits_at_42_px_about_the_centre_of_area_too(face
     # So the test above is about a tie, and not about a centre that did not fit.
     block = fit.layout_at(HI, LOBE_SHALLOW, faces, 42.0, centre=_area_centre(LOBE_SHALLOW))
     assert block is not None
-    assert _middles(block) == pytest.approx([294.275], abs=CENTRE_TOLERANCE_PX)
+    assert _middles(block) == pytest.approx([293.353], abs=CENTRE_TOLERANCE_PX)
 
 
 def test_a_line_in_a_balloon_whose_centres_agree_is_the_block_it_was(faces: Faces) -> None:
@@ -384,11 +377,11 @@ def test_a_line_that_overflows_only_about_the_box_centre_is_not_overflowed(faces
 def test_a_line_that_fits_only_at_14_px_beats_the_overflow_block_of_the_same_size(
     faces: Faces,
 ) -> None:
-    # Not a C-6 row (measured on the built code). Both blocks are 14 px, so only
+    # Not a C-6 row (MT-201 C-7). Both blocks are 14 px, so only
     # "fits beats overflows" can choose between them; the size cannot.
-    text = f"{FERRY} {FERRY} Forever and ever."
+    text = f"{FERRY} {FERRY} {BRIDGE} Forever and ever."
     about_the_box = fit.layout_at(text, LOBE_DEEP, faces, 14.0, word_breaks=True)
     assert about_the_box is None  # fixture check: nothing fits there, even broken
     block = typeset(text, LOBE_DEEP, faces)
     assert (block.overflowed, block.size_px, len(block.lines)) == (False, 14.0, 12)
-    assert _middles(block) == pytest.approx([286.692] * 12, abs=CENTRE_TOLERANCE_PX)
+    assert _middles(block) == pytest.approx([280.775] * 12, abs=CENTRE_TOLERANCE_PX)
