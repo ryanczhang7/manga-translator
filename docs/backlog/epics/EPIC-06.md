@@ -2,7 +2,7 @@
 id: EPIC-06
 title: Cleaning and typesetting — the pages come out looking like a release
 status: todo
-stories: [MT-019, MT-065, MT-020, MT-021, MT-066, MT-027, MT-123, MT-173, MT-199, MT-200, MT-201, MT-202]
+stories: [MT-019, MT-065, MT-020, MT-021, MT-066, MT-027, MT-123, MT-173, MT-199, MT-200, MT-201, MT-202, MT-203]
 ---
 
 ## Goal
@@ -72,6 +72,14 @@ anywhere on the page.
   box. The value is the Lead Designer's, set before the criteria freeze.
   Measured at 0.08: 232 of 252 development blocks larger, 145 by a tenth
   or more, none smaller.
+- **MT-203** (fix; filed 2026-12-31; before MT-201) — two texts in
+  balloons drawn joined are each lettered in their own part whenever
+  the interiors found for them overlap, not only when one holds the
+  other's centre. From the user's question on the lettering sheet ("Are
+  you not able to split 7 across the merged bubbles"). Measured on the
+  development pages only: one pair of texts lettered over each other
+  today (p065 1/3) and five pairs of areas sharing pixels, none of
+  either after; six of 252 blocks change, two smaller, three larger.
 
 ## The user's chapter review, recorded 2026-12-30
 

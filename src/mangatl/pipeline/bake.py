@@ -345,8 +345,9 @@ def _set_blocks(
     reading order (C-4). The one rule for which lines a bake sets, and where:
     each block is fitted into its region's part of the bubble's interior found
     on the `cleaned` grey page (MT-123), which is the whole interior unless
-    another region set on the page has its centre in it (`shared_parts`,
-    MT-155 C-2). `preview_bake`'s overflow count reads it too (MT-066 C-1).
+    the interior found for another region set on the page meets it
+    (`shared_parts`, MT-155 C-2, MT-203 C-1). `preview_bake`'s overflow count
+    reads it too (MT-066 C-1).
     An excluded region is never set (MT-119 C-3), and a region that is not set
     takes no share (MT-155 AC-4); `enumerate` runs over every region so the
     reading indices stay aligned with `lines`."""

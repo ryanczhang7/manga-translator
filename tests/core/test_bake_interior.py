@@ -425,14 +425,6 @@ def test_two_regions_in_two_separate_balloons_are_each_set_as_today() -> None:
     assert _set_both(regions, texts, grey) == _as_today(regions, texts, grey)
 
 
-def test_a_box_straddling_a_balloon_outline_and_the_balloon_region_are_each_set_as_today() -> None:
-    grey = bw.bubble_page().grey
-    regions = [_region_for(bw.BALLOON_A_POLYGON), _region_for(bw.STRADDLING_BOX_POLYGON, "box")]
-    texts = [BALLOON_TEXT, BOX_TEXT]
-
-    assert _set_both(regions, texts, grey) == _as_today(regions, texts, grey)
-
-
 # -- AC-4: a region with nothing to set takes no share ---------------------------------
 
 
@@ -535,3 +527,86 @@ def test_a_box_inside_a_balloon_is_set_exactly_as_today() -> None:
 
     expected = (1, bw.INNER_BOX_POLYGON, typeset(BOX_TEXT, bw.INNER_BOX_POLYGON, load_faces()))
     assert entries[1] == expected
+
+
+# -- MT-203: two regions whose found interiors overlap ---------------------------------
+#
+# AC numbers in this section are MT-203's. Its AC-4 and AC-5 replace MT-155's
+# straddling-box test, which asserted that both regions were set as if alone.
+
+#: MT-203 C-5's texts for the STAR pair.
+STAR_TEXTS: tuple[tuple[str, str], ...] = (
+    ("GENERAL KENOBI", "EVERYBODY MOVE"),
+    ("HELLO THERE", "EVERYBODY MOVE"),
+)
+
+
+@pytest.mark.parametrize(("left", "right"), STAR_TEXTS)
+def test_two_texts_whose_interiors_overlap_are_each_lettered_on_their_own_side(
+    left: str, right: str
+) -> None:
+    entries = _set_both(
+        [_region_for(bw.STAR_LEFT_POLYGON), _region_for(bw.STAR_RIGHT_POLYGON)],
+        [left, right],
+        bw.two_lobed_page().grey,
+    )
+
+    assert [index for index, _, _ in entries] == [0, 1], "two blocks, one per region"
+    assert [block.overflowed for _, _, block in entries] == [False, False]
+    left_boxes, right_boxes = (_glyph_boxes(block) for _, _, block in entries)
+    hits = bw.intersecting_pairs(left_boxes, right_boxes)
+    left_x1 = max(box[2] for box in left_boxes)
+    right_x0 = min(box[0] for box in right_boxes)
+    assert hits == 0 and left_x1 <= bw.MIDLINE_X <= right_x0, (
+        f"{hits} glyph-box pairs of the two texts intersect; the left text reaches"
+        f" x = {left_x1:.1f} and the right starts at x = {right_x0:.1f}, midline x = 320"
+    )
+
+
+@pytest.mark.parametrize(("left", "right"), STAR_TEXTS)
+def test_control_each_text_fitted_into_its_whole_overlapping_interior_collides(
+    left: str, right: str
+) -> None:
+    # AC-2's control, the defect itself: measured in RED, 3 and 2 intersecting pairs.
+    grey = bw.two_lobed_page().grey
+    faces = load_faces()
+    whole = [
+        typeset(text, bubble_interior(grey, polygon, "bubble"), faces)
+        for text, polygon in ((left, bw.STAR_LEFT_POLYGON), (right, bw.STAR_RIGHT_POLYGON))
+    ]
+
+    hits = bw.intersecting_pairs(_glyph_boxes(whole[0]), _glyph_boxes(whole[1]))
+    assert hits >= 1, (
+        "control: the whole-interior blocks do not collide on this fixture, so it cannot show AC-2"
+    )
+
+
+def test_a_balloon_with_a_box_across_its_outline_is_set_in_the_part_the_box_leaves_it() -> None:
+    entries = _set_both(
+        [_region_for(bw.BALLOON_A_POLYGON), _region_for(bw.STRADDLING_BOX_POLYGON, "box")],
+        [BALLOON_TEXT, BOX_TEXT],
+        bw.bubble_page().grey,
+    )
+
+    index, part, block = entries[0]
+    held = int((bw.fill(part, SHAPE) & bw.fill(bw.STRADDLING_BOX_POLYGON, SHAPE)).sum())
+    assert held == 0, f"the balloon's English was fitted over {held} px of the box"
+    assert (index, block) == (0, typeset(BALLOON_TEXT, part, load_faces()))
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        pytest.param(bw.STRADDLING_BOX_POLYGON, id="across the outline"),
+        pytest.param(bw.INNER_BOX_POLYGON, id="inside the balloon"),
+    ],
+)
+def test_a_box_meeting_a_balloon_is_set_exactly_as_when_it_is_alone(box: Ring) -> None:
+    grey = bw.bubble_page().grey
+    regions = [_region_for(bw.BALLOON_A_POLYGON), _region_for(box, "box")]
+    alone = _set_blocks(regions, [None, _proposed(1, BOX_TEXT)], load_faces(), grey)
+    assert alone == [(1, box, typeset(BOX_TEXT, box, load_faces()))]
+
+    together = _set_both(regions, [BALLOON_TEXT, BOX_TEXT], grey)
+
+    assert together[1:] == alone
