@@ -149,7 +149,11 @@ These are typesetting decisions, and they belong with the font choice.
   convention the user already produces matters more than matching comics
   generally.
 - **Centred horizontally and vertically** in the bubble's inscribed area, with
-  `typeset.padding-ratio` (0.12 of the bubble's short axis) of clearance.
+  `typeset.padding-ratio` of clearance: 0.08 of the bubble's *inscribed width*,
+  the diameter of the widest circle that fits inside its outline. A tail, a
+  spike or a second lobe widens a bubble's box without widening the bubble, so
+  the clearance is not measured on the box; for a plain oval or rectangle the
+  inscribed width is the short axis (MT-201).
   The centre is one point for the whole block: every line's middle is at its x
   and the block's vertical middle is at its y. It is the middle of the bounding
   box of the area left inside that clearance, unless the block fits only about
