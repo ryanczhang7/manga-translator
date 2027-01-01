@@ -31,21 +31,23 @@ inside a dark outline, so it can be found there:
 The union with the polygon fill in 5 and 6 is what keeps the interior a
 superset of the polygon, so the bake area that is clipped to it only grows.
 
-**A balloon two regions share** (`shared_parts`, MT-155 Contract C-1) is split
-between them, one page's interiors at a time:
+**A balloon two regions share** (`shared_parts`, MT-155 Contract C-1, as
+amended by MT-203 C-1) is split between them, one page's interiors at a time:
 
-1. A polygon's *centre* is its bounding box's centre in whole pixels.
-2. `j` is a *rival* of `i` when `polygons[j]`'s centre is a set pixel of
-   `interiors[i]`'s fill. One-way: kind is not consulted.
+1. Two interiors *meet* when their fills share at least one pixel.
+2. `j` is a *rival* of `i` when `interiors[i]` and `interiors[j]` meet: always
+   both ways, and kind is not consulted.
 3. No rival: `interiors[i]` is returned unchanged, the same ring.
 4. With rivals, region `i` keeps each pixel of its interior strictly nearer its
    own polygon's fill than every rival's (exact Euclidean distance; a tie goes
    to the earlier region), united with its polygon's fill - so a part is never
    smaller than its polygon.
-5. The part's ring is the outer contour, holes filled, of the 8-connected piece
-   of the part holding the most of its polygon's fill (all of it whenever that
-   fill is connected) - not the piece of largest area - closed, in Python
-   `int`s, as in rule 7. Any other piece belongs to no part.
+5. A region that gives up nothing - what it keeps is exactly its interior's
+   fill - gets `interiors[i]` back unchanged, the same ring. Any other part's
+   ring is the outer contour, holes filled, of the 8-connected piece of the part
+   holding the most of its polygon's fill (all of it whenever that fill is
+   connected) - not the piece of largest area - closed, in Python `int`s, as in
+   rule 7. Any other piece belongs to no part.
 
 There is no tunable constant.
 
@@ -145,31 +147,30 @@ def shared_parts(
     shape: tuple[int, int],
 ) -> list[Ring]:
     """One ring per region of a page: `interiors[k]` (what `bubble_interior`
-    found for `polygons[k]`) unchanged where no other region's centre lies in
-    it, otherwise the part of it nearer `polygons[k]` than every such rival's
-    (module docstring, "A balloon two regions share"). `shape` is `(H, W)`."""
+    found for `polygons[k]`) unchanged where no other region's interior meets
+    it, or where it gives up nothing, otherwise the part of it nearer
+    `polygons[k]` than every such rival's (module docstring, "A balloon two
+    regions share"). `shape` is `(H, W)`."""
     pairs = list(zip(interiors, polygons, strict=True))
-    centres = [_centre(polygon) for _, polygon in pairs]
+    fills = [_fill(interior, shape) for interior in interiors]
     parts: list[Ring] = []
     for i, (interior, polygon) in enumerate(pairs):
-        fill = _fill(interior, shape)
-        rivals = [j for j, (cx, cy) in enumerate(centres) if j != i and fill[cy, cx]]
+        rivals = [j for j in range(len(pairs)) if j != i and (fills[i] & fills[j]).any()]
         if not rivals:
             parts.append(interior)
             continue
+        kept = fills[i].copy()
         own = _distance(polygon, shape)
         for j in rivals:
             rival = _distance(polygons[j], shape)
-            fill &= (own < rival) | ((own == rival) & (i < j))
+            kept &= (own < rival) | ((own == rival) & (i < j))
         floor = _fill(polygon, shape)
-        parts.append(_ring_holding(fill | floor, floor))
+        kept |= floor
+        if np.array_equal(kept, fills[i]):
+            parts.append(interior)
+            continue
+        parts.append(_ring_holding(kept, floor))
     return parts
-
-
-def _centre(polygon: Sequence[tuple[int, int]]) -> tuple[int, int]:
-    xs = [p[0] for p in polygon]
-    ys = [p[1] for p in polygon]
-    return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
 
 
 def _distance(polygon: Sequence[tuple[int, int]], shape: tuple[int, int]) -> NDArray[np.float32]:
