@@ -47,6 +47,11 @@ ELLIPSE: list[Point] = [
 ]
 #: A diagonal strip 5.66 px across in a 100 x 100 box.
 THIN: list[Point] = [(0, 0), (4, 0), (100, 96), (100, 100), (96, 100), (0, 4), (0, 0)]
+#: A 1000 x 1000 body joined to a 600 x 600 one by a neck 100 wide: 2000 x 1000.
+BIG_DUMBBELL: list[Point] = [
+    (0, 0), (1000, 0), (1000, 450), (1400, 450), (1400, 200), (2000, 200),
+    (2000, 800), (1400, 800), (1400, 550), (1000, 550), (1000, 1000), (0, 1000), (0, 0),
+]  # fmt: skip
 #: A ring with no area, and one with no extent either.
 COLLINEAR: list[Point] = [(0, 0), (100, 0), (200, 0), (0, 0)]
 POINT: list[Point] = [(5, 7), (5, 7), (5, 7), (5, 7)]
@@ -64,6 +69,8 @@ ELLIPSE_AREA: Bounds = (66.47, 66.42, 333.53, 233.58)
 BODY_MARGIN_PX = 0.12 * 200
 #: C-3: a by-hand area against one whose circle is found to within 0.25 px.
 AREA_TOLERANCE_PX = 0.1
+#: C-2: the most a circle found to within 0.25 px can thin the margin.
+MARGIN_TOLERANCE_PX = 0.06
 #: C-3: the comparison's tolerance for a centre, in px.
 CENTRE_TOLERANCE_PX = 0.01
 
@@ -132,6 +139,14 @@ def test_control_a_margin_on_the_wrong_width_is_outside_the_comparisons_toleranc
     measured = ShapelyPolygon(polygon).buffer(-margin_px).bounds
     assert measured == pytest.approx(wrong, abs=0.001)
     assert measured != pytest.approx(bounds, abs=AREA_TOLERANCE_PX)
+
+
+def test_a_large_balloons_margin_is_as_exact_as_a_small_ones() -> None:
+    # C-2: 0.12 of the 1000 px body is 120. The circle found to 0.25 px puts these edges
+    # 0.03 px out; shapely's default, a thousandth of the larger side, 0.23 px. The right
+    # edge faces the neck, where the buffer's arcs alone move it by more than 0.06 px.
+    left, top, _, bottom = fitting_area(BIG_DUMBBELL).bounds
+    assert (left, top, bottom) == pytest.approx((120, 120, 880), abs=MARGIN_TOLERANCE_PX)
 
 
 # --- AC-2: a plain rectangle or oval is set as it was -----------------------------------
