@@ -274,6 +274,9 @@ hyphenate-min-after = 3          # fewest letters of the word after its last bre
 hyphenate-min-gain = 1.10        # a broken block must be at least this many times the unbroken size
 hyphenate-max-consecutive = 2    # most lines in a row that may end in a drawn hyphen
 hyphenate-stretch-run = 3        # this many of one letter in a row makes a stretched word
+tall-balloon-ratio = 4.0         # a balloon whose fitting area is at least this many times as tall as its inscribed width is very tall and thin (typeset-font.md §7, MT-200)
+column-max-ratio = 2.0           # in such a balloon, a block more than this many times as tall as its widest line is a column
+column-min-size-ratio = 0.8      # the compact block replaces a column only at this fraction of the column's size or more
 max-lines      = 0               # 0 = unbounded; the fit loop is bounded by size-min
 
 # ---------------------------------------------------------------------------

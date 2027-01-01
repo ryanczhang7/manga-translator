@@ -168,6 +168,15 @@ These are typesetting decisions, and they belong with the font choice.
   the review screen** so the human sees the problem before baking rather than
   after. Silently shrinking past legibility is the failure mode this rule exists
   to prevent.
+  The largest size is not always the one taken. In a very tall, thin
+  balloon (its fitting area at least `typeset.tall-balloon-ratio` = 4.0
+  times as tall as the widest circle that fits inside it) the height never
+  runs out, so the largest size is the one that stacks the words one to a
+  line; a stack more than `typeset.column-max-ratio` = 2.0 times as tall
+  as its widest line is a *column*, and the largest block that is not a
+  column is set instead, provided it is at least
+  `typeset.column-min-size-ratio` = 0.8 of the column's size. Otherwise
+  the column stands, and no other balloon is touched (MT-200).
 - **Emphasis contract.** The stored English line is plain text that may carry
   `*italic*` and `**bold**` markers. The line editor shows those markers
   literally — the editor stays a plain single-line field, which keeps it

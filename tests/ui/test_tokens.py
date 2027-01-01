@@ -63,7 +63,9 @@ DATA_NAMES = ("TOKENS", "HC_PALETTE_ROLE", "HC_OVERRIDE")
 # MT-187 RED: six `typeset.hyphenate-*` tokens join `[typeset]` (127 -> 133, C-5),
 # none referenced by a template, so orphans 84 -> 90. Measured in RED by running
 # `generate` over a scratch copy of tokens.toml carrying C-5's seven lines.
-TOKEN_COUNT = 133
+# MT-200 RED (R-1): three `typeset.*` tall-balloon tokens join `[typeset]` (133 -> 136,
+# AC-8), none referenced by a template.
+TOKEN_COUNT = 136
 COLOUR_TOKEN_COUNT = 40
 # MT-061 RED: the Lead Designer's components.md section 2 and section 5 rules in
 # theme.qss.in reference 14 more tokens (25 -> 39), so 13 fewer are orphans
@@ -76,7 +78,8 @@ COLOUR_TOKEN_COUNT = 40
 # 42 and 87 -> 84. Re-measured in RED: `load_tokens` plus the placeholder regex
 # over theme.qss.in and theme_hc.qss.in gives 39/87 today and 42/84 with D-1's
 # four rules appended (accent.base, focus.width, focus.ring already counted).
-ORPHAN_COUNT = 90
+# MT-200 RED (R-1): the three new `typeset.*` tokens are all orphans (90 -> 93).
+ORPHAN_COUNT = 93
 BASE_REFERENCED_COUNT = 43
 
 PLACEHOLDER = re.compile(r"@\{([^}]+)\}")
