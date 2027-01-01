@@ -169,7 +169,7 @@ MT-196 was filed on 2026-12-30 from the user's report on the review screen:
   caption under it, the actions beneath (`components.md` section 5, "The
   stacked row"). The user's answer to MT-196 Q-2, 2026-12-30: "Yes, full
   width". Depends on MT-196. Its price - a short row 74 px against 53 - had
-  not been shown to the user at filing and is open (its Q-1).
+  not been shown to the user at filing; approved 2027-01-01 (its Q-1).
 - **MT-198** — a row's caption wraps and is wholly visible, in its place
   under the editor. Depends on MT-197.
 
