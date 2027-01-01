@@ -63,6 +63,7 @@ FERRY_X8 = " ".join([FERRY] * 8)
 NINE = "Nobody told me the old bridge was closed today."
 UP = "So we go up to it as he is on it."
 HI = "Hi!"
+RAIN = "We should wait here until the rain stops."
 
 # --- C-6: the baselines ------------------------------------------------------------
 
@@ -85,6 +86,7 @@ FERRY_COLUMN_250 = [
 BRIDGE_COMPACT = ["Nobody", "told", "me the", "bridge", "was", "closed."]
 NINE_COLUMN = ["Nobody", "told me", "the old", "bridge", "was", "closed", "today."]
 NINE_COMPACT = ["Nobody", "told me", "the old", "bridge", "was closed", "today."]
+RAIN_COMPACT = ["We", "should", "wait", "here", "until", "the rain", "stops."]
 UP_COLUMN = ["So", "we", "go", "up", "to", "it", "as", "he", "is", "on", "it."]
 
 TALL_CENTRE = (120.0, 500.0)
@@ -293,6 +295,14 @@ def test_a_compact_block_just_over_four_fifths_of_the_columns_size_is_used(faces
     # 42 px as there; the compact block is 34 px, 0.810 of it, against 33, 0.786.
     block = typeset(NINE, _rect(250, 1000), faces)
     _assert_same_block(block, _expected_block(NINE_COMPACT, 34.0, (125.0, 500.0)))
+
+
+def test_a_compact_block_at_exactly_four_fifths_of_the_columns_size_is_used(faces: Faces) -> None:
+    # The Lead Designer's edge (`## Design notes`): 0.8 itself is in. Not a C-6 row
+    # (measured in RED): the column is 35 px in 8 lines, `RAIN_COMPACT` with "the" and
+    # "rain" on lines of their own; the compact block is 28 px in 7 lines, 28 / 35 = 0.8.
+    block = typeset(RAIN, _rect(150, 1000), faces)
+    _assert_same_block(block, _expected_block(RAIN_COMPACT, 28.0, (75.0, 500.0)))
 
 
 # --- AC-5: no compact block, and overflow ------------------------------------------------
