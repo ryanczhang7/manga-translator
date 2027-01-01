@@ -155,23 +155,6 @@ def test_two_regions_in_two_separate_balloons_get_their_interiors_back_unchanged
     assert list(interior_module.shared_parts(interiors, polygons, SHAPE)) == interiors
 
 
-def test_a_box_straddling_the_balloon_outline_shares_nothing_and_both_rings_are_unchanged() -> None:
-    page = bw.bubble_page()
-    polygons = [bw.BALLOON_A_POLYGON, bw.STRADDLING_BOX_POLYGON]
-    interiors = [
-        bubble_interior(page.grey, bw.BALLOON_A_POLYGON, "bubble"),
-        bubble_interior(page.grey, bw.STRADDLING_BOX_POLYGON, "box"),
-    ]
-    # C-5, measured in RED: 1,509 px of C's polygon lie in A's interior, yet
-    # C's centre (480, 280) does not, and A's centre is not in C's polygon.
-    overlap = int((_fill(interiors[0]) & _fill(interiors[1])).sum())
-    assert overlap == 1_509, f"precondition: the interiors overlap by {overlap} px, not 1,509"
-    assert not _holds(_fill(interiors[0]), bw.polygon_centre(polygons[1]))
-    assert not _holds(_fill(interiors[1]), bw.polygon_centre(polygons[0]))
-
-    assert list(interior_module.shared_parts(interiors, polygons, SHAPE)) == interiors
-
-
 def test_a_page_with_one_region_gets_its_interior_back_and_an_empty_page_gets_nothing() -> None:
     page = bw.bubble_page()
     interior = bubble_interior(page.grey, bw.BALLOON_A_POLYGON, "bubble")
@@ -337,3 +320,229 @@ def test_each_of_three_parts_of_one_balloon_holds_its_own_polygon() -> None:
         for part, polygon in zip(parts, bw.ROW_POLYGONS, strict=True)
     ]
     assert outside == [0, 0, 0], f"px of each polygon outside its part: {outside}"
+
+
+# -- MT-203: two regions whose found interiors overlap ---------------------------------
+#
+# C-1 as MT-203 amends it: two regions are cut against each other whenever the fills of
+# their interiors share a pixel, wherever the polygons' centres lie. AC numbers in this
+# section are MT-203's. Its AC-4 and AC-5 replace MT-155's straddling-box test, which
+# asserted that both rings came back unchanged.
+
+
+def _nearer_the_other(
+    parts: Sequence[NDArray[np.bool_]], polygons: Sequence[Ring]
+) -> tuple[int, int]:
+    """For two RECTANGLE polygons: the px of each part more than 1 px nearer the other
+    polygon than its own (the tolerance is MT-155 C-6's)."""
+    first, second = (bw.rect_distance(polygon, SHAPE) for polygon in polygons)
+    return (
+        int((parts[0] & (first > second + 1)).sum()),
+        int((parts[1] & (second > first + 1)).sum()),
+    )
+
+
+def _polygon_px_outside(
+    parts: Sequence[NDArray[np.bool_]], polygons: Sequence[Ring]
+) -> tuple[int, ...]:
+    return tuple(
+        int((_fill(polygon) & ~part).sum()) for part, polygon in zip(parts, polygons, strict=True)
+    )
+
+
+# -- MT-203 AC-1: neither centre in the other's interior -------------------------------
+
+STAR_POLYGONS: list[Ring] = [bw.STAR_LEFT_POLYGON, bw.STAR_RIGHT_POLYGON]
+
+
+def _star_interiors() -> list[Ring]:
+    grey = bw.two_lobed_page().grey
+    return [bubble_interior(grey, polygon, "bubble") for polygon in STAR_POLYGONS]
+
+
+def _star_fills() -> tuple[list[NDArray[np.bool_]], list[NDArray[np.bool_]]]:
+    """The STAR pair's interiors and parts, as pixels."""
+    interiors = _star_interiors()
+    parts = interior_module.shared_parts(interiors, STAR_POLYGONS, SHAPE)
+    return [_fill(ring) for ring in interiors], [_fill(ring) for ring in parts]
+
+
+def test_the_star_interiors_overlap_while_neither_holds_any_of_the_other_polygon() -> None:
+    # The fixture's givens (C-5). The last is what tells "the interiors meet" from the
+    # rejected rule "the other's polygon meets my interior".
+    interiors = [_fill(ring) for ring in _star_interiors()]
+    polygons = [_fill(polygon) for polygon in STAR_POLYGONS]
+
+    assert [int(interior.sum()) for interior in interiors] == [34_314, 34_314]
+    assert int((interiors[0] & interiors[1]).sum()) == 9_383
+    assert not _holds(interiors[0], bw.polygon_centre(STAR_POLYGONS[1]))
+    assert not _holds(interiors[1], bw.polygon_centre(STAR_POLYGONS[0]))
+    assert not (interiors[0] & polygons[1]).any()
+    assert not (interiors[1] & polygons[0]).any()
+
+
+def test_two_overlapping_interiors_are_split_though_neither_holds_the_others_centre() -> None:
+    _, (left, right) = _star_fills()
+
+    overlap = int((left & right).sum())
+    assert overlap == 0, f"the two parts share {overlap} px: both texts may be lettered there"
+
+
+def test_a_part_of_an_overlapping_interior_holds_its_polygon_and_stays_in_its_interior() -> None:
+    # Holds today (an uncut interior does both); it guards the cut the rule adds.
+    interiors, parts = _star_fills()
+
+    assert _polygon_px_outside(parts, STAR_POLYGONS) == (0, 0)
+    strayed = [int((part & ~whole).sum()) for part, whole in zip(parts, interiors, strict=True)]
+    assert strayed == [0, 0], f"px of each part outside its own interior: {strayed}"
+
+
+def test_a_part_of_an_overlapping_interior_has_no_pixel_nearer_the_other_polygon() -> None:
+    _, parts = _star_fills()
+
+    wrong = _nearer_the_other(parts, STAR_POLYGONS)
+    assert wrong == (0, 0), f"px of each part more than 1 px nearer the other polygon: {wrong}"
+
+
+def test_a_part_of_an_overlapping_interior_keeps_every_pixel_nearer_its_own_polygon() -> None:
+    # Holds today (nothing is given up); it refuses a cut that takes too much.
+    interiors, parts = _star_fills()
+
+    to_left, to_right = (bw.rect_distance(polygon, SHAPE) for polygon in STAR_POLYGONS)
+    lost_left = int((interiors[0] & ~parts[0] & (to_left + 1 < to_right)).sum())
+    lost_right = int((interiors[1] & ~parts[1] & (to_right + 1 < to_left)).sum())
+    assert (lost_left, lost_right) == (0, 0), (
+        f"the left region gave up {lost_left} px, and the right {lost_right} px, that are"
+        " more than 1 px nearer its own polygon"
+    )
+
+
+def test_two_overlapping_interiors_are_cut_at_the_midline() -> None:
+    # x = 320 is 50 px from both polygons, and a tie goes to the earlier region.
+    _, (left, right) = _star_fills()
+
+    last = int(np.flatnonzero(left.any(axis=0))[-1])
+    first = int(np.flatnonzero(right.any(axis=0))[0])
+    assert (last, first) == (bw.MIDLINE_X, bw.MIDLINE_X + 1), (
+        f"the left part ends at x = {last} and the right part starts at x = {first}"
+    )
+
+
+def test_one_shared_pixel_is_enough_to_split_and_it_goes_to_the_earlier_region() -> None:
+    # C-1 step 2, "there is no threshold"; step 4, the tie; and step 5: the earlier
+    # region gives up nothing, so it gets its own ring back.
+    interiors, polygons = list(bw.CORNER_INTERIORS), list(bw.CORNER_POLYGONS)
+    shared = _fill(interiors[0]) & _fill(interiors[1])
+    assert np.argwhere(shared).tolist() == [[200, 200]], "precondition: one shared pixel"
+
+    parts = interior_module.shared_parts(interiors, polygons, SHAPE)
+
+    assert parts[0] == interiors[0]
+    kept = _fill(parts[1])
+    assert not kept[200, 200], "the one pixel the two interiors share was handed out twice"
+    assert np.array_equal(kept, _fill(interiors[1]) & ~shared)
+
+
+# -- MT-203 AC-3: only one interior holds the other polygon's centre -------------------
+
+ONE_WAY_POLYGONS: list[Ring] = [bw.STAR_LEFT_POLYGON, bw.RIGHT_LOBE_POLYGON]
+
+
+def _one_way_interiors() -> list[Ring]:
+    grey = bw.two_lobed_page().grey
+    return [bubble_interior(grey, polygon, "bubble") for polygon in ONE_WAY_POLYGONS]
+
+
+def test_in_the_one_way_pair_only_the_right_interior_holds_the_others_centre() -> None:
+    left, right = (_fill(ring) for ring in _one_way_interiors())
+
+    assert int(left.sum()) == 34_314
+    assert np.array_equal(right, bw.two_lobed_page().interior), "the right finds all of it"
+    assert _holds(right, bw.polygon_centre(ONE_WAY_POLYGONS[0]))
+    assert not _holds(left, bw.polygon_centre(ONE_WAY_POLYGONS[1]))
+
+
+def test_two_regions_are_both_cut_when_only_one_interior_holds_the_others_centre() -> None:
+    parts = [
+        _fill(ring)
+        for ring in interior_module.shared_parts(_one_way_interiors(), ONE_WAY_POLYGONS, SHAPE)
+    ]
+
+    assert _polygon_px_outside(parts, ONE_WAY_POLYGONS) == (0, 0)
+    overlap = int((parts[0] & parts[1]).sum())
+    wrong = _nearer_the_other(parts, ONE_WAY_POLYGONS)
+    assert (overlap, wrong) == (0, (0, 0)), (
+        f"the two parts share {overlap} px, and {wrong} px of each are more than 1 px"
+        " nearer the other polygon"
+    )
+
+
+# -- MT-203 AC-4 and AC-5: a box across the outline, and a box inside ------------------
+
+
+def _balloon_and_box(box: Ring) -> tuple[list[Ring], list[Ring]]:
+    """`BALLOON_A` and a `box` region on `bubble_page()`: `(interiors, polygons)`."""
+    grey = bw.bubble_page().grey
+    return (
+        [
+            bubble_interior(grey, bw.BALLOON_A_POLYGON, "bubble"),
+            bubble_interior(grey, box, "box"),
+        ],
+        [bw.BALLOON_A_POLYGON, box],
+    )
+
+
+def test_a_balloon_gives_up_its_side_nearer_a_box_lying_across_its_outline() -> None:
+    interiors, polygons = _balloon_and_box(bw.STRADDLING_BOX_POLYGON)
+    whole, box = _fill(interiors[0]), _fill(bw.STRADDLING_BOX_POLYGON)
+    assert int((whole & box).sum()) == 1_509, "precondition: the box's px in the balloon"
+    assert not _holds(whole, bw.polygon_centre(polygons[1]))
+    assert not _holds(_fill(interiors[1]), bw.polygon_centre(polygons[0]))
+
+    part = _fill(interior_module.shared_parts(interiors, polygons, SHAPE)[0])
+
+    assert not (_fill(bw.BALLOON_A_POLYGON) & ~part).any(), "the balloon lost its own polygon"
+    held = int((part & box).sum())
+    wrong = _nearer_the_other([part, box], polygons)[0]
+    assert (held, wrong) == (0, 0), (
+        f"the balloon's part holds {held} px of the box's polygon, and {wrong} px of it are"
+        " more than 1 px nearer the box than its own polygon"
+    )
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        pytest.param(bw.STRADDLING_BOX_POLYGON, id="across the outline"),
+        pytest.param(bw.INNER_BOX_POLYGON, id="inside the balloon"),
+    ],
+)
+def test_a_box_that_gives_up_nothing_gets_its_own_ring_back_vertex_for_vertex(box: Ring) -> None:
+    interiors, polygons = _balloon_and_box(box)
+    assert (_fill(interiors[0]) & _fill(box)).any(), "precondition: the interiors meet"
+
+    beside_the_balloon = interior_module.shared_parts(interiors, polygons, SHAPE)[1]
+
+    assert beside_the_balloon == box
+    assert [beside_the_balloon] == interior_module.shared_parts([interiors[1]], [box], SHAPE)
+
+
+# -- MT-203 AC-6: interiors that do not meet share nothing -----------------------------
+#
+# Its first half, the two separate balloons, is MT-155's AC-3 test above, unchanged.
+
+
+def test_a_box_hooked_round_a_neighbour_it_does_not_touch_takes_nothing_from_it() -> None:
+    interiors = [bw.HOOK_NEIGHBOUR_INTERIOR, bw.HOOK_BOX_POLYGON]
+    polygons = [bw.HOOK_NEIGHBOUR_POLYGON, bw.HOOK_BOX_POLYGON]
+    neighbour, hook = (_fill(ring) for ring in interiors)
+    centre = bw.polygon_centre(bw.HOOK_BOX_POLYGON)
+    assert not (neighbour & hook).any(), "precondition: the two interiors do not meet"
+    assert _holds(neighbour, centre) and not _holds(hook, centre)
+
+    parts = interior_module.shared_parts(interiors, polygons, SHAPE)
+
+    assert parts == interiors, (
+        f"the neighbour was cut from {int(neighbour.sum())} to {int(_fill(parts[0]).sum())} px"
+        " for a region that cannot be lettered there"
+    )
