@@ -527,3 +527,46 @@ def lobed_balloon_page() -> BubblePage:
     rgb[inner] = 255
     rgb[outline] = 0
     return BubblePage(rgb, grey_of(rgb), inner, outline, np.zeros_like(inner))
+
+
+# -- MT-203: two regions whose found interiors overlap ---------------------------------
+#
+# MT-203 Contract C-5, measured in RED. Nothing here imports the module under test.
+
+#: `STAR` (AC-1, AC-2), on `two_lobed_page()`: the 40 x 110 polygon centred on each
+#: lobe, both `bubble`, left is reading index 0. Each window (the bbox grown by 110 px)
+#: is narrower than the balloon, and the balloon's solidity (0.9374) is under
+#: `INTERIOR_MIN_SOLIDITY`, so each interior is rule 6's star: 34,314 px, columns
+#: 165..360 and 280..475, sharing 9,383 px. Neither holds the other polygon's centre
+#: nor any pixel of the other polygon.
+STAR_LEFT_POLYGON: Ring = ring(230, 225, 270, 335)
+STAR_RIGHT_POLYGON: Ring = ring(370, 225, 410, 335)
+
+#: `HOOK` (AC-6): rings handed to `shared_parts` directly, no page. A C-shaped `box`
+#: polygon, open to the right, round a neighbouring region's interior it does not
+#: touch; the centre of the C's bounding box, (350, 280), lies in that interior and
+#: outside the C. **The C is not a rectangle: `rect_distance` must never be given it.**
+HOOK_NEIGHBOUR_INTERIOR: Ring = ring(300, 200, 400, 360)
+HOOK_NEIGHBOUR_POLYGON: Ring = ring(330, 240, 370, 320)
+HOOK_BOX_POLYGON: Ring = (
+    (260, 160),
+    (440, 160),
+    (440, 190),
+    (290, 190),
+    (290, 370),
+    (440, 370),
+    (440, 400),
+    (260, 400),
+    (260, 160),
+)
+
+#: `CORNER` (C-1 step 2, "one shared pixel is enough"): two square interiors whose only
+#: common pixel is (200, 200), exactly as far from one polygon as from the other.
+CORNER_INTERIORS: tuple[Ring, Ring] = (ring(100, 100, 200, 200), ring(200, 200, 300, 300))
+CORNER_POLYGONS: tuple[Ring, Ring] = (ring(120, 120, 140, 140), ring(260, 260, 280, 280))
+
+#: `OVERLAPPING_POLYGONS` (C-3, the floor), on `bubble_page()`: two `bubble` polygons
+#: that themselves share 21 x 121 = 2,541 px (x 300..320, y 220..340). Each of those
+#: pixels is 0 px from both polygons, so the tie gives it to index 0, and index 1 has it
+#: only because a part holds its own polygon whole.
+OVERLAPPING_POLYGONS: tuple[Ring, Ring] = (ring(250, 200, 320, 360), ring(300, 220, 380, 340))
