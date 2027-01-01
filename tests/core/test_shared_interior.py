@@ -443,6 +443,26 @@ def test_one_shared_pixel_is_enough_to_split_and_it_goes_to_the_earlier_region()
     assert np.array_equal(kept, _fill(interiors[1]) & ~shared)
 
 
+def test_two_overlapping_polygons_are_each_held_whole_and_their_parts_share_only_that() -> None:
+    # C-3: the floor. Without it the later region loses what both polygons hold.
+    polygons = list(bw.OVERLAPPING_POLYGONS)
+    first, second = (_fill(polygon) for polygon in polygons)
+    both = first & second
+    assert int(both.sum()) == 2_541, "precondition: the px both polygons hold"
+    grey = bw.bubble_page().grey
+    interiors = [bubble_interior(grey, polygon, "bubble") for polygon in polygons]
+
+    parts = [_fill(ring) for ring in interior_module.shared_parts(interiors, polygons, SHAPE)]
+
+    lost = _polygon_px_outside(parts, polygons)
+    assert lost == (0, 0), f"px of its own polygon each part lost: {lost}"
+    shared = parts[0] & parts[1]
+    assert np.array_equal(shared, both), (
+        f"the parts share {int(shared.sum())} px, not exactly the {int(both.sum())} px"
+        " both polygons hold"
+    )
+
+
 # -- MT-203 AC-3: only one interior holds the other polygon's centre -------------------
 
 ONE_WAY_POLYGONS: list[Ring] = [bw.STAR_LEFT_POLYGON, bw.RIGHT_LOBE_POLYGON]

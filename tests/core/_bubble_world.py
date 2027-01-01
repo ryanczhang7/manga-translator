@@ -564,3 +564,9 @@ HOOK_BOX_POLYGON: Ring = (
 #: common pixel is (200, 200), exactly as far from one polygon as from the other.
 CORNER_INTERIORS: tuple[Ring, Ring] = (ring(100, 100, 200, 200), ring(200, 200, 300, 300))
 CORNER_POLYGONS: tuple[Ring, Ring] = (ring(120, 120, 140, 140), ring(260, 260, 280, 280))
+
+#: `OVERLAPPING_POLYGONS` (C-3, the floor), on `bubble_page()`: two `bubble` polygons
+#: that themselves share 21 x 121 = 2,541 px (x 300..320, y 220..340). Each of those
+#: pixels is 0 px from both polygons, so the tie gives it to index 0, and index 1 has it
+#: only because a part holds its own polygon whole.
+OVERLAPPING_POLYGONS: tuple[Ring, Ring] = (ring(250, 200, 320, 360), ring(300, 220, 380, 340))
