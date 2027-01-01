@@ -149,7 +149,7 @@ These are typesetting decisions, and they belong with the font choice.
   convention the user already produces matters more than matching comics
   generally.
 - **Centred horizontally and vertically** in the bubble's inscribed area, with
-  `typeset.padding-ratio` of clearance: 0.08 of the bubble's *inscribed width*,
+  `typeset.padding-ratio` of clearance: 0.12 of the bubble's *inscribed width*,
   the diameter of the widest circle that fits inside its outline. A tail, a
   spike or a second lobe widens a bubble's box without widening the bubble, so
   the clearance is not measured on the box; for a plain oval or rectangle the
