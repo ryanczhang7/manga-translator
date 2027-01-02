@@ -282,16 +282,27 @@ def test_the_row_reads_gutter_then_badge_then_editor_then_actions(
     qtbot,  # type: ignore[no-untyped-def]
     status: str,
 ) -> None:
-    """§5 anatomy: `[ status gutter ][ ordinal badge ][ editor ][ actions ]`."""
+    """§5 "The stacked row": `[ status gutter ][ ordinal badge ][ editor ]`, and
+    the actions in a strip under them (MT-197)."""
     row = _show_row(qtbot, _status_line(status))
     gutter_x = row.gutter.geometry().x()
     badge_x = row.badge.geometry().x()
     editor_x = row.editor.geometry().x()
 
     assert gutter_x < badge_x < editor_x
-    for button in (row.revert_button, row.accept_button, row.retry_button):
-        if button.isVisibleTo(row):
-            assert button.mapTo(row, QPoint(0, 0)).x() > editor_x
+    buttons = (
+        row.revert_button,
+        row.accept_button,
+        row.retry_button,
+        row.exclude_button,
+        row.restore_button,
+    )
+    shown = [button for button in buttons if button.isVisibleTo(row)]
+    assert shown, "fixture: the row shows no action"
+    under = row.editor.geometry().y() + row.editor.geometry().height()
+    for button in shown:
+        top = button.mapTo(row, QPoint(0, 0)).y()
+        assert top >= under, f"{button.text()}'s top {top} is above the text's bottom {under}"
 
 
 def test_an_ocr_empty_row_is_failed_with_retry_and_says_no_text_was_read(qtbot) -> None:  # type: ignore[no-untyped-def]
