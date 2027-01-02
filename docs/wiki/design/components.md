@@ -1124,7 +1124,8 @@ line (a path or an identifier in a save error), so no line is wider than the
 caption. The text is shown as its characters and is never read as markup:
 `<b>disk</b>` in a save error shows its tags. Nothing is elided: no ellipsis,
 no tooltip, no limit on the number of lines; a caption is as long as its
-message. A line break in a reason starts a new line. The caption takes no focus and its text cannot be selected.
+message. A line break in a reason starts a new line. The caption takes no
+focus and its text cannot be selected.
 It is laid out again when its text, its width or its font changes, so
 narrowing the column can add a line and the row's height follows. Where it
 sits, the width it gets and the row's heights are in "The stacked row" below
