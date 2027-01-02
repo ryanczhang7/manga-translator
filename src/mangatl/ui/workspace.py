@@ -70,6 +70,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Sequence
 from functools import partial
+from math import ceil
 from pathlib import Path
 from typing import Any, Literal
 
@@ -96,11 +97,14 @@ from PySide6.QtGui import (
     QMouseEvent,
     QMoveEvent,
     QPainter,
+    QPaintEvent,
     QPalette,
     QPixmap,
     QResizeEvent,
     QShortcut,
     QShowEvent,
+    QTextLayout,
+    QTextOption,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -711,6 +715,11 @@ def _unsaved_line(reading_index: int, japanese: str | None, english: str | None)
     )
 
 
+#: How a caption breaks: between words, and inside a word wider than the line.
+_BREAK_ANYWHERE = QTextOption()
+_BREAK_ANYWHERE.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+
+
 class _RowAction(QPushButton):
     """A row's button, which says when it takes focus: the list shows it.
 
@@ -752,10 +761,75 @@ class _RowAction(QPushButton):
             self.focused.emit(self)
 
 
+class _RowCaption(QLabel):
+    """A row's caption, on as many lines as its text needs at this width, and
+    exactly that tall (MT-198).
+
+    It lays its text out and draws it itself: a label's own word wrap clips a
+    word wider than the line, and makes the row's height depend on its width.
+    """
+
+    #: The height the text needs at this width is another one. May be emitted
+    #: from the caption's own resize: do not lay it out from the slot.
+    heightChanged = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        # An exception's reason is shown as its characters, never as markup.
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        # It claims no width: a hint as wide as the message would widen every item.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._needed_height = 0
+        self._lay_out()
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._lay_out()
+
+    def sizeHint(self) -> QSize:
+        return QSize(super().sizeHint().width(), self._needed_height)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(super().minimumSizeHint().width(), self._needed_height)
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.ContentsRectChange,
+            QEvent.Type.FontChange,
+        ):
+            self._lay_out()
+        return handled
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        self._layout.draw(painter, QPointF(self.contentsRect().topLeft()))
+
+    def _lay_out(self) -> None:
+        # A text layout breaks at a line separator, and not at "\n" as a label does.
+        text = self.text().replace("\n", "\N{LINE SEPARATOR}")
+        self._layout = QTextLayout(text, self.font())
+        self._layout.setTextOption(_BREAK_ANYWHERE)
+        self._layout.beginLayout()
+        height = 0.0
+        while (line := self._layout.createLine()).isValid():
+            line.setLineWidth(self.contentsRect().width())
+            line.setPosition(QPointF(0, height))
+            height += line.height()
+        self._layout.endLayout()
+        self.update()
+        if ceil(height) != self._needed_height:
+            self._needed_height = ceil(height)
+            self.updateGeometry()
+            self.heightChanged.emit()
+
+
 class TranslationRow(QWidget):
     """One line, in three strips (§5 "The stacked row"): the status gutter and
-    the ordinal badge beside the editor; the caption, when there is one, across
-    the row; the actions under the editor.
+    the ordinal badge beside the editor; the caption, when there is one, under
+    the editor's text; the actions under the editor.
 
     The status action is at the editor's left edge and Remove or Restore at its
     right edge: on one line while both fit, else on two. The gutter and the
@@ -780,10 +854,10 @@ class TranslationRow(QWidget):
     exclusionToggled = Signal(int, bool)
     #: The row re-rendered after a commit or a save outcome.
     rendered = Signal()
-    #: The actions went from one line to two or back, so the row needs another
-    #: height. May be emitted from the row's own resize: do not lay it out from
-    #: the slot.
-    actionsRearranged = Signal()
+    #: The actions went from one line to two or back, or the caption needs more
+    #: lines or fewer, so the row needs another height. May be emitted from the
+    #: row's own resize: do not lay it out from the slot.
+    refitNeeded = Signal()
     #: An action to keep in the list's view, that button: it took focus, or it has
     #: focus and is at least partly in view as the row is about to re-render, which may
     #: move it (MT-197 R-4).
@@ -810,7 +884,7 @@ class TranslationRow(QWidget):
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.editor = LineEditor(line, save)
         self.editor.setObjectName("rowEditor")
-        self.error_caption = QLabel()
+        self.error_caption = _RowCaption()
         self.error_caption.setObjectName("rowErrorCaption")
         self.revert_button = self._action("Revert", self.editor.revert)
         self.accept_button = self._action("Accept", self.editor.accept_line)
@@ -833,12 +907,10 @@ class TranslationRow(QWidget):
         )
 
         # The row must hint no wider than the column (C-8's RED amendment): the
-        # editor takes whatever width is left and claims none, and the caption
-        # spans the row under it, clipped rather than widening the row. The
-        # editor's height is its hint, which follows its text (MT-196 C-5); the
-        # cells beside it stay at the top (D-4).
+        # editor and the caption under it take whatever width is left and claim
+        # none. The height of each is its hint, which follows its text (MT-196
+        # C-5, MT-198 C-3); the cells beside the editor stay at the top (D-4).
         self.editor.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.error_caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         top = Qt.AlignmentFlag.AlignTop
         left = top | Qt.AlignmentFlag.AlignLeft
         self._grid = QGridLayout(self)
@@ -850,7 +922,7 @@ class TranslationRow(QWidget):
         self._grid.addWidget(self.gutter, 0, 0, top)
         self._grid.addWidget(self.badge, 0, 1, top)
         self._grid.addWidget(self.editor, 0, 2, top)
-        self._grid.addWidget(self.error_caption, 1, 0, 1, 3)
+        self._grid.addWidget(self.error_caption, 1, 2)
         # Two actions on one line share one cell, each at its own side. So the
         # row hints the width of the wider one whether they are on one line or
         # two: a hint of both would widen the list's items to fit them, and the
@@ -864,6 +936,7 @@ class TranslationRow(QWidget):
         self.editor.saveFailed.connect(self._on_save_failed)
         self.editor.saveSucceeded.connect(self._on_save_succeeded)
         self.editor.heightChanged.connect(self._fit_cells)
+        self.error_caption.heightChanged.connect(self.refitNeeded)
         self._render()
 
     def set_ordinal_count(self, total: int) -> None:
@@ -880,12 +953,15 @@ class TranslationRow(QWidget):
         self.badge.setFixedHeight(height)
 
     def _fit_width(self) -> None:
-        """Size the glyph's and the ordinal's cells from their fonts, then put
-        the actions on one line if they fit under the editor, else on two."""
+        """Size the glyph's and the ordinal's cells from their fonts, start the
+        caption at the text's left edge, then put the actions on one line if they
+        fit under the editor, else on two."""
         glyph = self.gutter.fontMetrics().horizontalAdvance
         self.gutter.setFixedWidth(max(glyph(text) for text in STATUS_GLYPHS.values()))
         ordinal = self.badge.fontMetrics().horizontalAdvance
         self.badge.setFixedWidth(ordinal(str(self._ordinal_count)))
+        inset = self.editor.viewport().x() + int(self.editor.document().documentMargin())
+        self.error_caption.setContentsMargins(inset, 0, 0, 0)
         lead = self.gutter.minimumWidth() + self.badge.minimumWidth() + 2 * tokens_gen.SPACE_S1
         strip = self.width() - 2 * tokens_gen.SPACE_S2 - lead
         hints = [button.sizeHint().width() for button in self._actions if not button.isHidden()]
@@ -893,7 +969,7 @@ class TranslationRow(QWidget):
         if two_lines != self._two_lines:
             self._two_lines = two_lines
             self._place_end_actions()
-            self.actionsRearranged.emit()
+            self.refitNeeded.emit()
 
     def _place_end_actions(self) -> None:
         """Remove and Restore at the right, on the status action's line or under
@@ -1065,7 +1141,7 @@ class TranslationColumn(QWidget):
         layout.addWidget(self.header)
         layout.addWidget(self.list)
         self._rows: list[TranslationRow] = []
-        # A row whose text, width or action strip changed needs another height.
+        # A row whose text, caption, width or action strip changed needs another height.
         # Never fitted from the editor's own resize, which leaves its text area
         # at the old size (MT-196 C-5): once, when the event loop is next idle.
         self._refit = QTimer(self)
@@ -1134,7 +1210,7 @@ class TranslationColumn(QWidget):
                 self._describe(item, row, region.ordinal, total, ja)
                 for changed in (row.editor.heightChanged, row.editor.cursorPositionChanged):
                     changed.connect(partial(self._on_editor_changed, row.editor))
-                row.actionsRearranged.connect(self._refit.start)
+                row.refitNeeded.connect(self._refit.start)
                 row.actionFocused.connect(self._follow)
                 row.rendered.connect(
                     lambda item=item, row=row, ordinal=region.ordinal, ja=ja: self._on_rendered(
