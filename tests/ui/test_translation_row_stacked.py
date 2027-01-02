@@ -25,7 +25,8 @@ The exception is "a focused action is in view", whose rigs are then cut short.
 six have one width and "as wide as the widest" would hold of any of them; and a
 nine-row page against a twelve-row one. AC-4: the same row where the pair fits.
 
-AC-11 has no test here: the existing suites are its oracle.
+AC-11: the existing suites are its oracle. Here are only the clicks no suite made:
+one whose own press brings, removes or hides what is under the pointer.
 """
 
 from __future__ import annotations
@@ -925,6 +926,273 @@ def test_a_click_on_the_visible_part_of_a_cut_action_still_acts(
     _settle()
 
     assert asked == [(1, True)], f"the click on Remove asked for {asked}"
+
+
+# =============================================================================
+# AC-6, A-04 - a focused action stays in view when its own row's caption comes
+# or goes after it took focus: the save runs later than the commit
+# =============================================================================
+
+
+def _own_save_error(rig: _Rig, on: bool) -> None:
+    """Row 1's pending save runs now, as its timer would run it, and fails or
+    does not; its caption comes or goes."""
+    caption = rig.row(1).error_caption
+    assert caption.isVisible() is not on, "precondition: the caption, before the save"
+    rig.saves[1].fail = OSError("disk full") if on else None
+    rig.row(1).editor.flush()
+    _settle()
+    assert caption.isVisible() is on, "precondition: the caption, after the save"
+
+
+def _tab_to_remove(qtbot, rig: _Rig) -> QPushButton:  # type: ignore[no-untyped-def]
+    """Type in row 1, which brings no caption, and leave it for Remove."""
+    row = rig.row(1)
+    rig.saves[1].fail = OSError("disk full")  # should the timer run first
+    _focus(qtbot, row.editor)
+    QTest.keyClicks(row.editor, " more")
+    QTest.keyClick(row.editor, *TAB)
+    _settle()
+    assert row.editor.status == "edited" and row.exclude_button.hasFocus(), "precondition"
+    return row.exclude_button
+
+
+def _assert_focused_in_view(rig: _Rig, button: QPushButton) -> None:
+    seen, view = _seen(rig, button), rig.column.list.viewport()
+    assert button.hasFocus(), f"{button.text()} lost focus"
+    assert _in_view(rig, button), (
+        f"{button.text()} has focus at y {seen.top()} to {seen.bottom() + 1} of a view"
+        f" {view.height()} px high, scrolled to {rig.column.list.verticalScrollBar().value()}"
+    )
+
+
+def test_a_focused_action_at_the_bottom_edge_stays_in_view_when_its_rows_save_fails(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _statuses(qtbot, 380, ("accepted",) * 8)
+    _cut(rig, _seen(rig, rig.row(1).exclude_button).bottom() + 1, 0)
+    button = _tab_to_remove(qtbot, rig)
+    gap = rig.column.list.viewport().height() - 1 - _seen(rig, button).bottom()
+    assert gap == 0, f"precondition: {gap} px from the bottom edge"
+
+    _own_save_error(rig, True)
+
+    _assert_focused_in_view(rig, button)
+
+
+def test_a_focused_action_at_the_top_edge_stays_in_view_when_its_rows_save_error_clears(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _statuses(qtbot, 380, ("accepted",) * 8)
+    _cut(rig, 200, 0)
+    button = _tab_to_remove(qtbot, rig)
+    _own_save_error(rig, True)
+    _cut(rig, 200, _seen(rig, button).top())
+    assert _seen(rig, button).top() == 0, "precondition: not at the top edge"
+
+    _own_save_error(rig, False)
+
+    _assert_focused_in_view(rig, button)
+
+
+def test_a_failed_save_does_not_scroll_back_to_an_action_the_user_scrolled_away_from(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _statuses(qtbot, 380, ("accepted",) * 8)
+    _cut(rig, 200, 0)
+    button = _tab_to_remove(qtbot, rig)
+    bar = rig.column.list.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    _settle()
+    scroll = bar.value()
+    assert _seen(rig, button).bottom() < 0 < scroll, "precondition: the action still shows"
+
+    _own_save_error(rig, True)
+
+    assert button.hasFocus(), "precondition: Remove lost focus"
+    assert bar.value() == scroll, f"the list moved from {scroll} to {bar.value()}"
+
+
+# =============================================================================
+# AC-11 - a click does what it was aimed at, whatever its own press changes
+# =============================================================================
+
+
+def _retype(qtbot, row: TranslationRow, text: str) -> None:  # type: ignore[no-untyped-def]
+    """Make the row's text `text` by typing, and do not commit it."""
+    _focus(qtbot, row.editor)
+    line = row.editor.line
+    row.editor.selectAll()
+    QTest.keyClicks(row.editor, text)
+    _settle()
+    assert (row.editor.text(), row.editor.line) == (text, line), "precondition: not pending"
+
+
+def _click_in_the_window(rig: _Rig, button: QPushButton, height: int) -> None:
+    """Press and release at one point of the window, `height` px down `button` as
+    the press begins. `QTest.mouseClick(button)` would follow the button: the
+    window finds what is there, as for a mouse. The rows are laid out between the
+    two, since the press takes focus, which commits the text being left."""
+    column = rig.column
+    at = button.mapTo(column, QPoint(button.width() // 2, height))
+    assert column.childAt(at) is button, f"precondition: {button.text()} is not at {at}"
+    window = column.windowHandle()
+    left, plain = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(window, left, plain, at)
+    _settle()
+    QTest.mouseRelease(window, left, plain, at)
+    _settle()
+
+
+#: Column width, row 0's line, the text typed, the action clicked, and whether
+#: leaving that text brings the caption (or takes it away).
+CAPTION_CLICKS: dict[str, tuple[int, Line, str, str, bool]] = {
+    "accepted-caption-comes-Remove": (380, _line(SHORT, "accepted"), "Fine. 1000", "Remove", True),
+    "edited-caption-comes-Revert": (
+        380,
+        _line(SHORT, "edited", final_en="Fine more."),
+        "Fine more. 1000",
+        "Revert",
+        True,
+    ),
+    "edited-caption-goes-Remove": (
+        380,
+        _line(SHORT, "edited", final_en="Fine 1000."),
+        "Fine more.",
+        "Remove",
+        False,
+    ),
+    "edited-caption-goes-Revert": (
+        380,
+        _line(SHORT, "edited", final_en="Fine 1000."),
+        "Fine more.",
+        "Revert",
+        False,
+    ),
+    "failed-two-lines-caption-goes-Remove": (280, _line(None, "failed"), "Hello", "Remove", False),
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "height"),
+    [
+        # A caption is lower than a button, so a button it pushed down is still
+        # under a pointer on its last lines, and one that moved up under a
+        # pointer on its first: neither click was ever lost.
+        pytest.param(name, height, id=f"{name}-at-{height}")
+        for name, case in CAPTION_CLICKS.items()
+        for height in (
+            (0, ACTION_HEIGHT // 2) if case[4] else (ACTION_HEIGHT // 2, ACTION_HEIGHT - 1)
+        )
+    ],
+)
+def test_a_click_acts_though_its_own_press_brings_or_removes_the_rows_caption(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    name: str,
+    height: int,
+) -> None:
+    """It does what `Enter` and then the click would. Row 1 is row 0's twin and
+    takes the `Enter`: it says what the typed text does to the caption, which a
+    Revert that acts has undone again in row 0."""
+    width, line, typed, action, comes = CAPTION_CLICKS[name]
+    rig = _page(qtbot, [line, line, _line(SHORT, "accepted")], width)
+    row, twin = rig.row(0), rig.row(1)
+    assert twin.error_caption.isVisible() is not comes, "precondition: the twin's caption"
+    _retype(qtbot, twin, typed)
+    QTest.keyClick(twin.editor, Qt.Key.Key_Return)
+    _settle()
+    assert twin.error_caption.isVisible() is comes, "precondition: the twin's caption stayed"
+    asked: list[tuple[int, bool]] = []
+    rig.column.exclusionToggled.connect(
+        lambda region_id, excluded: asked.append((region_id, excluded))
+    )
+    _retype(qtbot, row, typed)
+    assert row.error_caption.isVisible() is not comes, "precondition: the caption, before"
+    (button,) = [b for b in _buttons(row) if b.text() == action]
+
+    _click_in_the_window(rig, button, height)
+
+    done = (asked, row.editor.text(), row.editor.status)
+    if action == "Remove":
+        assert row.error_caption.isVisible() is comes, "precondition: the caption, after"
+        assert done == ([(0, True)], typed, "edited"), "the click on Remove: (asked, text, status)"
+    else:
+        assert done == ([], SHORT, "reverted"), "the click on Revert: (asked, text, status)"
+
+
+def test_a_press_that_hides_its_own_button_acts_on_nothing_else(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """Leaving the text edits the line: Accept goes, and Revert is where it was."""
+    rig = _page(qtbot, [_line(SHORT, "proposed"), *[_line(SHORT, "accepted")] * 2], 380)
+    row = rig.row()
+    clicked: list[str] = []
+    row.accept_button.clicked.connect(lambda: clicked.append("Accept"))
+    row.revert_button.clicked.connect(lambda: clicked.append("Revert"))
+    _retype(qtbot, row, "Fine. more")
+    assert row.accept_button.isVisible() and not row.revert_button.isVisible(), "precondition"
+    place = row.accept_button.geometry().center()
+
+    _click_in_the_window(rig, row.accept_button, ACTION_HEIGHT // 2)
+
+    done = (clicked, row.editor.text(), row.editor.status)
+    assert done == ([], "Fine. more", "edited"), "the click on Accept: (clicked, text, status)"
+    assert row.childAt(place) is row.revert_button, "precondition: Revert is not under the pointer"
+
+
+@pytest.mark.parametrize(
+    ("status", "typed", "onto_revert"),
+    [
+        pytest.param("accepted", "Fine. 1000", False, id="the-caption-comes"),
+        pytest.param("accepted", None, False, id="nothing-typed"),
+        pytest.param("edited", "Mine. 1000", True, id="onto-the-other-action"),
+    ],
+)
+def test_a_press_on_an_action_released_somewhere_else_is_not_a_click(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    status: str,
+    typed: str | None,
+    onto_revert: bool,
+) -> None:
+    """Dragging off a button before letting go is how a press is taken back. The
+    place is off the button both where it was at the press and where it is now."""
+    rig = _page(qtbot, [STATUSES[status][0], *[_line(SHORT, "accepted")] * 2], 380)
+    column, row = rig.column, rig.row()
+    button = row.exclude_button
+    if typed is None:
+        _focus(qtbot, row.editor)
+    else:
+        _retype(qtbot, row, typed)
+    text = row.editor.text()
+    assert not row.error_caption.isVisible(), "precondition: the caption, before"
+    asked: list[tuple[int, bool]] = []
+    column.exclusionToggled.connect(lambda region_id, excluded: asked.append((region_id, excluded)))
+
+    def place(widget: QWidget) -> QRect:
+        return QRect(widget.mapTo(column, QPoint(0, 0)), widget.size())
+
+    at_the_press = place(button)
+    window, at = column.windowHandle(), at_the_press.center()
+    assert column.childAt(at) is button, f"precondition: Remove is not at {at}"
+    left, plain = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(window, left, plain, at)
+    _settle()
+    assert button.hasFocus(), "precondition: the press missed Remove"
+    away = QPoint(at.x(), column.height() - 20)  # under the last row
+    if onto_revert:
+        away = place(row.revert_button).center()
+        assert column.childAt(away) is row.revert_button, "precondition: Revert is not there"
+    assert not any(r.contains(away) for r in (at_the_press, place(button))), "precondition"
+    QTest.mouseMove(window, away)
+    _settle()
+    QTest.mouseRelease(window, left, plain, away)
+    _settle()
+
+    assert row.error_caption.isVisible() is (typed is not None), "precondition: the caption"
+    done = (asked, row.editor.text(), row.editor.status)
+    assert done == ([], text, "edited" if typed else status), "(asked, text, status)"
 
 
 # =============================================================================
