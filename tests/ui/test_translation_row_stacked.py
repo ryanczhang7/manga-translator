@@ -19,6 +19,7 @@ a wrong anatomy fails on the claim and not on the fixture.
 **Every rig** is a bare `TranslationColumn` under the packaged sheet, shown at
 the stated width and tall enough that no list scroll bar shows, so a row is
 measured inside its list item: a height the column does not follow is a fault.
+The exception is "a focused action is in view", whose rigs are then cut short.
 
 **Controls.** AC-2: one glyph is made wider than the rest, because offscreen all
 six have one width and "as wide as the widest" would hold of any of them; and a
@@ -445,6 +446,42 @@ def test_the_ordinal_cell_is_wider_on_a_page_of_twelve_than_on_a_page_of_nine(  
     assert first[1].width() > first[0].width(), f"{[badge.width() for badge in first]}"
 
 
+def test_the_glyph_and_number_cells_follow_a_change_of_font_and_come_back(  # type: ignore[no-untyped-def]
+    qtbot, sheet: Callable[[str], None]
+) -> None:
+    """Contract C-2: a font that changes while the page is shown re-measures both
+    cells, on every row, and the old font gives the old cells back."""
+    sheet(_packaged())
+    rig = _page(qtbot, [STATUSES["accepted"][0]] * 12, 300)
+    rows = [rig.row(i) for i in range(12)]
+
+    def needs() -> tuple[int, int]:
+        glyph = rows[0].gutter.fontMetrics().horizontalAdvance
+        ordinal = rows[0].badge.fontMetrics().horizontalAdvance
+        return max(glyph(text) for text in STATUS_GLYPHS.values()), ordinal("12")
+
+    def cells() -> set[tuple[int, int]]:
+        return {(row.gutter.width(), row.badge.width()) for row in rows}
+
+    before, small = cells(), needs()
+    assert len(before) == 1, f"precondition: the cells are {before}"
+
+    sheet(_packaged() + "\nQLabel#rowGutter, QLabel#rowBadge { font-size: 26px; }\n")
+    _settle()
+    large, grown = needs(), cells()
+    assert large[0] > max(before)[0] and large[1] > max(before)[1], (
+        f"precondition: the font went from {small} to {large}, in cells of {before}"
+    )
+    assert len(grown) == 1 and all(g >= n for g, n in zip(max(grown), large, strict=True)), (
+        f"the (glyph, number) cells are {grown} px wide, the new font needs {large}"
+    )
+
+    sheet(_packaged())
+    _settle()
+    assert needs() == small, "precondition: the font did not come back"
+    assert cells() == before, f"the cells stayed at {cells()}, they were {before}"
+
+
 # =============================================================================
 # AC-3 - where the actions sit
 # =============================================================================
@@ -690,6 +727,204 @@ def test_under_the_windows_11_style_an_action_taking_and_losing_focus_moves_noth
     width: int,
 ) -> None:
     _assert_focus_moves_nothing(qtbot, _statuses(qtbot, width, PAIRS), PAIRS)
+
+
+# =============================================================================
+# AC-6, accessibility.md A-04 - a focused action is in the list's view
+# =============================================================================
+
+#: The column and the status whose two actions take one line there, or two,
+#: with the list's scroll bar showing.
+STRIPS = [
+    pytest.param(380, "proposed", 1, id="one-line"),
+    pytest.param(280, "failed", 2, id="two-lines"),
+]
+TAB = (Qt.Key.Key_Tab, Qt.KeyboardModifier.NoModifier)
+SHIFT_TAB = (Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+
+
+def _seen(rig: _Rig, widget: QWidget) -> QRect:
+    """Where `widget` is in the list's view, which may be outside it."""
+    return QRect(widget.mapTo(rig.column.list.viewport(), QPoint(0, 0)), widget.size())
+
+
+def _in_view(rig: _Rig, widget: QWidget) -> bool:
+    return rig.column.list.viewport().rect().contains(_seen(rig, widget))
+
+
+def _cut(rig: _Rig, height: int, scroll: int) -> None:
+    """Show `height` px of the rows, from `scroll` px down."""
+    column, view = rig.column, rig.column.list.viewport()
+    column.resize(column.width(), column.height() - view.height() + height)
+    _settle()
+    bar = column.list.verticalScrollBar()
+    bar.setValue(scroll)
+    _settle()
+    assert (view.height(), bar.value()) == (height, scroll), (
+        f"precondition: {view.height()} px of rows from {bar.value()}, not {height} from {scroll}"
+    )
+
+
+def _long_page(qtbot, width: int, name: str, lines: int) -> _Rig:  # type: ignore[no-untyped-def]
+    """Eight rows in a list that scrolls, at the top; row 1 is the one to cut."""
+    rig = _statuses(qtbot, width, (name,) * 8)
+    _cut(rig, 200, 0)
+    (_assert_fits if lines == 1 else _assert_does_not_fit)(rig.row(1))
+    first, last = _pair(rig.row(1))
+    assert (_top(first) != _top(last)) == (lines == 2), "precondition: the strip's lines"
+    return rig
+
+
+def _walk(qtbot, rig: _Rig, start: QWidget, key, stops: list[QPushButton]) -> list[str]:  # type: ignore[no-untyped-def]
+    """From `start`, press `key` once for each of `stops`, which must take focus
+    in that order: every one that is then not wholly in the list's view."""
+    _focus(qtbot, start)
+    view, bar = rig.column.list.viewport(), rig.column.list.verticalScrollBar()
+    faults = []
+    for stop in stops:
+        QTest.keyClick(QApplication.focusWidget(), *key)
+        _settle()
+        assert stop.hasFocus(), f"precondition: {stop.text()} did not take focus"
+        if not _in_view(rig, stop):
+            seen = _seen(rig, stop)
+            faults.append(
+                f"{stop.text()} has focus at y {seen.top()} to {seen.bottom() + 1} of a view"
+                f" {view.height()} px high, scrolled to {bar.value()}"
+            )
+    return faults
+
+
+@pytest.mark.parametrize(("width", "name", "lines"), STRIPS)
+def test_tab_from_a_row_cut_at_the_bottom_brings_each_action_into_view(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    width: int,
+    name: str,
+    lines: int,
+) -> None:
+    rig = _long_page(qtbot, width, name, lines)
+    row = rig.row(1)
+    _cut(rig, _seen(rig, row.editor).bottom() + 1 + 2, 0)  # the text, and 2 px under it
+    assert _in_view(rig, row.editor), "precondition: the text is not in view"
+    assert not any(_in_view(rig, b) for b in _pair(row)), "precondition: an action is in view"
+
+    _assert_none(_walk(qtbot, rig, row.editor, TAB, list(_pair(row))))
+
+
+@pytest.mark.parametrize(("width", "name", "lines"), STRIPS)
+def test_shift_tab_to_a_row_cut_at_the_top_brings_each_action_into_view(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    width: int,
+    name: str,
+    lines: int,
+) -> None:
+    """From the next row's text, the view's top edge through the end action."""
+    rig = _long_page(qtbot, width, name, lines)
+    first, last = _pair(rig.row(1))
+    below = rig.row(2).editor
+    _cut(rig, 200, _seen(rig, last).center().y())
+    assert _in_view(rig, below), "precondition: the next row's text is not in view"
+    assert not any(_in_view(rig, b) for b in (first, last)), "precondition: an action is in view"
+
+    _assert_none(_walk(qtbot, rig, below, SHIFT_TAB, [last, first]))
+
+
+def test_an_action_is_still_in_view_when_the_same_tab_makes_its_row_taller(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """Leaving the text commits it, which may bring a caption: the row grows
+    after the action has focus. Which action that is, is not pinned here."""
+    rig = _long_page(qtbot, 380, "proposed", 1)
+    row = rig.row(1)
+    _focus(qtbot, row.editor)
+    QTest.keyClicks(row.editor, " 1000")
+    _settle()
+    _cut(rig, _seen(rig, row.exclude_button).bottom() + 1, 0)
+    before = row.height()
+    assert all(_in_view(rig, w) for w in (row.editor, *_pair(row))), "precondition: cut too short"
+    assert row.editor.hasFocus() and not row.error_caption.isVisible(), "precondition: committed"
+
+    QTest.keyClick(row.editor, *TAB)
+    _settle()
+    assert row.error_caption.isVisible() and row.height() > before, "precondition: no growth"
+    (focused,) = [b for b in _buttons(row) if b.hasFocus()]
+    assert _in_view(rig, focused), (
+        f"{focused.text()} has focus at {_seen(rig, focused)} of"
+        f" {rig.column.list.viewport().rect()}"
+    )
+
+
+@pytest.mark.parametrize(("width", "name", "lines"), STRIPS)
+@pytest.mark.parametrize("edge", ["bottom", "top"])
+def test_an_action_already_wholly_in_view_does_not_move_the_list(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    width: int,
+    name: str,
+    lines: int,
+    edge: str,
+) -> None:
+    """The control: the actions touch the view's edge and are inside it, in a
+    list with room to scroll both ways."""
+    rig = _long_page(qtbot, width, name, lines)
+    row = rig.row(1)
+    first, last = _pair(row)
+    height = 120  # room for a text and two lines of actions, and little more
+    if edge == "bottom":
+        _cut(rig, height, _seen(rig, last).bottom() + 1 - height)
+        start, key, stops = row.editor, TAB, [first, last]
+        gap = height - 1 - _seen(rig, last).bottom()
+    else:
+        _cut(rig, height, _seen(rig, first).top())
+        start, key, stops = rig.row(2).editor, SHIFT_TAB, [last, first]
+        gap = _seen(rig, first).top()
+    bar = rig.column.list.verticalScrollBar()
+    scroll = bar.value()
+    assert 0 < scroll < bar.maximum(), f"precondition: scrolled {scroll} of {bar.maximum()}"
+    assert gap == 0 and all(_in_view(rig, w) for w in (start, first, last)), (
+        f"precondition: {gap} px from the edge, {[_in_view(rig, w) for w in (start, first, last)]}"
+    )
+
+    _assert_none(_walk(qtbot, rig, start, key, stops))
+    assert bar.value() == scroll, f"the list moved from {scroll} to {bar.value()}"
+
+
+@pytest.mark.parametrize("edge", ["bottom", "top"])
+def test_a_click_on_the_visible_part_of_a_cut_action_still_acts(
+    qtbot,  # type: ignore[no-untyped-def]
+    base_sheet: None,
+    edge: str,
+) -> None:
+    """The press gives the button focus. If the list then scrolls by more than
+    the button's hidden part, the button leaves the pointer and Qt drops the
+    click. So the pointer is on the last line of the button that shows, and the
+    events go to the window, which finds the button as it does for a mouse."""
+    rig = _long_page(qtbot, 380, "proposed", 1)
+    button = rig.row(1).exclude_button
+    middle = _seen(rig, button).center().y()
+    if edge == "bottom":
+        _cut(rig, middle, 0)
+        y = middle - 1
+    else:
+        _cut(rig, 200, middle)
+        y = 0
+    column, view = rig.column, rig.column.list.viewport()
+    seen = _seen(rig, button)
+    spot = QPoint(seen.center().x(), y)
+    assert seen.contains(spot) and not _in_view(rig, button), f"precondition: {spot} on {seen}"
+    asked: list[tuple[int, bool]] = []
+    column.exclusionToggled.connect(lambda region_id, excluded: asked.append((region_id, excluded)))
+
+    window, at = column.windowHandle(), view.mapTo(column, spot)
+    left, plain = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(window, left, plain, at)
+    _settle()
+    assert button.isDown() and button.hasFocus(), "precondition: the press missed the button"
+    QTest.mouseRelease(window, left, plain, at)
+    _settle()
+
+    assert asked == [(1, True)], f"the click on Remove asked for {asked}"
 
 
 # =============================================================================
