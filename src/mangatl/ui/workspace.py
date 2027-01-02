@@ -77,6 +77,7 @@ from PySide6.QtCore import (
     QEvent,
     QModelIndex,
     QPersistentModelIndex,
+    QRect,
     QSignalBlocker,
     QSize,
     Qt,
@@ -87,6 +88,7 @@ from PySide6.QtGui import (
     QCloseEvent,
     QColor,
     QEnterEvent,
+    QFocusEvent,
     QGuiApplication,
     QKeySequence,
     QMoveEvent,
@@ -706,6 +708,22 @@ def _unsaved_line(reading_index: int, japanese: str | None, english: str | None)
     )
 
 
+class _RowAction(QPushButton):
+    """A row's button, which says when it takes focus: the list shows it."""
+
+    #: The button took focus, and not because its window or a menu gave it back:
+    #: the user may have scrolled away before that.
+    focused = Signal(QPushButton)
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        super().focusInEvent(event)
+        if event.reason() not in (
+            Qt.FocusReason.ActiveWindowFocusReason,
+            Qt.FocusReason.PopupFocusReason,
+        ):
+            self.focused.emit(self)
+
+
 class TranslationRow(QWidget):
     """One line, in three strips (§5 "The stacked row"): the status gutter and
     the ordinal badge beside the editor; the caption, when there is one, across
@@ -738,6 +756,8 @@ class TranslationRow(QWidget):
     #: height. May be emitted from the row's own resize: do not lay it out from
     #: the slot.
     actionsRearranged = Signal()
+    #: One of the actions took focus: that button.
+    actionFocused = Signal(QPushButton)
 
     def __init__(
         self, region_id: int, line: Line, save: SaveFn | None, parent: QWidget | None = None
@@ -856,12 +876,13 @@ class TranslationRow(QWidget):
             )
 
     def _action(self, label: str, act: Callable[[], None]) -> QPushButton:
-        button = QPushButton(label)
+        button = _RowAction(label)
         button.setAccessibleName(label)
         # As wide as its hint and no wider; the height is not the sheet's.
         button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         button.setFixedHeight(ROW_ACTION_HEIGHT)
         button.clicked.connect(act)
+        button.focused.connect(self.actionFocused)
         return button
 
     def _request_retry(self) -> None:
@@ -1017,8 +1038,9 @@ class TranslationColumn(QWidget):
         self._refit.setInterval(0)
         self._refit.setSingleShot(True)
         self._refit.timeout.connect(self._fit_items)
-        #: The editor whose own change asked for the pending fit, if it had focus.
-        self._following: LineEditor | None = None
+        #: What the pending fit is to bring into view if it still has focus: the
+        #: editor whose own change asked for the fit, or an action just focused.
+        self._following: QWidget | None = None
         self.list.currentRowChanged.connect(self._show_selected)
         # §4.7 / A-07: Ctrl+E toggles the focused row's exclusion. The shortcut
         # reaches a focused editor too (measured in RED), so the slot checks.
@@ -1079,6 +1101,7 @@ class TranslationColumn(QWidget):
                 for changed in (row.editor.heightChanged, row.editor.cursorPositionChanged):
                     changed.connect(partial(self._on_editor_changed, row.editor))
                 row.actionsRearranged.connect(self._refit.start)
+                row.actionFocused.connect(self._follow)
                 row.rendered.connect(
                     lambda item=item, row=row, ordinal=region.ordinal, ja=ja: self._on_rendered(
                         item, row, ordinal, total, ja
@@ -1121,31 +1144,44 @@ class TranslationColumn(QWidget):
         """An editor's height changed or its caret moved: fit the rows, and
         remember who asked if the list is to follow its caret."""
         if editor.hasFocus():
-            self._following = editor
+            self._follow(editor)
+        else:
+            self._refit.start()
+
+    def _follow(self, widget: QWidget) -> None:
+        """Bring `widget` into view once, after the next fit: leaving a text for
+        an action may add a caption, which moves the action (MT-197 R-1)."""
+        self._following = widget
         self._refit.start()
 
     def _fit_items(self) -> None:
-        """Each item as tall as its row needs now, then the caret in view if the
-        focused editor was among those that asked. No other row's change scrolls
-        the list: the user may have scrolled away (MT-196 C-5)."""
+        """Each item as tall as its row needs now, then the focused editor's caret
+        or the focused action in view if it was among those that asked. No other
+        row's change scrolls the list: the user may have scrolled away (MT-196 C-5)."""
         for index, row in enumerate(self._rows):
             self.list.item(index).setSizeHint(row.sizeHint())
-        editor = self._following
-        if editor is None:
+        widget = self._following
+        if widget is None:
             return
         self.list.doItemsLayout()  # until then every position is the old one
         if self._refit.isActive():
             return  # the scroll bar came or went and re-wrapped rows: fit those first
         self._following = None
-        if editor.hasFocus():
-            self._show_caret(editor)
+        # Compared, not asked: a row that was replaced takes its widgets with it.
+        if QApplication.focusWidget() is not widget:
+            return
+        if isinstance(widget, LineEditor):
+            self._scroll_to(widget.viewport(), widget.cursorRect())
+        else:
+            self._scroll_to(widget, widget.rect())
 
-    def _show_caret(self, editor: LineEditor) -> None:
-        """Bring `editor`'s caret into the list's view by the least scroll."""
+    def _scroll_to(self, widget: QWidget, part: QRect) -> None:
+        """Bring `part` of `widget` into the list's view by the least scroll. Any
+        more could move a pressed button from under the pointer, and Qt would
+        then drop the click."""
         view = self.list.viewport()
-        caret = editor.cursorRect()
-        top = editor.viewport().mapTo(view, caret.topLeft()).y()
-        below = top + caret.height() - view.height()
+        top = widget.mapTo(view, part.topLeft()).y()
+        below = top + part.height() - view.height()
         bar = self.list.verticalScrollBar()
         if top < 0:
             bar.setValue(bar.value() + top)
