@@ -2,7 +2,7 @@
 id: EPIC-05
 title: The review workspace — the one place a human can catch an error
 status: todo
-stories: [MT-025, MT-015, MT-048, MT-086, MT-087, MT-088, MT-090, MT-016, MT-049, MT-050, MT-051, MT-052, MT-017, MT-054, MT-055, MT-056, MT-018, MT-062, MT-063, MT-057, MT-061, MT-058, MT-059, MT-060, MT-026, MT-028, MT-073, MT-074, MT-096, MT-097, MT-098, MT-099, MT-100, MT-131, MT-132, MT-133, MT-134, MT-135, MT-136, MT-196, MT-197, MT-198]
+stories: [MT-025, MT-015, MT-048, MT-086, MT-087, MT-088, MT-090, MT-016, MT-049, MT-050, MT-051, MT-052, MT-017, MT-054, MT-055, MT-056, MT-018, MT-062, MT-063, MT-057, MT-061, MT-058, MT-059, MT-060, MT-026, MT-028, MT-073, MT-074, MT-096, MT-097, MT-098, MT-099, MT-100, MT-131, MT-132, MT-133, MT-134, MT-135, MT-136, MT-196, MT-197, MT-198, MT-204]
 ---
 
 ## Goal
@@ -172,6 +172,10 @@ MT-196 was filed on 2026-12-30 from the user's report on the review screen:
   not been shown to the user at filing; approved 2027-01-01 (its Q-1).
 - **MT-198** — a row's caption wraps and is wholly visible, in its place
   under the editor. Depends on MT-197.
+- **MT-204** — fix: the text or action with keyboard focus stays in the
+  list's view (`Tab` to the next row's text, focus the app moves, a row
+  above that grows). The older defects MT-197 recorded and did not fix;
+  filed 2027-01-02, not started. Depends on MT-198.
 
 They run in that order, and the dependencies are real: each lays out what
 the one before built.
