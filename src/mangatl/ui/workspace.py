@@ -785,7 +785,7 @@ class TranslationRow(QWidget):
     #: the slot.
     actionsRearranged = Signal()
     #: An action to keep in the list's view, that button: it took focus, or it has
-    #: focus and is wholly in view as the row is about to re-render, which may
+    #: focus and is at least partly in view as the row is about to re-render, which may
     #: move it (MT-197 R-4).
     actionFocused = Signal(QPushButton)
 
@@ -938,8 +938,8 @@ class TranslationRow(QWidget):
 
     def _render(self) -> None:
         for button in self._actions:
-            # In view now, or the user scrolled away from it: then it is left there.
-            if button.hasFocus() and button.visibleRegion().boundingRect() == button.rect():
+            # Wholly out of view, the user scrolled away from it: it is left there.
+            if button.hasFocus() and not button.visibleRegion().isEmpty():
                 self.actionFocused.emit(button)
         status = self.editor.status
         self.gutter.setText(STATUS_GLYPHS[status])
