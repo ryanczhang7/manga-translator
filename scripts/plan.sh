@@ -804,6 +804,9 @@ cmd_waves() {
 # in a fresh session, since this one re-sends the closed story's reading every
 # turn. Advice only: nothing checks it, and no id or nothing startable omits it.
 #
+# FOLLOW-UPS (HARNESS-187). The last block counts the `- ` lines of
+# docs/backlog/follow-ups.md, the small fixes waiting for /quick-fix.
+#
 # ALWAYS EXITS 0, STDOUT ONLY. An empty backlog is an answer, and an id that
 # names no story still gets the report, without the header and the epic check.
 cmd_after() {
@@ -939,6 +942,11 @@ cmd_after() {
         'Epic:' "$epic" "$epic")")
     fi
   fi
+
+  # Follow-ups.
+  local list="$ROOT/docs/backlog/follow-ups.md" n=0
+  [ -f "$list" ] && n="$(awk '/^- / { n++ } END { print n + 0 }' "$list")"
+  [ "${n:-0}" -gt 0 ] && blocks+=("Follow-ups: $n in docs/backlog/follow-ups.md. /quick-fix does a batch on one branch; none needs a story.")
 
   [ -n "$cfile" ] && printf 'After %s:\n\n' "$closed"
   k=0

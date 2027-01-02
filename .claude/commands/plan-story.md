@@ -11,6 +11,9 @@ Request: $ARGUMENTS
 Use this for work that arrives after planning: a new feature, a bug report, a
 chore. Do not re-run product planning.
 
+A request that fits the limits in `.claude/commands/quick-fix.md` needs no
+story: answer that `/quick-fix` does it, instead of writing a story, and stop.
+
 1. Read `docs/wiki/architecture.md` and the existing backlog for context and for
    the id scheme in use.
 2. Decide the type: `feature`, `fix`, `chore`, or `spike`. A bug is a `fix`

@@ -8,6 +8,8 @@
 #
 # fixture-only: .claude/harness/VERSION
 #   writes its fixture's own copy, base and branch; never reads the real one.
+# fixture-only: .claude/hooks/phase-guard.sh .claude/settings.json
+#   the same: paths a quick branch changes in its fixture (HARNESS-187).
 
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
@@ -5726,6 +5728,312 @@ zero|zero bytes
 notest|without its test rules
 nomanifest|cut before the first manifest rule
 EOF_KINDS
+git -C "$FIX" checkout -q -f main 2>/dev/null
+
+# ---------------------------------------------------------------------------
+# HARNESS-187. A branch named `quick/...` that no story claims carries a small
+# fix without a story, so check-boundaries.sh holds it to four rules of its own:
+# 20 counted lines, an allow-list of paths, no suppression, and the evidence in
+# a commit message. Any other branch is judged as it was.
+#
+# A run is read whole: qk_verdict prints the exit status, each finding the case
+# names that some FAIL line carries, and every FAIL line that carries none of
+# them. So a case fails when the finding is missing, when the run exits the
+# wrong way, and when some other rule is what refused it. The words of a line
+# are free; what it names is not.
+#
+# qk-base is main as the branches are cut from it, and main moves on after, by
+# 30 lines in a refused file: a diff against main's tip instead of the merge
+# base fails every case here that should pass. Both of those commits carry
+# evidence, which is not the branch's own.
+QK_M="$FIX/.git/qk-msg"   # goes with the fixture, and git does not look there
+QK_NONE='No behaviour change: only comments moved.'
+# In two pieces: written whole, the path would select this suite for every story that
+# raises a floor, and selftest-needed.test.sh pins which suites name it.
+QK_FLOORS=.claude/tests/"floors.conf"
+QK_SCRIPTS='plan new-story story procedure tidy task dev doctor host-load run-status refresh-harness'
+
+# qk_add <n> <path>...   Appends n comment lines to each.
+qk_add() {
+  local n="$1" p; shift
+  for p in "$@"; do
+    mkdir -p "$(dirname "$FIX/$p")"
+    awk -v n="$n" 'BEGIN { while (n-- > 0) print "# quick" }' >> "$FIX/$p"
+  done
+}
+# qk_empty <path>...   Creates each with nothing in it: a changed path of no lines.
+qk_empty() { local p; for p in "$@"; do mkdir -p "$(dirname "$FIX/$p")"; : > "$FIX/$p"; done; }
+qk_commit() { # [--amend]   the message on stdin
+  cat > "$QK_M"
+  git -C "$FIX" add -A >/dev/null 2>&1
+  git -C "$FIX" -c user.email=t@t -c user.name=t commit -q "$@" -F "$QK_M" >/dev/null 2>&1
+}
+qk_cut() { git -C "$FIX" checkout -q -f -B "$1" qk-base 2>/dev/null; } # <branch>
+qk_bump() { printf '2 (2000-01-02)\n' > "$FIX/.claude/harness/VERSION"; }
+
+# qk_lines <prefix> <finding>...   Of $out's lines that begin <prefix>: `names
+# <finding>` for each finding one line carries, then `other <line>` for each line
+# that carries none. A finding is words joined by `|`, all on one line; a word
+# counts only whole, so `21` is not in `210`, nor `src/a.ts` in `src/a.ts.bak`.
+qk_lines() {
+  local pre="$1"; shift
+  QK_PRE="$pre" QK_WANT="$(printf '%s\n' "$@")" awk '
+    function has(l, w,   at, i, b, a) {
+      at = 1
+      while ((i = index(substr(l, at), w)) > 0) {
+        i += at - 1; b = (i > 1) ? substr(l, i - 1, 1) : " "; a = substr(l, i + length(w), 2)
+        if (b !~ /[A-Za-z0-9_.\/-]/ && a !~ /^([A-Za-z0-9_\/-]|\.[A-Za-z0-9])/) return 1
+        at = i + 1
+      }
+      return 0
+    }
+    BEGIN { n = split(ENVIRON["QK_WANT"], want, "\n"); pre = ENVIRON["QK_PRE"] }
+    index($0, pre) == 1 {
+      l = substr($0, length(pre) + 1); hit = 0
+      for (i = 1; i <= n; i++) {
+        if (want[i] == "") continue
+        k = split(want[i], w, "|"); all = 1
+        for (j = 1; j <= k; j++) if (!has(l, w[j])) all = 0
+        if (all) { got[i] = 1; hit = 1 }
+      }
+      if (!hit) other = other "other " l "\n"
+    }
+    END { for (i = 1; i <= n; i++) if (got[i]) print "names " want[i]; printf "%s", other }' <<< "$out"
+}
+# qk_refused <what> <finding>...   Exits non-zero, each finding on a FAIL line,
+# and no FAIL line about anything else.  qk_passes <what>   Exit 0, no FAIL line.
+qk_refused() {
+  local what="$1"; shift
+  run_boundaries
+  assert_eq "$what" "$(printf 'exit non-zero'; printf '\nnames %s' "$@")" \
+    "$([ "$rc" -eq 0 ] && printf 'exit 0\n' || printf 'exit non-zero\n'; qk_lines 'FAIL  ' "$@")"
+}
+qk_passes() {
+  run_boundaries
+  assert_eq "$1" "exit 0" "$(printf 'exit %s\n' "$rc"; qk_lines 'FAIL  ')"
+}
+
+git -C "$FIX" checkout -q -f main 2>/dev/null
+qk_add 1 .claude/agents/qk.md .claude/commands/qk.md .claude/skills/qk/SKILL.md \
+  .claude/tests/qk.test.sh "$QK_FLOORS" .claude/settings.json \
+  docs/wiki/qk.md docs/backlog/epics/QK.md docs/backlog/follow-ups.md README.md Dockerfile package.json
+printf 'gone\nas well\n' > "$FIX/src/qk-gone.ts"
+printf 'one hook\nof two lines\n' > "$FIX/.claude/hooks/qk-moved.sh"
+printf 'test("old", () => {})\n' > "$FIX/tests/qk-old.test.ts"
+printf 'an old suite\n' > "$FIX/.claude/tests/qk-old.test.sh"
+qk_commit <<< "quick base
+
+$QK_NONE"
+git -C "$FIX" branch -f qk-base main
+qk_add 30 scripts/gates.sh
+qk_commit <<< "main moved on
+
+$QK_NONE"
+
+describe "HARNESS-187 AC-1, AC-2: a small change passes on a quick branch, 20 counted lines at most"
+
+# 17 counted: one line in each of 4 prompts and 11 scripts, and 2 deleted from
+# src/. Not counted: VERSION, 200 lines of tests and 200 of documents, a binary
+# document. The suppression of the first commit is gone by the second; those
+# left are in a test. Two files named almost like settings are source.
+qk_cut quick/small
+qk_bump
+qk_add 1 .claude/agents/qk.md .claude/commands/qk.md .claude/skills/qk/SKILL.md .claude/harness/procedure.md
+for _s in $QK_SCRIPTS; do qk_add 1 "scripts/$_s.sh"; done
+rm -f "$FIX/src/qk-gone.ts"
+qk_empty src/qk-config.ts src/settings.json
+qk_add 100 .claude/tests/qk.test.sh tests/main.test.ts
+printf 'f() // @ts-ignore\n// @ts-ignore\n' >> "$FIX/tests/main.test.ts"
+qk_add 50 docs/wiki/qk.md docs/backlog/epics/QK.md docs/backlog/follow-ups.md README.md
+printf 'a\000b' > "$FIX/docs/wiki/qk.png"
+printf 'f() // eslint-disable-line no-console\n' >> "$FIX/src/main.ts"
+qk_commit <<< "a small fix"
+git -C "$FIX" checkout -q qk-base -- src/main.ts 2>/dev/null
+qk_commit <<< "without the directive
+
+$QK_NONE"
+run_boundaries
+assert_eq "HARNESS-187 AC-1: a quick branch that keeps every rule exits 0, and one ok line gives its 17 counted lines and the limit of 20" \
+  "exit 0
+1 such line" \
+  "$(printf 'exit %s\n' "$rc"; qk_lines 'FAIL  '
+     awk '/^ok / && /(^|[^0-9])17([^0-9]|$)/ && /(^|[^0-9])20([^0-9]|$)/ { n++ } END { print n + 0, "such line" }' <<< "$out")"
+
+printf 'export const x = 2\nexport const y = 2\n' > "$FIX/src/main.ts"
+qk_commit <<< "three more"
+qk_passes "HARNESS-187 AC-2: exactly 20 counted lines pass, 200 in tests and 200 in documents beside them"
+printf 'a\000b' > "$FIX/src/qk.bin"
+qk_commit <<< "a binary file"
+qk_refused "HARNESS-187 AC-2: a counted file git cannot count is refused by name" "src/qk.bin"
+git -C "$FIX" reset -q --hard HEAD~1 2>/dev/null
+qk_add 1 src/main.ts
+qk_commit <<< "one more"
+qk_refused "HARNESS-187 AC-2: 21 counted lines are refused, the line naming 21 and 20" "21|20"
+
+describe "HARNESS-187 AC-3: a path the list does not allow is refused by name"
+
+# One branch, every refused path, few lines: the run has to name each. The files
+# added are empty, so the limit has nothing to say. The moved hook is refused
+# under its old name; its new one is a document.
+QK_EDITED=(.claude/hooks/phase-guard.sh scripts/gates.sh .claude/settings.json \
+  .claude/harness/paths.conf "$QK_FLOORS" Dockerfile package.json)
+QK_ADDED=(.github/workflows/qk.yml scripts/qk-gate.sh CODEOWNERS Cargo.lock vendor/qk.js \
+  eslint.config.js vitest.config.ts ruff.toml tests/qk.ini setup.cfg poetry.lock biome.jsonc \
+  app/package.json app/Makefile app/justfile .eslintrc.json src/.qk/a.ts)
+QK_GONE=(.claude/hooks/qk-moved.sh tests/qk-old.test.ts .claude/tests/qk-old.test.sh)
+qk_cut quick/paths
+qk_bump
+qk_add 1 "${QK_EDITED[@]}"
+qk_empty "${QK_ADDED[@]}"
+git -C "$FIX" mv .claude/hooks/qk-moved.sh docs/wiki/qk-moved.md
+rm -f "$FIX/tests/qk-old.test.ts" "$FIX/.claude/tests/qk-old.test.sh"
+story "$FIX" T-9 PLANNED </dev/null
+qk_commit <<< "many paths
+
+$QK_NONE"
+qk_refused "HARNESS-187 AC-3: the phase lock, gate scripts, settings, workflows, a story, manifests, tool settings, a moved hook and two deleted tests are each refused by name" \
+  "${QK_EDITED[@]}" "${QK_ADDED[@]}" "${QK_GONE[@]}" docs/backlog/stories/T-9.md
+
+describe "HARNESS-187 AC-4, AC-5: no suppression, and the evidence is in a commit message"
+
+qk_cut quick/silenced
+printf 'f() // eslint-disable-line no-console\n' >> "$FIX/src/main.ts"
+printf 'try {\n  f()\n} catch (e) {\n}\n' > "$FIX/src/qk.ts"
+qk_add 1 tests/main.test.ts
+qk_commit <<'EOF'
+silence the tool
+
+Seen to fail: main.test.ts, "f is called".
+
+```
+ 1 failed, 3 passed
+```
+EOF
+qk_refused "HARNESS-187 AC-4: a directive, and a two-line empty handler, added to source are each refused by path and rule id" \
+  "src/main.ts|eslint-disable" "src/qk.ts|empty-handler"
+
+# One branch, its last message rewritten per case. The commit before it holds an
+# output block and no evidence line, so messages read as one text would pass the
+# second case. Its test is the harness's own, which paths.conf calls `harness`.
+QK_SAY='Seen to fail:|No behaviour change:'
+qk_cut quick/evidence
+qk_bump
+qk_add 1 scripts/task.sh .claude/tests/qk.test.sh
+qk_commit <<'EOF'
+the fix
+
+    1 failed, 3 passed
+EOF
+qk_add 1 scripts/task.sh
+qk_commit <<< "the rest of it"
+qk_refused "HARNESS-187 AC-5: no evidence in any message is refused, saying both lines that would do" "$QK_SAY"
+qk_commit --amend <<< "the rest of it
+
+Seen to fail: the qk suite."
+qk_refused "HARNESS-187 AC-5: a Seen to fail: line with no output block in its own message is refused" "$QK_SAY"
+qk_commit --amend <<'EOF'
+the rest of it
+
+    1 failed, 3 passed
+
+Seen to fail: the qk suite.
+EOF
+qk_refused "HARNESS-187 AC-5: an output block above the Seen to fail: line is not under it" "$QK_SAY"
+qk_commit --amend <<'EOF'
+the rest of it
+
+I say No behaviour change: in the middle of a line.
+No behaviour change:
+EOF
+qk_refused "HARNESS-187 AC-5: No behaviour change: with no reason, or not at the start of a line, is refused" "$QK_SAY"
+qk_commit --amend <<'EOF'
+the rest of it
+
+Seen to fail: the qk suite.
+
+    1 failed, 3 passed
+EOF
+qk_passes "HARNESS-187 AC-5: a Seen to fail: line with an output block under it passes, a harness suite being the test changed"
+
+qk_cut quick/no-test
+qk_bump
+qk_add 1 scripts/task.sh
+qk_commit <<'EOF'
+a fix with no test
+
+Seen to fail: nothing that is in the diff.
+
+    1 failed, 3 passed
+EOF
+qk_refused "HARNESS-187 AC-5: Seen to fail: on a branch that changes no test file is refused" "No behaviour change:"
+
+qk_cut quick/words
+qk_add 1 README.md docs/wiki/qk.md
+qk_commit <<< "words only"
+qk_passes "HARNESS-187 AC-5: a branch that changes only documents needs no evidence"
+
+describe "HARNESS-187 AC-6: every other branch is judged as it was"
+
+# Each breaks all four rules and carries no evidence.
+qk_break() {
+  qk_bump
+  qk_add 500 scripts/gates.sh
+  printf 'f() // eslint-disable-line no-console\n' >> "$FIX/src/main.ts"
+  rm -f "$FIX/tests/qk-old.test.ts"
+}
+qk_cut harness/quick/x
+qk_break
+qk_commit <<< "a harness round"
+qk_passes "HARNESS-187 AC-6: a 500-line change to gates.sh, a suppression and a deleted test, with no evidence, pass on harness/quick/x"
+# A spike, because its checks ask for no gate record: the run is clean today.
+qk_cut quick/claimed
+qk_break
+mkdir -p "$FIX/docs/backlog/stories"
+printf -- '---\nid: T-9\ntitle: Fixture\ntype: spike\nstatus: todo\nphase: REVIEW\nbranch: quick/claimed\n---\n\n## Acceptance criteria\n\n- **AC-1** - it works.\n' \
+  > "$FIX/docs/backlog/stories/T-9.md"
+qk_commit <<< "a story on a branch of that name"
+qk_passes "HARNESS-187 AC-6: the same change on a quick/ branch a story claims is judged by that story's checks alone"
+git -C "$FIX" checkout -q -f main 2>/dev/null
+
+describe "HARNESS-187 return 1: an earlier failure is kept, a name git has to quote and a submodule are refused"
+
+# The quick rules pass here, so only block 3a's refusal is left to say no.
+qk_cut quick/untested
+qk_add 1 src/main.ts
+qk_commit <<< "source alone
+
+$QK_NONE"
+qk_refused "HARNESS-187 C-1: source changed with no test change is refused on a quick branch too, and by nothing else" \
+  "1 source file(s) changed with no test changes"
+
+# Put in the index alone: NTFS cannot hold the name. So no `add -A`, which would
+# drop it again, and the branch is left by a forced checkout.
+qk_cut quick/quoted
+qk_add 1 tests/main.test.ts
+git -C "$FIX" add tests/main.test.ts >/dev/null 2>&1
+_blob="$(printf 'f() // eslint-disable-line no-console\n' | git -C "$FIX" hash-object -w --stdin)"
+git -C "$FIX" -c core.protectNTFS=false update-index --add --cacheinfo "100644,$_blob,src/a\"b.ts"
+git -C "$FIX" -c core.protectNTFS=false -c user.email=t@t -c user.name=t commit -q -m "a quote in the name" -m "$QK_NONE" >/dev/null 2>&1
+qk_refused "HARNESS-187 AC-3: a name git has to quote, which the suppression rule cannot read, is refused by name" 'src/a\"b.ts'
+git -C "$FIX" -c core.protectNTFS=false checkout -q -f main 2>/dev/null
+
+# `ignore = all` keeps a submodule out of a plain `git diff`. It is on main before
+# the branch is cut. Its directory stays empty, as in a clone without submodules,
+# and `add -A` then leaves the entry as it is. Last, because main changes.
+# qk_gitlink <40 hex>   The commit lib/engine points at.
+qk_gitlink() { git -C "$FIX" update-index --add --cacheinfo "160000,$1,lib/engine"; }
+mkdir -p "$FIX/lib/engine"
+printf '[submodule "engine"]\n\tpath = lib/engine\n\turl = https://example.invalid/engine\n\tignore = all\n' > "$FIX/.gitmodules"
+qk_gitlink 1111111111111111111111111111111111111111
+qk_commit <<< "a submodule"
+git -C "$FIX" branch -f qk-base main
+qk_cut quick/submodule
+qk_gitlink 2222222222222222222222222222222222222222
+qk_add 1 tests/main.test.ts
+qk_commit <<< "move the submodule
+
+$QK_NONE"
+qk_refused "HARNESS-187 AC-3: a submodule moved to another commit is refused by name, where its ignore setting hides it" "lib/engine"
 git -C "$FIX" checkout -q -f main 2>/dev/null
 
 assert_eq "HARNESS-107 AC-4: the exit trap in force at the end of the suite removes every temp path the suite makes" \

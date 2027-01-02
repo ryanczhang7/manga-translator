@@ -179,7 +179,13 @@ decides nothing.
   `check-boundaries.sh` refuses a new entry without one.
 - **A Should-fix the orchestrator declines** is recorded in `## Diff review`
   with a one-line reason, never dropped silently.
-- **A Nice-to-have** is listed, and that is all.
+- **A Nice-to-have** is one line in `docs/backlog/follow-ups.md`, added on the
+  story's branch, and is not offered as a story: `/quick-fix` takes it from
+  there. So is a declined Should-fix still worth doing. Create the file if it
+  is missing; on a merge conflict keep both sides. The line:
+  `- <path>: <what is wrong>; <the fix>. (<story id>, round <n>, finding <m>)`
+- **A real defect outside the story's own work** (a wrong result, a crash, data
+  loss) goes to `/plan-story`, never to the list.
 
 GATES → REVIEW goes on only once the review's last line is `Verdict: Ship.`.
 

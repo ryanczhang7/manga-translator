@@ -388,7 +388,8 @@ Then, **in this order**:
    return section allows, since it has fixes to make; it closes with the
    full gate run, and these steps then start over once, with one review of
    every fix. An `AMEND` finding, an acceptance
-   criterion in question, is an `## Amendments` question for the user. Go on
+   criterion in question, is an `## Amendments` question for the user.
+   File each Nice-to-have in `docs/backlog/follow-ups.md`. Go on
    only once the report's last line is `Verdict: Ship.`. A fix the review
    routes while the self-test runs leaves that run running; step 2 says how.
 2. `bash scripts/selftest-needed.sh` — it answers `run` (exit 0) when the
