@@ -36,10 +36,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 
 import pytest
-from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QImage, QTextCursor
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QColor, QImage, QTextCursor, QTextLayout, QTextOption
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from mangatl.domain.line import Line
 from mangatl.ui import theme, tokens_gen
@@ -871,7 +871,7 @@ def test_an_action_already_wholly_in_view_does_not_move_the_list(
     rig = _long_page(qtbot, width, name, lines)
     row = rig.row(1)
     first, last = _pair(row)
-    height = 120  # room for a text and two lines of actions, and little more
+    height = 124  # room for a text, a two-line caption and two lines of actions
     if edge == "bottom":
         _cut(rig, height, _seen(rig, last).bottom() + 1 - height)
         start, key, stops = row.editor, TAB, [first, last]
@@ -1422,8 +1422,49 @@ def test_beside_a_long_text_the_glyph_and_the_number_stay_by_its_first_line(
 
 
 # =============================================================================
-# AC-9 - the caption, until it wraps
+# AC-9 - the caption: its place, and as tall as its text (MT-198 wraps it)
 # =============================================================================
+
+
+def _text_left(row: TranslationRow) -> int:
+    """Where the row's text starts: the editor's caret at position 0."""
+    area, start = row.editor.viewport(), QTextCursor(row.editor.document())
+    return area.mapTo(row, row.editor.cursorRect(start).topLeft()).x()
+
+
+def _text_area(caption: QLabel) -> QRect:
+    """The caption's contents rectangle, in the row's coordinates."""
+    return caption.contentsRect().translated(caption.pos())
+
+
+def _lines_at(
+    caption: QLabel,
+    width: int,
+    wrap: QTextOption.WrapMode = QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere,
+) -> QTextLayout:
+    """The caption's text as this test lays it out: plain, in the caption's font,
+    each line `width` px wide. `lineCount()` is how many lines it takes."""
+    layout, option = QTextLayout(caption.text(), caption.font()), QTextOption()
+    option.setWrapMode(wrap)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    y = 0.0
+    while (line := layout.createLine()).isValid():
+        line.setLineWidth(width)
+        line.setPosition(QPointF(0, y))
+        y += line.height()
+    layout.endLayout()
+    return layout
+
+
+def _height_faults(caption: QLabel) -> list[str]:
+    """As tall as the lines its text takes at its width, and no taller."""
+    lines = _lines_at(caption, caption.contentsRect().width()).lineCount()
+    metrics = caption.fontMetrics()
+    least, most = lines * metrics.height(), lines * metrics.lineSpacing()
+    if least <= caption.height() <= most:
+        return []
+    return [f"it is {caption.height()} px high, its text takes {lines} lines: {least} to {most} px"]
 
 
 def _caption_faults(row: TranslationRow) -> list[str]:
@@ -1433,19 +1474,17 @@ def _caption_faults(row: TranslationRow) -> list[str]:
     first = min(_top(button) for button in _buttons(row))
     if first != _bottom(caption) + S1:
         faults.append(f"it ends at y {_bottom(caption)}, the actions start at {first}")
-    if (_left(caption), _right(caption)) != (_left(row.gutter), _right(editor)):
+    area = _text_area(caption)
+    if (area.left(), area.right() + 1) != (_text_left(row), _right(editor)):
         faults.append(
-            f"it spans x {_left(caption)} to {_right(caption)}, the glyph's cell and the text"
-            f" {_left(row.gutter)} to {_right(editor)}"
+            f"its text area spans x {area.left()} to {area.right() + 1}, the row's text starts at"
+            f" {_text_left(row)} and the editor ends at {_right(editor)}"
         )
-    line = caption.fontMetrics().height()
-    if not line <= caption.height() < 2 * line:
-        faults.append(f"it is {caption.height()} px high, one line of it {line}")
-    return faults
+    return faults + _height_faults(caption)
 
 
 @pytest.mark.parametrize("width", [280, 560])
-def test_a_caption_is_one_line_across_the_row_between_the_text_and_the_actions(
+def test_a_caption_is_as_tall_as_its_text_and_sits_between_the_text_and_the_actions(
     qtbot,  # type: ignore[no-untyped-def]
     base_sheet: None,
     width: int,
