@@ -2945,6 +2945,44 @@ assert_eq "AC-5: an empty backlog prints Next with the /plan-story line and exit
   "Next:      no new story is startable.
 ${IND}Add work with /plan-story.|0" "$a_out|$a_rc"
 
+# --- HARNESS-187 AC-9: how many small fixes wait ----------------------------
+# The list is a file the diff reviews fill. The report ends with its length, and
+# without the file, or with no item in it, the report is what it was: the two
+# are compared with the output's last newline kept. The closed epic puts the
+# Epic block, the report's last until now, above the new one. An item is a line
+# that begins `- `; the last one here has no newline.
+fresh
+story_with A feature DONE 1 <<'EOF'
+TOUCHES:src/a.ts
+EPIC:E1
+EOF
+H187_LIST="$FIX/docs/backlog/follow-ups.md"
+h187_after() { ( cd "$FIX" && bash scripts/plan.sh after A 2>&1; printf 'exit %s' "$?" ); }
+H187_BEFORE="After A:
+
+Next:      no new story is startable.
+${IND}Add work with /plan-story.
+
+Epic:      E1 has no open story left - /audit-mutations E1 is recommended; nothing runs it automatically."
+h187_line() { printf 'Follow-ups: %s in docs/backlog/follow-ups.md. /quick-fix does a batch on one branch; none needs a story.' "$1"; }
+rm -f "$H187_LIST"
+assert_eq "HARNESS-187 AC-9: with no follow-ups.md the report is what it was" "$H187_BEFORE
+exit 0" "$(h187_after)"
+printf '# Follow-ups\n\n* a star\n  - indented\n-no space\n' > "$H187_LIST"
+assert_eq "HARNESS-187 AC-9: with no line that begins \`- \` the report is what it was" "$H187_BEFORE
+exit 0" "$(h187_after)"
+printf -- '- src/a.ts: one thing' >> "$H187_LIST"
+assert_eq "HARNESS-187 AC-9: with one item the last block says 1" "$H187_BEFORE
+
+$(h187_line 1)
+exit 0" "$(h187_after)"
+printf -- '\n- src/b.ts: another\n- src/c.ts: a third' >> "$H187_LIST"
+assert_eq "HARNESS-187 AC-9: with three items the last block says 3" "$H187_BEFORE
+
+$(h187_line 3)
+exit 0" "$(h187_after)"
+rm -f "$H187_LIST"
+
 # --- help -------------------------------------------------------------------
 help_out="$( cd "$FIX" && bash scripts/plan.sh --help 2>&1 )"
 assert_eq "plan.sh --help lists the after subcommand" "1" \

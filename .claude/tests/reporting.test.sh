@@ -66,6 +66,7 @@ NEXT_TABLE="$(cat <<'TABLE'
 advance-story|bash scripts/plan.sh $1|bash scripts/plan.sh after $1
 complete-story|bash scripts/plan.sh after $ARGUMENTS[0]
 plan-story|bash scripts/plan.sh <id>
+quick-fix|bash scripts/plan.sh after
 status|bash scripts/phase.sh board
 audit-mutations|bash scripts/plan.sh after
 security-audit|bash scripts/plan.sh after

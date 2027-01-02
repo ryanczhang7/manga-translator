@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# May a push run be skipped? Only when a passing pull request run proved its tree.
+# May a run be skipped? Only when a passing pull request run proved its tree, or
+# when nothing but backlog documents changed.
 #
 #   bash scripts/proven-tree.sh record   # in a pull_request run
-#   bash scripts/proven-tree.sh check    # in a push run
+#   bash scripts/proven-tree.sh check    # in a push or a pull_request run
 #
 #   exit 0  always, except
 #   exit 2  usage (no subcommand, an unknown one, or any argument after it)
@@ -17,7 +18,18 @@
 #          into base) and a newline, and appends `name=proven-tree-<T>` and
 #          `path=<that file>` to GITHUB_OUTPUT. The workflow uploads the file
 #          as an artifact of that name. Any other event: records nothing.
-#          The marker says only "a pull request run saw this tree".
+#          The marker says only "a pull request run saw this tree". Where only
+#          backlog documents changed it records nothing: the gates were skipped,
+#          and a marker would claim they passed.
+#
+# documents only (HARNESS-187): at least one path changed between HEAD^1 and
+#          HEAD, and each begins `docs/backlog/` and ends `.md`. The harness's
+#          gates read none of those, so `check` answers `proven=true` without the
+#          API: on `pull_request`, when HEAD is GITHUB_SHA and has two parents;
+#          on `push`, after conditions 1 and 2 below, when the event's `before`
+#          is HEAD^1, so the push holds nothing else. PROVEN_TREE_FULL_ON wins,
+#          for a project whose gates do read them.
+#          Any other `pull_request` run is `proven=false`.
 #
 # check    In a `push` run, appends `proven=true` to GITHUB_OUTPUT only when
 #          every condition below holds, in this order; the first that does not
@@ -73,6 +85,18 @@ out_ok() {
   return 1
 }
 
+# docs_only   True when only backlog documents changed; DOCS := their paths. Git is
+# told to list a submodule even where its `ignore` setting hides it.
+docs_only() {
+  local list p
+  DOCS=()
+  list="$(git diff -z --no-renames --ignore-submodules=none --name-only 'HEAD^1' HEAD 2>/dev/null | tr '\0' '\n')" || return 1
+  [ -n "$list" ] || return 1
+  while IFS= read -r p; do
+    case "$p" in docs/backlog/*.md) DOCS+=("$p") ;; *) return 1 ;; esac
+  done <<< "$list"
+}
+
 # --- record --------------------------------------------------------------------
 
 not_recorded() { printf 'proven-tree: not recorded %s %s\n' "$D" "$1"; exit 0; }
@@ -84,6 +108,7 @@ if [ "$SUB" = record ]; then
   top="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ] \
     || not_recorded "not a git checkout"
   cd "$top" || not_recorded "not a git checkout"
+  docs_only && not_recorded "only backlog documents changed, and no gate runs for those"
   t="$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" || not_recorded "cannot read HEAD's tree"
   [[ "$t" =~ ^[0-9a-f]{40}$ ]] || not_recorded "cannot read HEAD's tree"
   rel=".claude/state/proven-tree/proven-tree-$t"
@@ -106,8 +131,32 @@ full() {
   exit 0
 }
 
+# full_on <path>   Answers full, and ends, when PROVEN_TREE_FULL_ON matches it.
+full_on() {
+  local pat
+  set -f
+  for pat in ${PROVEN_TREE_FULL_ON-}; do
+    # Unquoted on purpose: the pattern is meant to glob.
+    case "$1" in $pat) full "always-full path $1: matches PROVEN_TREE_FULL_ON" ;; esac
+  done
+  set +f
+}
+
+docs_proven() {
+  printf 'proven-tree: proven %s only backlog documents changed (%s path(s))\n' "$D" "${#DOCS[@]}"
+  printf 'proven=true\n' >> "$GITHUB_OUTPUT"
+  exit 0
+}
+
 # 1. The event and the checkout.
 ev="${GITHUB_EVENT_NAME-}"
+if [ "$ev" = pull_request ] && [ "$CAN_WRITE" = 1 ] \
+   && git rev-parse --verify -q 'HEAD^2' >/dev/null 2>&1 \
+   && ! git rev-parse --verify -q 'HEAD^3' >/dev/null 2>&1 \
+   && [ "$(git rev-parse HEAD 2>/dev/null)" = "${GITHUB_SHA-}" ] && docs_only; then
+  for p in "${DOCS[@]}"; do full_on "$p"; done
+  docs_proven
+fi
 [ "$ev" = push ] || full "GITHUB_EVENT_NAME is $ev, not push"
 for v in GITHUB_REPOSITORY GITHUB_SHA GITHUB_WORKFLOW_REF; do
   [ -n "${!v-}" ] || full "$v is unset"
@@ -151,8 +200,6 @@ if [ -n "$changed" ]; then
   n_changed="$(printf '%s\n' "$changed" | awk 'END { print NR }')"
   n_cats="$(printf '%s\n' "$cats" | awk 'END { print NR }')"
   [ "$n_changed" = "$n_cats" ] || full "cannot classify the changed paths: classify_stdin failed"
-  set -f
-  patterns="${PROVEN_TREE_FULL_ON-}"
   while IFS= read -r line; do
     cat="${line%%$'\t'*}"
     p="${line#*$'\t'}"
@@ -162,12 +209,17 @@ if [ -n "$changed" ]; then
       rust-toolchain|rust-toolchain.toml|.nvmrc|.node-version|.python-version|.tool-versions|go.mod|go.sum|requirements*.txt)
         full "always-full path $p: a toolchain file" ;;
     esac
-    for pat in $patterns; do
-      # Unquoted on purpose: the pattern is meant to glob.
-      case "$p" in $pat) full "always-full path $p: matches PROVEN_TREE_FULL_ON" ;; esac
-    done
+    full_on "$p"
   done <<< "$cats"
-  set +f
+fi
+
+# Documents only, and the push holds nothing before HEAD. Two `before`s, or one
+# that is not a whole sha, do not match. In a commit message the quotes are
+# escaped, so text there is not read as the field.
+before="$(grep -oE '"before"[[:space:]]*:[[:space:]]*"[^"]*"' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null)"
+if [[ "$before" =~ ^\"before\"[[:space:]]*:[[:space:]]*\"([0-9a-f]{40})\"$ ]] \
+   && [ "${BASH_REMATCH[1]}" = "$(git rev-parse 'HEAD^1' 2>/dev/null)" ] && docs_only; then
+  docs_proven
 fi
 
 # 3. The API: the pull request, the marker, the run.

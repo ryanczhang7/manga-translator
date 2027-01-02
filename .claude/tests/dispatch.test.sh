@@ -4171,4 +4171,115 @@ h167_case readme-wrapped
 assert_eq "HARNESS-167 AC-5 control: \`$H167_NOT_REQUIRED\` wrapped across two lines of the bullet is still seen" \
   "$H167_README: its selftest-windows.yml bullet still says: $H167_NOT_REQUIRED" "$(h167_both "$d")"
 
+# ---------------------------------------------------------------------------
+# HARNESS-187 AC-10. A small fix has a command of its own, and the three places
+# that used to lead to a story instead say so. h187_problems <root> prints one
+# line per thing an instruction file does not say, and nothing when they all do.
+# A statement is looked for where its reader acts on it: one sentence of step 1,
+# the one bullet of section 5, one paragraph of /plan-story above the line that
+# creates the story.
+H187_QF=".claude/commands/quick-fix.md"
+H187_PS=".claude/commands/plan-story.md"
+H187_PR=".claude/harness/procedure.md"
+H187_LIST="docs/backlog/follow-ups.md"
+NL_187=$'\n'
+H187_QF_SAYS=('20 counted lines' 'quick/' '/plan-story' 'security' "$H187_LIST" 'Seen to fail:' 'No behaviour change:' 'bash scripts/check-boundaries.sh')
+h187_no() { printf '%s: %s does not say `%s`\n' "$1" "$2" "$3"; }
+h187_none() { printf '%s: %s does not hold both `%s` and `%s`\n' "$1" "$2" "$3" "$4"; }
+h187_problems() {
+  local w l b ok
+  if [ -f "$1/$H187_QF" ]; then
+    load "$1/$H187_QF"; fm_value 'model: '
+    [ "$V" = opus ] || printf '%s: runs on `%s`, not `opus`\n' "$H187_QF" "$V"
+    [ "${#LN[@]}" -lt 50 ] || printf '%s: is %s lines, not under 50\n' "$H187_QF" "${#LN[@]}"
+    flat "$(printf '%s\n' "${LN[@]}")"
+    for w in "${H187_QF_SAYS[@]}"; do
+      case "$F" in *"$w"*) ;; *) h187_no "$H187_QF" "the command" "$w" ;; esac
+    done
+  else printf '%s: is missing\n' "$H187_QF"; fi
+
+  load "$1/$SKILL"; section '## 5. What happens to a finding'
+  mapfile -t LN <<<"$SEC"; blocks_of "${LN[@]}"; b=""
+  for l in "${BL[@]}"; do case "$l" in '- **A Nice-to-have**'*) b="$l" ;; esac; done
+  for w in "$H187_LIST" 'not offered as a story'; do
+    case "$b" in *"$w"*) ;; *) h187_no "$SKILL" "section 5's Nice-to-have bullet" "$w" ;; esac
+  done
+
+  mapfile -t LN < <(procedure_view "$1" | tr -d '\r'); gates_steps; first_step 'the `diff-review` skill'
+  b=""; [ "$K" = -1 ] || { flat "${ST[$K]}"; b="$F"; }
+  ok=0; b="${b//. /.$NL_187}"
+  while IFS= read -r l; do case "$l" in *Nice-to-have*"$H187_LIST"*) ok=1 ;; esac; done <<<"$b"
+  [ "$ok" = 1 ] || h187_none "$H187_PR" "one sentence of the review step" Nice-to-have "$H187_LIST"
+
+  load "$1/$H187_PS"; blocks_of "${LN[@]}"; ok=0
+  for l in "${BL[@]}"; do
+    case "$l" in *scripts/new-story.sh*) break ;; *'/quick-fix'*'instead of writing a story'*) ok=1 ;; esac
+  done
+  [ "$ok" = 1 ] || h187_none "$H187_PS" "one paragraph above new-story.sh" /quick-fix "instead of writing a story"
+  return 0
+}
+
+describe "HARNESS-187 AC-10 the real tree: a small fix goes to /quick-fix, and a Nice-to-have to the list"
+
+assert_eq "HARNESS-187 AC-10: /quick-fix is there, on opus, with its limits; the review skill, the review step and /plan-story send small work to it" \
+  "" "$(h187_problems "$REPO_ROOT")"
+
+describe "HARNESS-187 AC-10 controls: one thing gone from files that say it all"
+
+# h187_fix [<old> <new>]   d := a root that says it all, with <old> replaced in
+# the text of the four files before it is written. `@@` ends one file.
+h187_n=0
+h187_fix() {
+  local t f
+  t='---
+description: x
+model: opus
+---
+
+A change of at most 20 counted lines, nothing of security, on `quick/<slug>`.
+Anything else is /plan-story. With no argument, take from docs/backlog/follow-ups.md.
+Commit with `Seen to fail:` or `No behaviour change:`, then run `bash scripts/check-boundaries.sh`.
+@@
+## 5. What happens to a finding
+
+- **A Nice-to-have** is a line in
+  docs/backlog/follow-ups.md. It is not offered as a story.
+- **Another** docs/backlog/follow-ups.md, not offered as a story.
+@@
+**GATES → REVIEW.** x
+
+1. Review it with the `diff-review` skill. File each Nice-to-have
+   in docs/backlog/follow-ups.md. Go on.
+2. Then docs/backlog/follow-ups.md.
+@@
+Small enough? Use /quick-fix instead
+of writing a story.
+
+1. Run `bash scripts/new-story.sh`, never /quick-fix instead of writing a story.
+'
+  [ "$#" = 0 ] || t="${t/"$1"/"$2"}"
+  h187_n=$((h187_n + 1)); d="$WORK/h187-$h187_n"
+  mkdir -p "$d/.claude/commands" "$d/.claude/harness" "$d/.claude/skills/diff-review"
+  : > "$d/$ADVANCE"
+  for f in "$H187_QF" "$SKILL" .claude/harness/procedure.md "$H187_PS"; do
+    printf '%s' "${t%%@@$'\n'*}" > "$d/$f"; t="${t#*@@$'\n'}"
+  done
+}
+h187_fix
+assert_eq "HARNESS-187 AC-10 control: four files that say it all give no line" "" "$(h187_problems "$d")"
+h187_fix; rm -f "$d/$H187_QF"
+assert_eq "HARNESS-187 AC-10 control: with no quick-fix.md, exactly that" "$H187_QF: is missing" "$(h187_problems "$d")"
+# Each row: the words taken out of the text above, and the one line that follows.
+while IFS='|' read -r _old _want; do
+  h187_fix "$_old" gone
+  assert_eq "HARNESS-187 AC-10 control: without \`$_old\`, exactly the one line that says so" "$_want" "$(h187_problems "$d")"
+done <<EOF_ROWS
+opus|$H187_QF: runs on \`gone\`, not \`opus\`
+20 counted lines|$(h187_no "$H187_QF" "the command" '20 counted lines')
+security|$(h187_no "$H187_QF" "the command" security)
+not offered as a story|$(h187_no "$SKILL" "section 5's Nice-to-have bullet" 'not offered as a story')
+File each Nice-to-have|$(h187_none "$H187_PR" "one sentence of the review step" Nice-to-have "$H187_LIST")
+Use /quick-fix|$(h187_none "$H187_PS" "one paragraph above new-story.sh" /quick-fix "instead of writing a story")
+EOF_ROWS
+
 summary "dispatch"

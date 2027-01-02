@@ -240,7 +240,7 @@ pt() {
     case "$o" in -*) ;; *) envs+=("$o") ;; esac
   done
   ( cd "$dir" && env -u GITHUB_EVENT_NAME -u GITHUB_REPOSITORY -u GITHUB_SHA \
-      -u GITHUB_WORKFLOW_REF -u GITHUB_OUTPUT -u PROVEN_TREE_FULL_ON \
+      -u GITHUB_WORKFLOW_REF -u GITHUB_OUTPUT -u GITHUB_EVENT_PATH -u PROVEN_TREE_FULL_ON \
       -u CLAUDE_PROJECT_DIR -u HARNESS_DIR -u GH_TOKEN -u GITHUB_TOKEN \
       GH_STUB_DIR="$W/stub" PATH="$STUB_PATH" ${envs[@]+"${envs[@]}"} \
       "$BASH" scripts/proven-tree.sh "$@" ) > "$W/stdout" 2> "$W/stderr"
@@ -754,5 +754,149 @@ crlf|the shipped file with CRLF endings
 above|with the docs rule standing above the test rules
 EOF_KINDS
 assert_eq "HARNESS-183 AC-2/AC-3 premise: in every run above the file on disk was the one the case names" "" "$H183_READ"
+
+# ---------------------------------------------------------------------------
+# HARNESS-187. Nothing the gates run reads the backlog's markdown, so a change
+# of nothing else is proven without asking the API: on a pull request, and on a
+# push whose `before` shows that HEAD's first parent is all there was before it.
+#
+# Each case is one assertion over the whole answer. Where the rule does not
+# apply the answer is the one the script gave before the rule existed, word for
+# word. The stub answers nothing on a pull request, and on a push it calls the
+# merge proven: an answer that came from the API says so, in the log too.
+git -C "$R" checkout -q --detach "$BASE"
+mkdir -p "$R/docs/backlog/stories"
+for _n in A B; do printf 'story %s\nof two lines\n' "$_n" > "$R/docs/backlog/stories/$_n.md"; done
+printf 'export const old = 1\nexport const of = 2\n' > "$R/src/old.ts"
+git -C "$R" add -A >/dev/null 2>&1
+git -C "$R" commit -qm "two stories" >/dev/null 2>&1
+H187_BASE="$(git -C "$R" rev-parse HEAD)"
+
+# h187_pr <kind>   A pull request of that change. HD := its head, one commit on
+# H187_BASE; MG := GitHub's merge of it. Every kind but `empty` also edits story A.
+h187_pr() {
+  git -C "$R" checkout -q --detach "$H187_BASE"
+  [ "$1" = empty ] || printf 'edited\n' >> "$R/docs/backlog/stories/A.md"
+  case "$1" in
+    backlog) printf 'new\n' > "$R/docs/backlog/stories/café.md"; rm -f "$R/docs/backlog/stories/B.md" ;;
+    wiki)    mkdir -p "$R/docs/wiki"; printf 'a page\n' > "$R/docs/wiki/a.md" ;;
+    readme)  printf 'a project\n' > "$R/README.md" ;;
+    png)     printf 'a picture\n' > "$R/docs/backlog/x.png" ;;
+    out)     git -C "$R" mv docs/backlog/stories/B.md src/x.ts ;;
+    in)      git -C "$R" mv src/old.ts docs/backlog/old.md ;;
+    submodule) git -C "$R" update-index --cacheinfo 160000,2222222222222222222222222222222222222222,lib/engine ;;
+  esac
+  git -C "$R" add -A >/dev/null 2>&1
+  git -C "$R" commit -q --allow-empty -m "pr head: $1" >/dev/null 2>&1
+  HD="$(git -C "$R" rev-parse HEAD)"
+  git -C "$R" checkout -q --detach "$H187_BASE"
+  git -C "$R" merge -q --no-ff -m "Merge pull request" "$HD" >/dev/null 2>&1
+  MG="$(git -C "$R" rev-parse HEAD)"
+}
+# h187_is <what> <stdout> <GITHUB_OUTPUT> <gh log>   The run just made, whole.
+h187_is() {
+  assert_eq "HARNESS-187 $1" "exit 0
+$2
+$3$4" "exit $RC
+$OUT
+$GHO$GHLOG"
+}
+H187_YES="proven-tree: proven $D only backlog documents changed (3 path(s))"
+H187_PR_NO="$FULL GITHUB_EVENT_NAME is pull_request, not push"
+
+describe "HARNESS-187 AC-7: a pull request of backlog markdown alone is proven, and no other"
+
+stub_reset
+while IFS='|' read -r _k _what; do
+  h187_pr "$_k"
+  pt "$R" "$MG" GITHUB_EVENT_NAME=pull_request -- check
+  h187_is "AC-7: with $_what the answer is full" "$H187_PR_NO" "$FALSE" ""
+done <<'EOF_KINDS'
+wiki|a story and docs/wiki/a.md changed
+readme|a story and README.md changed
+png|a story and docs/backlog/x.png changed
+out|a story renamed to src/x.ts
+in|a source file renamed into docs/backlog/
+empty|nothing changed
+EOF_KINDS
+h187_pr backlog
+H187_M="$MG"; H187_H="$HD"; H187_T="$(tree_of "$MG")"
+pt "$R" "$H187_M" GITHUB_EVENT_NAME=pull_request -- check
+h187_is "AC-7: a story edited, one added under a non-ASCII name and one deleted: proven, three paths, no API call" \
+  "$H187_YES" "$TRUE" ""
+pt "$R" "$H187_M" GITHUB_EVENT_NAME=pull_request PROVEN_TREE_FULL_ON='docs/*' -- check
+assert_eq "HARNESS-187 AC-7: PROVEN_TREE_FULL_ON naming those paths wins on a pull request" "exit 0, $FULL, $FALSE" \
+  "exit $RC, ${OUT:0:${#FULL}}, $GHO$GHLOG"
+pt "$R" "$H187_H" GITHUB_EVENT_NAME=pull_request -- check
+h187_is "AC-7: with the head checked out and not its merge, the answer is full" "$H187_PR_NO" "$FALSE" ""
+pt "$R" "$H187_M" GITHUB_EVENT_NAME=pull_request GITHUB_SHA="$H187_H" -- check
+h187_is "AC-7: with GITHUB_SHA not HEAD, the answer is full" "$H187_PR_NO" "$FALSE" ""
+printf '%s\n' "$H187_M" > "$R/.git/shallow"
+pt "$R" "$H187_M" GITHUB_EVENT_NAME=pull_request -- check
+rm -f "$R/.git/shallow"
+h187_is "AC-7: in a checkout of depth 1, the answer is full" "$H187_PR_NO" "$FALSE" ""
+# The variable means "run in full", and a marker would claim a full run passed.
+pt "$R" "$H187_M" GITHUB_EVENT_NAME=pull_request PROVEN_TREE_FULL_ON='docs/*' -- record
+assert_eq "HARNESS-187 AC-7: record records nothing for it, even where PROVEN_TREE_FULL_ON names those paths" \
+  "exit 0, output [], marker absent, said recorded: no" \
+  "exit $RC, output [$GHO$GHLOG], marker $([ -e "$R/.claude/state/proven-tree" ] && printf present || printf absent), said recorded: $(case "$OUT" in *"proven-tree: recorded"*) printf yes ;; *) printf no ;; esac)"
+
+describe "HARNESS-187 AC-8: so is a push of one commit or one merge of it, when before is HEAD's first parent"
+
+H187_EV="$W/event.json"
+h187_event() { # <sha>...   the payload, with a `before` line for each
+  { printf '{\n'; [ "$#" = 0 ] || printf '  "before": "%s",\n' "$@"; printf '  "ref": "refs/heads/main"\n}\n'; } > "$H187_EV"
+}
+# The API would prove the merge, and its answer would not be this rule's.
+stub_proven "$H187_M" "$H187_T" "$H187_H"
+h187_event "$H187_BASE"
+pt "$R" "$H187_M" GITHUB_EVENT_PATH="$H187_EV" -- check
+h187_is "AC-8: a push of one merge is proven with no API call" "$H187_YES" "$TRUE" ""
+pt "$R" "$H187_H" GITHUB_EVENT_PATH="$H187_EV" -- check
+h187_is "AC-8: a push of one commit is proven with no API call" "$H187_YES" "$TRUE" ""
+pt "$R" "$H187_M" GITHUB_EVENT_PATH="$H187_EV" PROVEN_TREE_FULL_ON='docs/*' -- check
+h187_is "AC-8: PROVEN_TREE_FULL_ON naming those paths wins on a push" \
+  "$FULL always-full path docs/backlog/stories/A.md: matches PROVEN_TREE_FULL_ON" "$FALSE" ""
+
+H187_API="proven-tree: proven $D tree $H187_T, pull_request run $RUN_ID"
+H187_CALLS="$(L_PULLS "$H187_M"; L_MARK "$H187_T"; L_RUN "$RUN_ID")"
+while IFS='|' read -r _k _what; do
+  _ev="GITHUB_EVENT_PATH=$H187_EV"
+  case "$_k" in
+    older) h187_event "$BASE" ;;
+    none)  h187_event ;;
+    two)   h187_event "$H187_BASE" "$BASE" ;;
+    nofile) _ev="GITHUB_EVENT_PATH=$W/no-such-event.json" ;;
+    unset) _ev="-GITHUB_EVENT_PATH" ;;
+  esac
+  pt "$R" "$H187_M" "$_ev" -- check
+  h187_is "AC-8: $_what: the API is asked, as before" "$H187_API" "$TRUE" "$H187_CALLS"
+done <<'EOF_KINDS'
+older|a push of more, before being older than HEAD's first parent
+none|an event with no before
+two|an event with two befores
+nofile|an event file that is not there
+unset|GITHUB_EVENT_PATH unset
+EOF_KINDS
+stub_proven "$M_A" "$T_A" "$H_A"
+h187_event "$BASE"
+pt "$R" "$M_A" GITHUB_EVENT_PATH="$H187_EV" -- check
+h187_is "AC-8: a push of one merge that changes source: the API is asked, as before" \
+  "proven-tree: proven $D tree $T_A, pull_request run $RUN_ID" "$TRUE" "$(L_PULLS "$M_A"; L_MARK "$T_A"; L_RUN "$RUN_ID")"
+
+describe "HARNESS-187 AC-7, return 1: a submodule moved beside a story is seen, where its ignore setting hides it"
+
+# `ignore = all` keeps it out of a plain `git diff`. On the base first; its directory
+# stays empty, as in a checkout without submodules. Last, because H187_BASE changes.
+git -C "$R" checkout -q --detach "$H187_BASE"
+mkdir -p "$R/lib/engine"
+printf '[submodule "engine"]\n\tpath = lib/engine\n\turl = https://example.invalid/engine\n\tignore = all\n' > "$R/.gitmodules"
+git -C "$R" update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,lib/engine
+git -C "$R" add -A >/dev/null 2>&1
+git -C "$R" commit -qm "a submodule" >/dev/null 2>&1
+H187_BASE="$(git -C "$R" rev-parse HEAD)"
+h187_pr submodule
+pt "$R" "$MG" GITHUB_EVENT_NAME=pull_request -- check
+h187_is "AC-7: with a story and a submodule marked ignore = all changed the answer is full" "$H187_PR_NO" "$FALSE" ""
 
 summary "proven-tree"

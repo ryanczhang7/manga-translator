@@ -141,11 +141,11 @@ while read -r n v; do
   [ "$got" = "$v" ] || wrong="$wrong $n=${got:-<none>}(want $v)"
 done <<'COUNTS'
 attest 265
-boundaries 829
+boundaries 847
 briefs 31
 ci-local 78
 classify 107
-dispatch 370
+dispatch 379
 doctor 328
 floors 9
 gate-reminder 172
@@ -158,11 +158,11 @@ mutate 330
 new-story 84
 phase 286
 phase-guard 598
-plan 367
+plan 371
 policy 44
 procedure 830
 profiles 132
-proven-tree 249
+proven-tree 271
 refresh 226
 reporting 53
 rules-trim 261

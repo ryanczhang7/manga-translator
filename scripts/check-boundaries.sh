@@ -316,6 +316,261 @@ if [ -z "$sid" ] && ! grep -qE '^BOOTSTRAPPED=yes' .claude/harness/project.conf 
   fi
 fi
 
+# The two functions block 3j and the quick rules both read suppressions with.
+# suppression_needles   One `<rule id>|<ERE>` row per directive. Every ERE is
+# anchored on the comment opener, and the directive is the first thing after it,
+# so a comment that MENTIONS a directive is not one. The opener must begin the
+# line or follow whitespace or one of `;,)}` - `(^|[[:space:];,)}])`, spelled
+# out in every row - so `foo();// eslint-disable-line` and `x = eval(s)# noqa`
+# are caught. hadolint and shellcheck honour only a whole-line comment, so their
+# rows anchor to the start of the line instead.
+#
+# The anchor is a trade, not a free lunch. It keeps a `#` or `//` that follows a
+# quote or a `/` from counting, which is what keeps `"# noqa: S307"` and
+# `http://x/#noqa:frag` clean - and the same rule misses a real directive glued
+# to those characters or to a word. Known misses, each honoured by its tool:
+# after a closing quote (`s = "a"# noqa`), after an identifier or a digit
+# (`x=1# noqa`, `foo// eslint-disable-line`), after `]`
+# (`a[0]// eslint-disable-line`), and after `(` or `{`
+# (`fn f(#[allow(unused)] x: u32)`, `{// eslint-disable-line`). A miss is a
+# directive this rule does not see, not one it waves through; widen the class
+# only with a C-3-style control showing the string and URL cases stay clean.
+# The rows are data: a new directive is a new row and nothing else.
+#
+# The stub-* rows are a different kind: a stub stands in for an implementation,
+# and the claim it breaks is "full coverage of the behaviour the story claims",
+# not "the tests are frozen". A stub is an expression, not a comment, so it sits
+# after `(`, `=`, `>`, `,` or `|` as readily as after whitespace, and its anchor
+# is anything but an identifier character or a quote (double, single or
+# backtick), spelled out in every stub row - so `foo(todo!())` and
+# `_ => todo!()` are caught, and `"todo!()"` and `my_todo!(` are not. The rows read a line, not a token stream, so a COMMENT
+# quoting a stub is refused too; that false positive is accepted, and one
+# ## Suppressions line clears it. One example line each, verbatim, so a probe
+# that widens the category test below has a real line per rule:
+#   throw new Error("not implemented")
+#   todo!()
+#   unimplemented!("later")
+#   raise NotImplementedError
+#   push_error("not implemented")
+#   } catch (e) {}
+# stub-throw lets the message carry a prefix inside the quotes, so TypeScript's
+# own quick fix, `throw new Error("Method not implemented.")`, is caught, and so
+# are `not yet implemented` and `NOT IMPLEMENTED`; `"could not open the file"`
+# is not. stub-gd's `false` must end the identifier, so `assert(false_positives
+# == 0)` is clean.
+# `raise NotImplementedError` has one legitimate use, the abstract method, and
+# suppression_hits drops a stub-raise hit whose two previous ADDED lines in the
+# same hunk are a `def` and, above it, `@abstractmethod` or `@abc.abstractmethod`.
+# A decorator that is context is not in the diff, so it does not excuse the raise.
+#
+# An empty handler is usually two lines: an opener, and its closer as the very
+# next ADDED line in the same hunk. A row reads one line, so that shape is not a
+# row; suppression_hits keeps that window itself - see below. The two empty-handler
+# rows are the ONE-line shape the window cannot see, `} catch (e) {}` and
+# `except: pass`, under the same rule id, so one ## Suppressions line declares
+# either; a one-line handler with a body matches neither. The two opener shapes:
+#   } catch (e) {
+#   except Exception:
+# A brace opener must end in `{` and its closer begin with `}`, so `} finally {`
+# closes it too; a colon opener's closer is a lone `pass` or `...`. Allman braces
+# and `.catch(() => {` are not openers, and `catch (e) { log(e) }` has a body.
+# Under --unified=0 an opener that is context never reaches the awk, so a closer
+# added under an existing handler is not refused.
+#
+# The table reaches awk in its input stream, never through `awk -v`: -v
+# processes escapes, and gawk turns `\[` into `[` and dies on the bracket.
+suppression_needles() {
+  cat <<'NEEDLES'
+eslint-disable|(^|[[:space:];,)}])(//|/\*)[[:space:]]*eslint-disable([[:space:]]|-next-line|-line|$|\*/)
+ts-ignore|(^|[[:space:];,)}])//[[:space:]]*@ts-(ignore|nocheck|expect-error)([^A-Za-z-]|$)
+biome-ignore|(^|[[:space:];,)}])(//|/\*)[[:space:]]*biome-ignore[[:space:]]
+noqa|(^|[[:space:];,)}])#[[:space:]]*noqa([[:space:]:]|$)
+type-ignore|(^|[[:space:];,)}])#[[:space:]]*type:[[:space:]]*ignore([[:space:][]|$)
+rust-allow|(^|[[:space:];,)}])#!?\[(allow|expect)\(
+gd-warning-ignore|(^|[[:space:];,)}])@warning_ignore\(
+coverage-ignore|(^|[[:space:];,)}])(//|/\*)[[:space:]]*(istanbul|c8|v8)[[:space:]]+ignore([[:space:]]|$|\*/)
+no-cover|(^|[[:space:];,)}])#[[:space:]]*pragma:[[:space:]]*no[[:space:]]+(cover|branch)([^A-Za-z]|$)
+stryker-disable|(^|[[:space:];,)}])(//|/\*|#)[[:space:]]*Stryker[[:space:]]+disable([[:space:]]|$|\*/)
+hadolint-ignore|^[[:space:]]*#[[:space:]]*hadolint[[:space:]]+ignore=
+shellcheck-disable|^[[:space:]]*#[[:space:]]*shellcheck[[:space:]]+disable=
+stub-throw|(^|[^A-Za-z0-9_"'`])throw[[:space:]]+(new[[:space:]]+)?(NotImplementedError[[:space:]]*\(|Error[[:space:]]*\([[:space:]]*["'`][^"'`]*([Nn]ot[[:space:]]*([Yy]et[[:space:]]*)?[Ii]mplemented|NOT[[:space:]]*IMPLEMENTED|TODO|[Uu]nimplemented))
+stub-todo|(^|[^A-Za-z0-9_"'`])(todo|unimplemented|unreachable)!\(
+stub-raise|(^|[^A-Za-z0-9_"'`])raise[[:space:]]+NotImplementedError([[:space:](]|$)
+stub-gd|(^|[^A-Za-z0-9_"'`])(push_error|assert)\([[:space:]]*(false([^A-Za-z0-9_]|$)|"[Nn]ot[[:space:]]+implemented)
+empty-handler|(^|[^A-Za-z0-9_"'`])catch([[:space:]]*\([^)]*\))?[[:space:]]*[{][[:space:]]*[}]
+empty-handler|^[[:space:]]*except([[:space:]]+[^:]+)?:[[:space:]]*(pass|\.\.\.)[[:space:]]*(#.*)?$
+NEEDLES
+}
+
+# suppression_hits   stdin: the needle table, a `--8<-- diff` line, then one
+# file's `git show --unified=0` diff. The diff is asked for with `--no-color`,
+# because every anchor below (`^diff --git `, `^@@ `, `^\+`) is a start-of-line
+# match and a colour escape sits before the first character of each of those
+# lines. Prints `<line no>|<rule id>|<line, trimmed>`
+# per rule id an ADDED line matches, in table order; a second row of an id
+# already printed for the line prints nothing more. Only lines after the
+# first `@@` are hunk lines, so the `+++` header is skipped as a header and an
+# added line that happens to begin `++` is still read. The leading `+` is removed
+# before matching, or the `^` of every opener anchor would see it.
+#
+# It also keeps a window over the ADDED lines: the previous one's text (p1), the
+# one before it (p2), and, when p1 was a handler opener, its kind (pk), line
+# number and trimmed text. A hunk header or a `diff --git` line clears all of
+# it, and so does a context line; a `-` line or a `\ No newline` marker does
+# not, because neither sits between two added lines of one hunk. An added line
+# that is not the armed opener's closer disarms it. So an opener whose very
+# next added line is its closer prints `<opener line no>|empty-handler|<opener,
+# trimmed>`, once. A row hit on any line of a handler does not stand in for the
+# handler. The line is still tested as an opener and as a closer, so
+# `except:  # noqa: E722` over `pass` prints both `noqa` and `empty-handler` at
+# the opener's line, and `pass  # noqa: SIM105` under `except ValueError:` prints
+# `noqa` at its own line and `empty-handler` at the opener's. Every row is
+# tested, so a directive never hides what else the line is:
+# `} catch {} // eslint-disable-line no-empty` prints `eslint-disable`, then
+# `empty-handler`, and `raise NotImplementedError  # pragma: no cover` prints
+# `no-cover`, then `stub-raise`, each pair at that line; declaring one does not
+# declare the other. A line that reported empty-handler through a row gets no
+# second one from the window when it is also an opener, so
+# `} catch (A e) {} catch (B e) {` over `}` is refused once. A stub-raise
+# hit is dropped when p1 is a `def` and p2 an
+# `@abstractmethod` - three adjacent added lines, nothing looser - and only that
+# id: the line's other rows are still tested, so `# pragma: no cover` on an
+# abstract method's raise is refused as no-cover. The opener
+# anchor is the stub rows' anchor; its single quote is built from `%c` because
+# this program sits inside a single-quoted shell string.
+suppression_hits() {
+  awk '
+    BEGIN {
+      O = "(^|[^A-Za-z0-9_\"" sprintf("%c", 39) "`])"
+      bo = O "catch([[:space:]]*\\([^)]*\\))?[[:space:]]*[{][[:space:]]*$"
+    }
+    function clear() { p1 = ""; p2 = ""; pk = "" }
+    !d && $0 == "--8<-- diff" { d = 1; next }
+    !d { i = index($0, "|"); if (i) { n++; id[n] = substr($0, 1, i - 1); re[n] = substr($0, i + 1) }; next }
+    /^diff --git / { inh = 0; clear(); next }
+    /^@@ / { h = $0; sub(/^@@ -[0-9,]+ \+/, "", h); sub(/[^0-9].*$/, "", h); ln = h + 0; inh = 1; clear(); next }
+    !inh { next }
+    /^\+/ {
+      s = substr($0, 2); eh = 0; split("", seen)
+      t = s; gsub(/^[[:space:]]+|[[:space:]]+$/, "", t)
+      for (k = 1; k <= n; k++) {
+        if ((id[k] in seen) || s !~ re[k]) continue
+        if (id[k] == "stub-raise" && p1 ~ /^[[:space:]]*(async[[:space:]]+)?def[[:space:]]/ && p2 ~ /^[[:space:]]*@(abc\.)?abstractmethod/) continue
+        printf "%d|%s|%s\n", ln, id[k], t
+        seen[id[k]] = 1
+        if (id[k] == "empty-handler") eh = 1
+      }
+      if (!peh && (pk == "brace" && s ~ /^[[:space:]]*[}]/ || pk == "colon" && s ~ /^[[:space:]]*(pass|\.\.\.)[[:space:]]*(#.*)?$/))
+        printf "%d|empty-handler|%s\n", pln, pt
+      pk = ""
+      if (s ~ bo) pk = "brace"
+      else if (s ~ /^[[:space:]]*except([[:space:]]+[^:]+)?:[[:space:]]*(#.*)?$/) pk = "colon"
+      if (pk != "") { pln = ln; peh = eh; pt = s; gsub(/^[[:space:]]+|[[:space:]]+$/, "", pt) }
+      p2 = p1; p1 = s
+      ln++; next
+    }
+    /^-/ || /^\\/ { next }
+    { clear(); ln++ }
+  '
+}
+
+# quick_rules   What a branch named `quick/...` that no story claims is held to
+# (HARNESS-187). It carries a small fix without a story, so nothing else here
+# says what may be in it: 20 counted lines, an allow-list of paths, no
+# suppression, and evidence in a commit message. Every finding is reported.
+#
+# Paths are refused unless listed, so a gate script added later is refused until
+# somebody allows it. git quotes a name only when it holds a quote, a backslash
+# or a control character; such a name is refused, since no rule here could read
+# it. A submodule (mode 160000, on either side) is refused whatever its category:
+# its one or two lines say nothing about the code it brings in, and `--numstat`
+# does not give the mode, so `--raw` does. Git is told to list one even where its
+# `ignore` setting hides it.
+# Counted is added plus deleted, over all but tests, documents and VERSION.
+#
+# What no script can check: that the pasted output is real, and that `No
+# behaviour change:` is true. Whoever reads the pull request judges that.
+QUICK_LIMIT=20
+quick_diff() { git -c core.quotePath=false --literal-pathspecs diff --no-renames --no-color --no-ext-diff --ignore-submodules=none "$@"; }
+quick_rules() {
+  local qn="$ROOT/.claude/state/check-boundaries/quick-num-$$.txt" qc="$ROOT/.claude/state/check-boundaries/quick-cat-$$.txt"
+  local was=$fail gone subs table add del p cat name no counted=0 outside=0 tests=0 n rid text c proven=0 hint=""
+  fail=0
+  if ! quick_diff --numstat "$BASE"...HEAD > "$qn" 2>/dev/null \
+     || ! gone="$(quick_diff --name-only --diff-filter=D "$BASE"...HEAD 2>/dev/null)" \
+     || ! subs="$(quick_diff --raw "$BASE"...HEAD 2>/dev/null | awk -F '\t' '$1 ~ /^:(160000|[0-7]+ 160000) / { print $2 }')"; then
+    problem "quick branch: the diff against $BASE could not be read, so nothing can say what this branch changes"
+    return
+  fi
+  cut -f3- "$qn" | classify_stdin > "$qc"
+  table="$(suppression_needles)"
+  # A path classify_stdin gave no line for has an empty category: refused.
+  while IFS=$'\t' read -r add del p <&3; do
+    IFS=$'\t' read -r cat _ <&4 || cat=""
+    name="${p##*/}"; no=""
+    case "$cat" in
+      harness)
+        case "$p" in
+          .claude/agents/*|.claude/commands/*|.claude/skills/*|.claude/tests/*.sh) ;;
+          .claude/harness/procedure.md|.claude/harness/VERSION) ;;
+          scripts/plan.sh|scripts/new-story.sh|scripts/story.sh|scripts/procedure.sh|scripts/tidy.sh) ;;
+          scripts/task.sh|scripts/dev.sh|scripts/doctor.sh|scripts/host-load.sh|scripts/run-status.sh|scripts/refresh-harness.sh) ;;
+          *) no="a harness path that is not on the list" ;;
+        esac ;;
+      docs) case "$p" in docs/backlog/stories/*) no="a story file" ;; esac ;;
+      source|test)
+        case "/$p" in */.*) no="a hidden file or directory" ;; esac
+        case "$name" in
+          *.config.*|*.toml|*.ini|*.cfg|*.lock|biome.json*|package.json|Makefile|justfile) no="a settings file" ;;
+        esac ;;
+      *) no="its category is ${cat:-unknown}" ;;
+    esac
+    case "$p" in \"*) no="a name git has to quote" ;; esac
+    case $'\n'"$subs"$'\n' in *$'\n'"$p"$'\n'*) no="a submodule" ;; esac
+    case "$cat:$p" in
+      test:*|harness:.claude/tests/*)
+        tests=1
+        case $'\n'"$gone"$'\n' in *$'\n'"$p"$'\n'*) no="a test file, deleted" ;; esac ;;
+      docs:*|harness:.claude/harness/VERSION) ;;
+      *) if [ "$add" = - ]; then
+           problem "quick branch: '$p' is binary, so its lines cannot be counted"
+         else
+           counted=$((counted + add + del))
+         fi ;;
+    esac
+    [ "$cat" = docs ] || outside=1
+    [ -z "$no" ] || problem "quick branch: '$p' may not change without a story ($no)"
+    [ "$cat" = source ] && [ "$add" != 0 ] || continue
+    { printf '%s\n--8<-- diff\n' "$table"; quick_diff --unified=0 "$BASE"...HEAD -- "$p"; } > "$cp" \
+      || problem "quick branch: the diff of '$p' could not be read, so nothing can say it adds no suppression"
+    while IFS='|' read -r n rid text; do
+      [ -z "$n" ] || problem "quick branch: '$p' line $n adds a suppression [$rid]: $text. A suppression needs a story."
+    done <<< "$(suppression_hits < "$cp")"
+  done 3< "$qn" 4< "$qc"
+
+  [ "$counted" -le "$QUICK_LIMIT" ] \
+    || problem "quick branch: $counted counted lines, and the limit is $QUICK_LIMIT. Split it, or write a story."
+
+  # Each message by itself: the output block belongs to the line it is under.
+  if [ "$outside" = 1 ]; then
+    for c in $(git rev-list "$BASE"..HEAD 2>/dev/null); do
+      git log -1 --no-color --format=%B "$c" > "$cp" 2>/dev/null
+      if grep -qE '^No behaviour change:[[:space:]]*[^[:space:]]' "$cp"; then proven=1; break; fi
+      [ "$tests" = 1 ] || continue
+      awk 'on { print } /^Seen to fail:/ { on = 1 }' "$cp" > "$dp"
+      if has_pasted_output < "$dp"; then proven=1; break; fi
+    done
+    [ "$tests" = 1 ] || hint=" This branch changes no test file, so only the second will do."
+    [ "$proven" = 1 ] || problem "quick branch: no commit message carries its evidence. Write a line \`Seen to fail: <test>\` with the failing output under it, fenced or indented by four spaces, or a line \`No behaviour change: <reason>\`.$hint"
+  fi
+
+  [ "$fail" -eq 0 ] && ok "quick branch: $counted counted line(s), limit $QUICK_LIMIT"
+  [ "$was" -eq 0 ] || fail=$was
+}
+if [ -z "$sid" ] && [ -z "${claimants:-}" ]; then
+  case "$br" in quick/*) quick_rules ;; esac
+fi
+
 if [ -z "$sid" ]; then
   # Not an error: a harness PR, or a branch whose story does not exist yet.
   # But it is said out loud, because eight skipped checks and eight passing
@@ -760,163 +1015,9 @@ fi
 # loosened (HARNESS-083; project_conf_loosenings, below), not scanned for
 # directives.
 #
-# suppression_needles   One `<rule id>|<ERE>` row per directive. Every ERE is
-# anchored on the comment opener, and the directive is the first thing after it,
-# so a comment that MENTIONS a directive is not one. The opener must begin the
-# line or follow whitespace or one of `;,)}` - `(^|[[:space:];,)}])`, spelled
-# out in every row - so `foo();// eslint-disable-line` and `x = eval(s)# noqa`
-# are caught. hadolint and shellcheck honour only a whole-line comment, so their
-# rows anchor to the start of the line instead.
+# suppression_needles and suppression_hits are defined above, before the exit
+# for a branch no story claims, because the quick rules call them too.
 #
-# The anchor is a trade, not a free lunch. It keeps a `#` or `//` that follows a
-# quote or a `/` from counting, which is what keeps `"# noqa: S307"` and
-# `http://x/#noqa:frag` clean - and the same rule misses a real directive glued
-# to those characters or to a word. Known misses, each honoured by its tool:
-# after a closing quote (`s = "a"# noqa`), after an identifier or a digit
-# (`x=1# noqa`, `foo// eslint-disable-line`), after `]`
-# (`a[0]// eslint-disable-line`), and after `(` or `{`
-# (`fn f(#[allow(unused)] x: u32)`, `{// eslint-disable-line`). A miss is a
-# directive this rule does not see, not one it waves through; widen the class
-# only with a C-3-style control showing the string and URL cases stay clean.
-# The rows are data: a new directive is a new row and nothing else.
-#
-# The stub-* rows are a different kind: a stub stands in for an implementation,
-# and the claim it breaks is "full coverage of the behaviour the story claims",
-# not "the tests are frozen". A stub is an expression, not a comment, so it sits
-# after `(`, `=`, `>`, `,` or `|` as readily as after whitespace, and its anchor
-# is anything but an identifier character or a quote (double, single or
-# backtick), spelled out in every stub row - so `foo(todo!())` and
-# `_ => todo!()` are caught, and `"todo!()"` and `my_todo!(` are not. The rows read a line, not a token stream, so a COMMENT
-# quoting a stub is refused too; that false positive is accepted, and one
-# ## Suppressions line clears it. One example line each, verbatim, so a probe
-# that widens the category test below has a real line per rule:
-#   throw new Error("not implemented")
-#   todo!()
-#   unimplemented!("later")
-#   raise NotImplementedError
-#   push_error("not implemented")
-#   } catch (e) {}
-# stub-throw lets the message carry a prefix inside the quotes, so TypeScript's
-# own quick fix, `throw new Error("Method not implemented.")`, is caught, and so
-# are `not yet implemented` and `NOT IMPLEMENTED`; `"could not open the file"`
-# is not. stub-gd's `false` must end the identifier, so `assert(false_positives
-# == 0)` is clean.
-# `raise NotImplementedError` has one legitimate use, the abstract method, and
-# suppression_hits drops a stub-raise hit whose two previous ADDED lines in the
-# same hunk are a `def` and, above it, `@abstractmethod` or `@abc.abstractmethod`.
-# A decorator that is context is not in the diff, so it does not excuse the raise.
-#
-# An empty handler is usually two lines: an opener, and its closer as the very
-# next ADDED line in the same hunk. A row reads one line, so that shape is not a
-# row; suppression_hits keeps that window itself - see below. The two empty-handler
-# rows are the ONE-line shape the window cannot see, `} catch (e) {}` and
-# `except: pass`, under the same rule id, so one ## Suppressions line declares
-# either; a one-line handler with a body matches neither. The two opener shapes:
-#   } catch (e) {
-#   except Exception:
-# A brace opener must end in `{` and its closer begin with `}`, so `} finally {`
-# closes it too; a colon opener's closer is a lone `pass` or `...`. Allman braces
-# and `.catch(() => {` are not openers, and `catch (e) { log(e) }` has a body.
-# Under --unified=0 an opener that is context never reaches the awk, so a closer
-# added under an existing handler is not refused.
-#
-# The table reaches awk in its input stream, never through `awk -v`: -v
-# processes escapes, and gawk turns `\[` into `[` and dies on the bracket.
-suppression_needles() {
-  cat <<'NEEDLES'
-eslint-disable|(^|[[:space:];,)}])(//|/\*)[[:space:]]*eslint-disable([[:space:]]|-next-line|-line|$|\*/)
-ts-ignore|(^|[[:space:];,)}])//[[:space:]]*@ts-(ignore|nocheck|expect-error)([^A-Za-z-]|$)
-biome-ignore|(^|[[:space:];,)}])(//|/\*)[[:space:]]*biome-ignore[[:space:]]
-noqa|(^|[[:space:];,)}])#[[:space:]]*noqa([[:space:]:]|$)
-type-ignore|(^|[[:space:];,)}])#[[:space:]]*type:[[:space:]]*ignore([[:space:][]|$)
-rust-allow|(^|[[:space:];,)}])#!?\[(allow|expect)\(
-gd-warning-ignore|(^|[[:space:];,)}])@warning_ignore\(
-coverage-ignore|(^|[[:space:];,)}])(//|/\*)[[:space:]]*(istanbul|c8|v8)[[:space:]]+ignore([[:space:]]|$|\*/)
-no-cover|(^|[[:space:];,)}])#[[:space:]]*pragma:[[:space:]]*no[[:space:]]+(cover|branch)([^A-Za-z]|$)
-stryker-disable|(^|[[:space:];,)}])(//|/\*|#)[[:space:]]*Stryker[[:space:]]+disable([[:space:]]|$|\*/)
-hadolint-ignore|^[[:space:]]*#[[:space:]]*hadolint[[:space:]]+ignore=
-shellcheck-disable|^[[:space:]]*#[[:space:]]*shellcheck[[:space:]]+disable=
-stub-throw|(^|[^A-Za-z0-9_"'`])throw[[:space:]]+(new[[:space:]]+)?(NotImplementedError[[:space:]]*\(|Error[[:space:]]*\([[:space:]]*["'`][^"'`]*([Nn]ot[[:space:]]*([Yy]et[[:space:]]*)?[Ii]mplemented|NOT[[:space:]]*IMPLEMENTED|TODO|[Uu]nimplemented))
-stub-todo|(^|[^A-Za-z0-9_"'`])(todo|unimplemented|unreachable)!\(
-stub-raise|(^|[^A-Za-z0-9_"'`])raise[[:space:]]+NotImplementedError([[:space:](]|$)
-stub-gd|(^|[^A-Za-z0-9_"'`])(push_error|assert)\([[:space:]]*(false([^A-Za-z0-9_]|$)|"[Nn]ot[[:space:]]+implemented)
-empty-handler|(^|[^A-Za-z0-9_"'`])catch([[:space:]]*\([^)]*\))?[[:space:]]*[{][[:space:]]*[}]
-empty-handler|^[[:space:]]*except([[:space:]]+[^:]+)?:[[:space:]]*(pass|\.\.\.)[[:space:]]*(#.*)?$
-NEEDLES
-}
-
-# suppression_hits   stdin: the needle table, a `--8<-- diff` line, then one
-# file's `git show --unified=0` diff. The diff is asked for with `--no-color`,
-# because every anchor below (`^diff --git `, `^@@ `, `^\+`) is a start-of-line
-# match and a colour escape sits before the first character of each of those
-# lines. Prints `<line no>|<rule id>|<line, trimmed>`
-# per rule id an ADDED line matches, in table order; a second row of an id
-# already printed for the line prints nothing more. Only lines after the
-# first `@@` are hunk lines, so the `+++` header is skipped as a header and an
-# added line that happens to begin `++` is still read. The leading `+` is removed
-# before matching, or the `^` of every opener anchor would see it.
-#
-# It also keeps a window over the ADDED lines: the previous one's text (p1), the
-# one before it (p2), and, when p1 was a handler opener, its kind (pk), line
-# number and trimmed text. A hunk header or a `diff --git` line clears all of
-# it, and so does a context line; a `-` line or a `\ No newline` marker does
-# not, because neither sits between two added lines of one hunk. An added line
-# that is not the armed opener's closer disarms it. So an opener whose very
-# next added line is its closer prints `<opener line no>|empty-handler|<opener,
-# trimmed>`, once. A row hit on any line of a handler does not stand in for the
-# handler. The line is still tested as an opener and as a closer, so
-# `except:  # noqa: E722` over `pass` prints both `noqa` and `empty-handler` at
-# the opener's line, and `pass  # noqa: SIM105` under `except ValueError:` prints
-# `noqa` at its own line and `empty-handler` at the opener's. Every row is
-# tested, so a directive never hides what else the line is:
-# `} catch {} // eslint-disable-line no-empty` prints `eslint-disable`, then
-# `empty-handler`, and `raise NotImplementedError  # pragma: no cover` prints
-# `no-cover`, then `stub-raise`, each pair at that line; declaring one does not
-# declare the other. A line that reported empty-handler through a row gets no
-# second one from the window when it is also an opener, so
-# `} catch (A e) {} catch (B e) {` over `}` is refused once. A stub-raise
-# hit is dropped when p1 is a `def` and p2 an
-# `@abstractmethod` - three adjacent added lines, nothing looser - and only that
-# id: the line's other rows are still tested, so `# pragma: no cover` on an
-# abstract method's raise is refused as no-cover. The opener
-# anchor is the stub rows' anchor; its single quote is built from `%c` because
-# this program sits inside a single-quoted shell string.
-suppression_hits() {
-  awk '
-    BEGIN {
-      O = "(^|[^A-Za-z0-9_\"" sprintf("%c", 39) "`])"
-      bo = O "catch([[:space:]]*\\([^)]*\\))?[[:space:]]*[{][[:space:]]*$"
-    }
-    function clear() { p1 = ""; p2 = ""; pk = "" }
-    !d && $0 == "--8<-- diff" { d = 1; next }
-    !d { i = index($0, "|"); if (i) { n++; id[n] = substr($0, 1, i - 1); re[n] = substr($0, i + 1) }; next }
-    /^diff --git / { inh = 0; clear(); next }
-    /^@@ / { h = $0; sub(/^@@ -[0-9,]+ \+/, "", h); sub(/[^0-9].*$/, "", h); ln = h + 0; inh = 1; clear(); next }
-    !inh { next }
-    /^\+/ {
-      s = substr($0, 2); eh = 0; split("", seen)
-      t = s; gsub(/^[[:space:]]+|[[:space:]]+$/, "", t)
-      for (k = 1; k <= n; k++) {
-        if ((id[k] in seen) || s !~ re[k]) continue
-        if (id[k] == "stub-raise" && p1 ~ /^[[:space:]]*(async[[:space:]]+)?def[[:space:]]/ && p2 ~ /^[[:space:]]*@(abc\.)?abstractmethod/) continue
-        printf "%d|%s|%s\n", ln, id[k], t
-        seen[id[k]] = 1
-        if (id[k] == "empty-handler") eh = 1
-      }
-      if (!peh && (pk == "brace" && s ~ /^[[:space:]]*[}]/ || pk == "colon" && s ~ /^[[:space:]]*(pass|\.\.\.)[[:space:]]*(#.*)?$/))
-        printf "%d|empty-handler|%s\n", pln, pt
-      pk = ""
-      if (s ~ bo) pk = "brace"
-      else if (s ~ /^[[:space:]]*except([[:space:]]+[^:]+)?:[[:space:]]*(#.*)?$/) pk = "colon"
-      if (pk != "") { pln = ln; peh = eh; pt = s; gsub(/^[[:space:]]+|[[:space:]]+$/, "", pt) }
-      p2 = p1; p1 = s
-      ln++; next
-    }
-    /^-/ || /^\\/ { next }
-    { clear(); ln++ }
-  '
-}
-
 # suppression_declared <path> <rule id>   stdin: the comment-stripped
 # ## Suppressions section. Prints `declared` when one line carries the path, the
 # rule id and `approved by`, all case-insensitive; otherwise what the first line
