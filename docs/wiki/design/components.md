@@ -929,17 +929,16 @@ against (`tokens.md` §6).
 
 ```
 [ status gutter ][ ordinal badge ][ line text / editor                  ]
-[ caption, when there is one                                            ]
+                                  [ caption, when there is one          ]
                                   [ status action ]  [ Remove / Restore ]
 ```
 
-> **This is the row as built** *(MT-197, 2027-01-01)*: the text at the row's
+> **This is the row as built** *(MT-197, 2027-01-01; the caption under the
+> editor, MT-198, 2027-01-02)*: the text at the row's
 > full width beside the lead, its actions under it. "The stacked row" below
 > is its specification. The row before it, which MT-196 was judged against,
 > had the actions beside the text: `[ status gutter ][ ordinal badge ][ line
-> text / editor ][ actions ]`. The caption is drawn as built, one clipped
-> line from the gutter's left edge to the editor's right edge, until MT-198
-> wraps it.
+> text / editor ][ actions ]`.
 
 | State | Ground | Leading bar | Gutter glyph | Glyph colour |
 |---|---|---|---|---|
@@ -1117,18 +1116,31 @@ the selected row and under High Contrast. The `type.caption`
 built; colouring the slot is one design story for all its captions, not yet
 cut.
 
-**Known limit** *(measured 2026-11-20, Segoe UI 13px)*: the caption is one
-line, clipped at the row's width, against a column of 300 or 380 px by default
-and 280 at its narrowest (`layout.md`). The numbers sentence is 353 px of text
-for `Japanese 100; English 1000` and 405 px for five numbers, so at a default
-width its end is clipped. What clips is the instruction, " - numbers differ,
-check the page" (194 px, the same on every row): the part before it is 159 px
-for one number a side, 174 px for `Japanese none; English 38000` and 211 px
-for five numbers, so both sides' numbers show at 280. Two 14-digit values
-(306 px) are the case that still clips inside a number at 280 and 300. These
-are text widths; the row's own margins were not measured. Wrapping the caption
-is the fix for every caption in the slot and is a story of its own, not yet
-cut. MT-156's `## Design notes` D-6 has the measurements, and the first
+**The caption wraps** *(MT-198, built 2027-01-02: `_RowCaption`,
+`src/mangatl/ui/workspace.py`)*. Every caption in the slot is shown whole, on
+as many lines as its text needs at the width it has, and the row is as tall
+as those lines. It breaks between words, and inside a word too long for a
+line (a path or an identifier in a save error), so no line is wider than the
+caption. The text is shown as its characters and is never read as markup:
+`<b>disk</b>` in a save error shows its tags. Nothing is elided: no ellipsis,
+no tooltip, no limit on the number of lines; a caption is as long as its
+message. A line break in a reason starts a new line (checked by script only;
+no test pins it). The caption takes no focus and its text cannot be selected.
+It is laid out again when its text, its width or its font changes, so
+narrowing the column can add a line and the row's height follows. Where it
+sits, the width it gets and the row's heights are in "The stacked row" below
+(item 3, "Width the text gets", "Height").
+
+With Segoe UI 13px (MT-198 "Baselines" and its `## Notes`, GREEN; a caption
+line is 17px): each of the app's own captions that was measured is one line
+at a 560px column, the numbers sentence with five numbers a side among them
+(a sentence with more or longer numbers was not measured). The numbers
+sentence for `Japanese 100; English 1000` (353px of text) is two lines at
+280, 300 and 380; "the translation did not line up with this bubble" (268px)
+is two lines at 280 and 300 and one at 380. A save error is as long as the
+exception's text: "Not saved: " and 80 letters with no space between them is
+four lines at 280 and 300, three at 380 and two at 560. MT-156's
+`## Design notes` D-6 has the numbers sentence's text widths, and the first
 wording this one replaced.
 
 ### The stacked row — decided 2026-12-30, built 2027-01-01 (MT-197)
@@ -1136,18 +1148,16 @@ wording this one replaced.
 > **Status: as built.** Decided by the Lead Designer on 2026-12-30, after the
 > user's answer to MT-196 Q-2 ("Should the English get the row's full width,
 > with the buttons underneath?": "Yes, full width"), and built by MT-197
-> (`TranslationRow`, `src/mangatl/ui/workspace.py`). "Today" in this
+> (`TranslationRow`, `src/mangatl/ui/workspace.py`); the wrapping caption
+> under the editor by MT-198, 2027-01-02 (item 3 and the "Height" table's
+> caption rows, measured again on that build). "Today" in this
 > subsection, in the text and in both tables, is the row before MT-197, with
 > the actions beside the text. The mock's real-font figures below were
 > measured again on the built row and stand (MT-197 `## Notes`, GREEN,
 > 2027-01-01: gutter cell 18, badge 7 a digit, one-line editor 30, short row
-> 74, the five buttons, the 151-character line). Three things to read with
+> 74, the five buttons, the 151-character line). Two things to read with
 > it:
 >
-> - **The caption** is built as item 3's second case: one line, clipped, the
->   row's full width from the gutter's left edge. The drawing's caption under
->   the editor, "It wraps", and the height table's two-line caption row wait
->   for MT-198; the "Known limit" above stands until then.
 > - **Two rest states at a narrow band of widths** (MT-197 `## Notes`, "The
 >   scroll-bar edge", by script on `offscreen`, six `failed` rows). Where the
 >   pair fits without the list's scroll bar and not with it (there, a column
@@ -1205,13 +1215,14 @@ there is a caption:
 3. **Caption** (when there is one; the order of precedence is unchanged):
    under the editor, its text starting at the editor's text inset so that
    text, caption and the first action's label share a left edge, ending at
-   the editor's right edge. **It wraps.** In this anatomy the caption is
-   narrower than today's by the width of the lead, and today's already clips
-   (the "Known limit" above), so the stacked row is not finished while a
-   caption can clip. If the story that builds the stacked row leaves caption
-   wrapping to another story, then until that story the caption keeps the
-   row's full width, from the gutter's left edge, as today, so that no
-   caption gets narrower than it is now.
+   the editor's right edge. The inset is read from the editor whenever the
+   row is rendered, resized or laid out anew, never a constant (9px
+   measured). **It wraps**, and is exactly as tall as its text ("The caption
+   wraps" above). In this anatomy the caption is narrower than today's by
+   the width of the lead and the inset, and today's was one line, clipped at
+   the row's width, so the stacked row was not finished until the caption
+   wrapped (MT-198). A row with no caption has no caption strip and no gap
+   for one.
 4. **Actions**: one strip under the editor (under the caption when there is
    one), spanning the editor's width. The status action (`Accept`, `Revert`
    or `Retry line`; at most one) is at the **left**, its left edge on the
@@ -1237,15 +1248,23 @@ the packaged sheet, real fonts, Segoe UI 13px; a page of 10 to 99 lines; the
 list's frame takes 4px of the column and its scroll bar, when the rows
 overflow, 12 more):
 
-| Column | Editor | Text area | Text area with the scroll bar | Today, `proposed` row: editor |
-|---|---|---|---|---|
-| 280 | 220 | 202 | 190 | 94 |
-| 300 | 240 | 222 | 210 | 114 |
-| 380 | 320 | 302 | 290 | 194 |
-| 560 | 500 | 482 | 470 | 374 |
+| Column | Editor | Text area | Text area with the scroll bar | Caption's text | Today, `proposed` row: editor |
+|---|---|---|---|---|---|
+| 280 | 220 | 202 | 190 | 211 | 94 |
+| 300 | 240 | 222 | 210 | 231 | 114 |
+| 380 | 320 | 302 | 290 | 311 | 194 |
+| 560 | 500 | 482 | 470 | 491 | 374 |
 
 A page of at most 9 lines gains 7px. A character averages 5.95px, so the text
 area holds about 34, 37, 51 and 81 characters a visual line.
+
+**Width the caption gets.** "Caption's text" is the width a caption's lines
+are broken at: from the text's left edge to the editor's right edge, which
+is the editor's width less the inset on the left only, so 9px more than the
+editor's text area (measured on the built row, MT-198 `## Notes`, GREEN,
+2027-01-02, real fonts). It is 12px less when the list's scroll bar shows
+(219 measured at a 300px column). Before MT-198 the one-line caption had
+260 / 280 / 360 / 540.
 
 **Height** (same mock; "today" is measured on `main`):
 
@@ -1253,8 +1272,14 @@ area holds about 34, 37, 51 and 81 characters a visual line.
 |---|---|---|
 | a line that fits one visual line, any status, no caption | 53 | 74 |
 | the same with a one-line caption | 72 | 95 |
-| the same with a caption that wraps to two lines (the numbers sentence at 280 to 380) | 72, clipped | 112 |
+| the same with a two-line caption (the numbers sentence, one number a side, at 280 to 380) | 72, clipped | 112 |
+| the same with a three-line caption (the numbers sentence, five numbers a side, at 280, and at 300 with the scroll bar) | 72, clipped | 129 |
 | the 151-character line at 280 / 300 / 380 / 560, no scroll bar | does not show (MT-196 fixes it; then about 286 / 218 / 133 / 82 beside the actions) | 142 / 142 / 108 / 91 |
+
+A caption adds `space.1` and 17px a line: 95, 112, 129, then 146 for four
+lines (measured on the built row with real fonts, MT-198 "Baselines" and
+`## Notes`, GREEN, 2027-01-02, which confirm the 95 and 112 the mock gave).
+"Today" had one caption line whatever the text.
 
 74 = 8 + 30 (editor) + 4 + 28 (actions) + 4. The short row costs 21px more
 than today: a page of twelve short lines is 888px tall against 636. That is
@@ -1270,8 +1295,8 @@ the layout, not by the sheet) with `space.2` horizontal padding and no
 vertical padding: measured `Accept` 57, `Revert` 55, `Retry line` 72,
 `Remove` 65, `Restore` 63 wide, against 35px high and 63 to 80 wide today.
 That is the whole of the "quieter" treatment: smaller, and out of the text's
-line. They are **not** `ghost`, which "Row actions" below has always said
-and no story built, for two measured reasons. A `ghost` button has no
+line. They are **not** `ghost`, which "Row actions" below said until
+2027-01-02 and no story built, for two measured reasons. A `ghost` button has no
 boundary, and A-02 asks 3:1 of every control's boundary. And giving it one
 does not rescue it: 1px `color.border.interactive` on the selected row's
 ground is 2.5:1 (computed), where the `secondary` button's border sits
@@ -1398,22 +1423,22 @@ other widget's geometry and not the row's height. Every button is at least
 
 Always visible on the row when applicable — **never hover-only**:
 
-- `Revert` (`ghost`) — present whenever status is `edited`
-- `Accept` (`ghost`, check glyph) — present whenever status is `proposed`
+- `Revert` (`secondary`) — present whenever status is `edited`
+- `Accept` (`secondary`, check glyph) — present whenever status is `proposed`
 - `Retry line` (`secondary`) — present whenever status is `failed`
-- `Remove` (`ghost`) — present on every row whose status is not `excluded`,
+- `Remove` (`secondary`) — present on every row whose status is not `excluded`,
   **last** in the row's tab order, after whichever of the three above is
   shown. Removes the bubble's line from translation (`Ctrl+E`, §4.7). Tooltip:
   "Leave this bubble out of translation. Nothing on the page is erased."
-- `Restore` (`ghost`) — present whenever status is `excluded`, and then the
+- `Restore` (`secondary`) — present whenever status is `excluded`, and then the
   row's **only** action. Tooltip: "Put this bubble back into translation."
 
 > **Variants, as built** *(Lead Designer 2026-12-30; built by MT-197,
 > 2027-01-01)*. No `ghost` rule was ever built, and `ghost` is withdrawn for
 > these: all five are the bare `secondary` button at the 28px row size, as
-> "The stacked row" above decides and says why. Read `ghost` in the list
-> above as `secondary`. The list is otherwise unchanged: which action shows
-> when, the tab order, the tooltips.
+> "The stacked row" above decides and says why. Until 2027-01-02 the list
+> above said `ghost` for four of them; which action shows when, the tab
+> order and the tooltips never changed.
 
 **Remove, not Ignore, not Delete** *(2026-10-29, MT-120; EPIC-10 Q-4)*. The
 word is the user's own ("that text should be removed"), it is what the counts
