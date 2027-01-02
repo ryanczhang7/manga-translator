@@ -226,6 +226,59 @@ def test_control_a_caption_that_fits_one_line_takes_one_line(qtbot, base_sheet: 
 
 
 # =============================================================================
+# A message that replaces another, and a message with a line break in it
+# =============================================================================
+
+
+def test_a_caption_already_showing_is_whole_when_another_message_replaces_it(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _page(qtbot, [NUMBERS, _line(SHORT, "accepted")], 560)
+    row, caption = rig.row(), rig.row().error_caption
+    _assert_none(_shown_faults(row, CAPTIONS["numbers"][1]))
+    before = _lines(caption)
+
+    text = _refuse(qtbot, rig, 0, LONG_REASON)
+    assert _lines(caption) > before, "precondition: the new message takes no more lines"
+
+    _assert_none(_shown_faults(row, text) + _item_faults(rig))
+
+
+def _own_line_faults(caption: QLabel, lines: list[str]) -> list[str]:
+    """Every one of `lines` whose ink is not on a line of its own. Each is drawn here
+    by itself, so this does not ask `_lines_at`, which does not break at a "\\n"."""
+    area, picture = caption.contentsRect(), _rows_of_pixels(caption.grab().toImage())
+    pitch = caption.fontMetrics().height()
+    faults = []
+    for i, text in enumerate(lines):
+        mine = QImage(area.width(), pitch, QImage.Format.Format_RGB32)
+        mine.fill(Qt.GlobalColor.white)
+        painter = QPainter(mine)
+        painter.setFont(caption.font())
+        painter.drawText(0, caption.fontMetrics().ascent(), text)
+        painter.end()
+        wanted = _ink(_rows_of_pixels(mine), 0, pitch, 0, area.width())
+        assert wanted is not None and wanted[1] < area.width() - 1, f"fixture: {text!r}"
+        top = area.top() + i * pitch
+        got = _ink(picture, top, top + pitch, area.left(), area.right() + 1)
+        if got is None or abs(got[0] - wanted[0]) > 2 or abs(got[1] - wanted[1]) > 2:
+            faults.append(f"line {i + 1}, {text!r}: ink at x {got}, its characters run {wanted}")
+    return faults
+
+
+def test_a_line_break_in_a_reason_starts_a_new_line_and_adds_no_other_height(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _page(qtbot, [_line(SHORT, "accepted")] * 2, 560)
+    caption = rig.row().error_caption
+    text = _refuse(qtbot, rig, 0, "one\ntwo")
+
+    assert (caption.isVisible(), caption.text()) == (True, text)
+    _assert_none(_own_line_faults(caption, text.split("\n")) + _item_faults(rig))
+    assert caption.height() == caption.sizeHint().height(), "taller than its lines need"
+
+
+# =============================================================================
 # AC-2 - a reason with no space in it, and a reason with markup in it
 # =============================================================================
 
