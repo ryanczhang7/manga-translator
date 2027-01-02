@@ -77,6 +77,8 @@ from PySide6.QtCore import (
     QEvent,
     QModelIndex,
     QPersistentModelIndex,
+    QPoint,
+    QPointF,
     QRect,
     QSignalBlocker,
     QSize,
@@ -91,6 +93,7 @@ from PySide6.QtGui import (
     QFocusEvent,
     QGuiApplication,
     QKeySequence,
+    QMouseEvent,
     QMoveEvent,
     QPainter,
     QPalette,
@@ -709,11 +712,36 @@ def _unsaved_line(reading_index: int, japanese: str | None, english: str | None)
 
 
 class _RowAction(QPushButton):
-    """A row's button, which says when it takes focus: the list shows it."""
+    """A row's button, which says when it takes focus: the list shows it.
+
+    A click is judged by where the button was when the press was aimed. The press
+    takes focus, which commits the text being left; the caption above the button
+    may then come or go and move it from under the pointer (MT-197 R-3).
+    """
 
     #: The button took focus, and not because its window or a menu gave it back:
     #: the user may have scrolled away before that.
     focused = Signal(QPushButton)
+
+    #: Where the button was on the screen when the left press was aimed. None
+    #: while that press itself is judged: its position is the button's own.
+    _aimed_at: QPointF | None = None
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        self._aimed_at = None
+        super().mousePressEvent(event)
+        # Not `mapToGlobal`: the button may be on its way already.
+        self._aimed_at = event.globalPosition() - event.position()
+
+    def hitButton(self, pos: QPoint) -> bool:
+        """Qt asks this at the press, at each move of a pressed pointer and at the
+        release. The last two are measured from where the press was aimed."""
+        if self._aimed_at is not None:
+            pos = pos + (self.mapToGlobal(QPointF()) - self._aimed_at).toPoint()
+        return super().hitButton(pos)
 
     def focusInEvent(self, event: QFocusEvent) -> None:
         super().focusInEvent(event)
@@ -756,7 +784,9 @@ class TranslationRow(QWidget):
     #: height. May be emitted from the row's own resize: do not lay it out from
     #: the slot.
     actionsRearranged = Signal()
-    #: One of the actions took focus: that button.
+    #: An action to keep in the list's view, that button: it took focus, or it has
+    #: focus and is wholly in view as the row is about to re-render, which may
+    #: move it (MT-197 R-4).
     actionFocused = Signal(QPushButton)
 
     def __init__(
@@ -907,6 +937,10 @@ class TranslationRow(QWidget):
         self._render()
 
     def _render(self) -> None:
+        for button in self._actions:
+            # In view now, or the user scrolled away from it: then it is left there.
+            if button.hasFocus() and button.visibleRegion().boundingRect() == button.rect():
+                self.actionFocused.emit(button)
         status = self.editor.status
         self.gutter.setText(STATUS_GLYPHS[status])
         self.gutter.setProperty("status", status)
@@ -1039,7 +1073,7 @@ class TranslationColumn(QWidget):
         self._refit.setSingleShot(True)
         self._refit.timeout.connect(self._fit_items)
         #: What the pending fit is to bring into view if it still has focus: the
-        #: editor whose own change asked for the fit, or an action just focused.
+        #: editor whose own change asked for the fit, or an action of a row.
         self._following: QWidget | None = None
         self.list.currentRowChanged.connect(self._show_selected)
         # §4.7 / A-07: Ctrl+E toggles the focused row's exclusion. The shortcut
