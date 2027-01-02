@@ -927,12 +927,19 @@ against (`tokens.md` §6).
 
 ### `TranslationRow` anatomy
 
-`[ status gutter ][ ordinal badge ][ line text / editor ][ actions ]`
+```
+[ status gutter ][ ordinal badge ][ line text / editor                  ]
+[ caption, when there is one                                            ]
+                                  [ status action ]  [ Remove / Restore ]
+```
 
-> **This is the row as built, and the row MT-196 is judged against.** A second
-> anatomy, with the actions under the text, is **decided and not yet built**:
-> "The stacked row" below. Until its story lands, nothing in it is a
-> requirement.
+> **This is the row as built** *(MT-197, 2027-01-01)*: the text at the row's
+> full width beside the lead, its actions under it. "The stacked row" below
+> is its specification. The row before it, which MT-196 was judged against,
+> had the actions beside the text: `[ status gutter ][ ordinal badge ][ line
+> text / editor ][ actions ]`. The caption is drawn as built, one clipped
+> line from the gutter's left edge to the editor's right edge, until MT-198
+> wraps it.
 
 | State | Ground | Leading bar | Gutter glyph | Glyph colour |
 |---|---|---|---|---|
@@ -1124,16 +1131,34 @@ is the fix for every caption in the slot and is a story of its own, not yet
 cut. MT-156's `## Design notes` D-6 has the measurements, and the first
 wording this one replaced.
 
-### The stacked row — decided 2026-12-30, **not yet built**
+### The stacked row — decided 2026-12-30, built 2027-01-01 (MT-197)
 
-> **Status.** Decided by the Lead Designer on 2026-12-30, after the user's
-> answer to MT-196 Q-2 ("Should the English get the row's full width, with
-> the buttons underneath?": "Yes, full width"). No story builds it yet. It is
-> the story after MT-196. **MT-196 is not judged against anything in this
-> subsection**; it builds the wrap in the anatomy above, with the actions
-> still beside the text. When the story for this lands, this subsection
-> replaces "`TranslationRow` anatomy"'s first line and "Row actions"' variants,
-> and nothing else in §5.
+> **Status: as built.** Decided by the Lead Designer on 2026-12-30, after the
+> user's answer to MT-196 Q-2 ("Should the English get the row's full width,
+> with the buttons underneath?": "Yes, full width"), and built by MT-197
+> (`TranslationRow`, `src/mangatl/ui/workspace.py`). "Today" in this
+> subsection, in the text and in both tables, is the row before MT-197, with
+> the actions beside the text. The mock's real-font figures below were
+> measured again on the built row and stand (MT-197 `## Notes`, GREEN,
+> 2027-01-01: gutter cell 18, badge 7 a digit, one-line editor 30, short row
+> 74, the five buttons, the 151-character line). Three things to read with
+> it:
+>
+> - **The caption** is built as item 3's second case: one line, clipped, the
+>   row's full width from the gutter's left edge. The drawing's caption under
+>   the editor, "It wraps", and the height table's two-line caption row wait
+>   for MT-198; the "Known limit" above stands until then.
+> - **Two rest states at a narrow band of widths** (MT-197 `## Notes`, "The
+>   scroll-bar edge", by script on `offscreen`, six `failed` rows). Where the
+>   pair fits without the list's scroll bar and not with it (there, a column
+>   of 304 to 315px), and the list is at least as tall as the one-line rows
+>   and shorter than the two-line rows, the row rests either on one line
+>   with no scroll bar or on two lines with it, depending on the size it was
+>   reached from. Each is a correct state, it never oscillates, and with the
+>   UI font two lines are not reached at any supported width.
+> - The two lists that end this subsection ("What a test asserts", "Existing
+>   tests this legitimately changes") were written before the build; what the
+>   tests assert and which assertions changed is in MT-197's Contract (C-6).
 
 **Why.** With the actions beside the text, a `proposed` row gives the text
 94 of a 280px column, 114 of 300, 194 of 380 and 374 of 560 (measured), so a
@@ -1167,7 +1192,7 @@ there is a caption:
 
 1. **Lead** (left, beside the first visual line): the status gutter, then the
    ordinal badge, in that order, as today. The gutter is a cell of fixed
-   width, the widest of the seven status glyphs in the gutter's font (18px
+   width, the widest of the six status glyphs in the gutter's font (18px
    measured, the warning triangle), glyph centred. The badge is a cell as wide
    as the page's largest ordinal (7px a digit measured), number centred. Both
    cells are as tall as a one-line editor and sit at the row's top, so glyph
@@ -1277,9 +1302,13 @@ tested.
 **Keyboard and focus.** Tab order inside a row is unchanged and now reads in
 visual order: editor, then the status action, then Remove or Restore.
 `Enter`, `Esc`, `Ctrl+R`, `Ctrl+Enter`, `Ctrl+E`, `Up` and `Down` are
-unchanged (§4.7). Focus on a button widens that button by 2px into the
-strip's free space (its border goes from 1 to 2px, as every `secondary`
-button's does today) and moves nothing else: not the editor, not the other
+unchanged (§4.7). Focus on a button changes nothing about that button's
+size: the 2px ring replaces the 1px border and is drawn inside the button's
+own width and height (measured, MT-197 `## Handoff: RED -> GREEN`, "Focus
+and a button's width": every button the same size and hint before, during
+and after focus, at 280, 300, 380 and 560px, on `offscreen` and with real
+fonts under the `windows11` style; a window on a real screen was not
+measured). It moves nothing else either: not the editor, not the other
 button, not the row's height. Every target is at least 28 by 55.
 
 **Every caption and state, placed.**
@@ -1371,11 +1400,12 @@ Always visible on the row when applicable — **never hover-only**:
 - `Restore` (`ghost`) — present whenever status is `excluded`, and then the
   row's **only** action. Tooltip: "Put this bubble back into translation."
 
-> **Variants, as built and as decided** *(Lead Designer 2026-12-30)*. No
-> `ghost` rule was ever built: all five are the bare `secondary` button today.
-> "The stacked row" above decides that they stay `secondary`, at a 28px row
-> size, and says why `ghost` is withdrawn for them. The list below is
-> otherwise unchanged: which action shows when, the tab order, the tooltips.
+> **Variants, as built** *(Lead Designer 2026-12-30; built by MT-197,
+> 2027-01-01)*. No `ghost` rule was ever built, and `ghost` is withdrawn for
+> these: all five are the bare `secondary` button at the 28px row size, as
+> "The stacked row" above decides and says why. Read `ghost` in the list
+> above as `secondary`. The list is otherwise unchanged: which action shows
+> when, the tab order, the tooltips.
 
 **Remove, not Ignore, not Delete** *(2026-10-29, MT-120; EPIC-10 Q-4)*. The
 word is the user's own ("that text should be removed"), it is what the counts
@@ -1882,7 +1912,7 @@ A row that is both `edited` and `overflow` still shows both glyphs in that order
 and the accessible name still mentions both. Accessible names are unchanged in
 every mode — they were never carrying colour.
 
-**The stacked row (§5, decided 2026-12-30, not yet built) needs no new HC
+**The stacked row (§5, decided 2026-12-30, built by MT-197) needs no new HC
 rule.** Its actions are `secondary` buttons, so §10.1's row applies as it
 does today: `Window` ground, `WindowText` label, 1px `WindowText` border, and
 on the selected row a `Window` box on the `Highlight` ground whose label is the
