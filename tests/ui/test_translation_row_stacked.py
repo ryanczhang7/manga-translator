@@ -1013,6 +1013,70 @@ def test_a_failed_save_does_not_scroll_back_to_an_action_the_user_scrolled_away_
     assert bar.value() == scroll, f"the list moved from {scroll} to {bar.value()}"
 
 
+def test_a_focused_action_cut_by_the_bottom_edge_comes_into_view_when_its_rows_save_fails(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """Partly in view is not scrolled away from: that is wholly out of view."""
+    rig = _statuses(qtbot, 380, ("accepted",) * 8)
+    _cut(rig, _seen(rig, rig.row(1).exclude_button).bottom() + 1 - 5, 5)
+    button = _tab_to_remove(qtbot, rig)
+    rig.column.list.verticalScrollBar().setValue(0)
+    _settle()
+    hidden = _seen(rig, button).bottom() + 1 - rig.column.list.viewport().height()
+    assert hidden == 5, f"precondition: {hidden} px of Remove are under the edge"
+
+    _own_save_error(rig, True)
+
+    _assert_focused_in_view(rig, button)
+
+
+def test_a_focused_action_cut_by_the_top_edge_comes_into_view_when_its_rows_save_error_clears(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _statuses(qtbot, 380, ("accepted",) * 8)
+    _cut(rig, 200, 0)
+    button = _tab_to_remove(qtbot, rig)
+    _own_save_error(rig, True)
+    _cut(rig, 200, _seen(rig, button).top() + 5)
+    assert _seen(rig, button).top() == -5, "precondition: not cut by the top edge"
+
+    _own_save_error(rig, False)
+
+    _assert_focused_in_view(rig, button)
+
+
+def test_coming_back_from_another_window_does_not_scroll_to_the_focused_action(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _statuses(qtbot, 380, ("accepted",) * 8)
+    _cut(rig, 200, 0)
+    column, button = rig.column, rig.row(1).exclude_button
+    _focus(qtbot, rig.row(1).editor)
+    QTest.keyClick(rig.row(1).editor, *TAB)
+    _settle()
+    assert button.hasFocus(), "precondition: Remove did not take focus"
+    bar = column.list.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    _settle()
+    scroll = bar.value()
+    assert _seen(rig, button).bottom() < 0 < scroll, "precondition: the action still shows"
+
+    other = QWidget()
+    qtbot.addWidget(other)
+    with qtbot.waitExposed(other):
+        other.show()
+    other.activateWindow()
+    qtbot.waitUntil(other.isActiveWindow)
+    _settle()
+    assert not button.hasFocus(), "precondition: the other window did not take the focus"
+    column.activateWindow()
+    qtbot.waitUntil(column.isActiveWindow)
+    _settle()
+
+    assert button.hasFocus(), "precondition: the window did not hand the focus back"
+    assert bar.value() == scroll, f"the list moved from {scroll} to {bar.value()}"
+
+
 # =============================================================================
 # AC-11 - a click does what it was aimed at, whatever its own press changes
 # =============================================================================
@@ -1193,6 +1257,82 @@ def test_a_press_on_an_action_released_somewhere_else_is_not_a_click(
     assert row.error_caption.isVisible() is (typed is not None), "precondition: the caption"
     done = (asked, row.editor.text(), row.editor.status)
     assert done == ([], text, "edited" if typed else status), "(asked, text, status)"
+
+
+def test_a_release_only_where_a_pressed_action_has_moved_to_is_not_a_click(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    """The caption comes and pushes Remove down. Its lower lines are now where it
+    was not when it was pressed: decided as the safer reading for Remove."""
+    rig = _page(qtbot, [_line(SHORT, "accepted")] * 3, 380)
+    column, row = rig.column, rig.row()
+    button = row.exclude_button
+    _retype(qtbot, row, "Fine. 1000")
+    asked: list[tuple[int, bool]] = []
+    column.exclusionToggled.connect(lambda region_id, excluded: asked.append((region_id, excluded)))
+
+    def place() -> QRect:
+        return QRect(button.mapTo(column, QPoint(0, 0)), button.size())
+
+    at_the_press = place()
+    window, left, plain = (
+        column.windowHandle(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QTest.mousePress(window, left, plain, at_the_press.center())
+    _settle()
+    assert button.hasFocus() and row.error_caption.isVisible(), "precondition: press and caption"
+    below = QPoint(at_the_press.center().x(), place().bottom() - 1)
+    assert place().contains(below) and not at_the_press.contains(below), (
+        f"precondition: Remove went from {at_the_press} to {place()}"
+    )
+    QTest.mouseMove(window, below)
+    _settle()
+    QTest.mouseRelease(window, left, plain, below)
+    _settle()
+
+    done = (asked, row.editor.text(), row.editor.status)
+    assert done == ([], "Fine. 1000", "edited"), "(asked, text, status)"
+
+
+def test_an_action_clicked_again_after_the_list_scrolled_acts_again(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _statuses(qtbot, 380, ("accepted",) * 8)
+    _cut(rig, 200, 0)
+    button = rig.row(1).exclude_button
+    asked: list[tuple[int, bool]] = []
+    rig.column.exclusionToggled.connect(
+        lambda region_id, excluded: asked.append((region_id, excluded))
+    )
+
+    _click_in_the_window(rig, button, ACTION_HEIGHT // 2)
+    assert asked == [(1, True)], "precondition: the first click"
+    before = _seen(rig, button)
+    rig.column.list.verticalScrollBar().setValue(rig.item(0).height())
+    _settle()
+    assert not before.intersects(_seen(rig, button)), "precondition: Remove did not move"
+    _click_in_the_window(rig, button, ACTION_HEIGHT // 2)
+
+    assert asked == [(1, True)] * 2, f"the two clicks on Remove asked for {asked}"
+
+
+def test_revert_clicked_again_under_a_caption_that_has_come_acts_again(  # type: ignore[no-untyped-def]
+    qtbot, base_sheet: None
+) -> None:
+    rig = _page(qtbot, [STATUSES["edited"][0], *[_line(SHORT, "accepted")] * 2], 380)
+    row = rig.row()
+
+    _click_in_the_window(rig, row.revert_button, ACTION_HEIGHT // 2)
+    assert (row.editor.text(), row.editor.status) == (SHORT, "reverted"), "precondition: once"
+    _retype(qtbot, row, "Fine. 1000")
+    QTest.keyClick(row.editor, Qt.Key.Key_Return)
+    _settle()
+    assert row.editor.status == "edited" and row.error_caption.isVisible(), "precondition"
+    _click_in_the_window(rig, row.revert_button, ACTION_HEIGHT // 2)
+
+    assert (row.editor.text(), row.editor.status) == (SHORT, "reverted"), "the second Revert"
 
 
 # =============================================================================

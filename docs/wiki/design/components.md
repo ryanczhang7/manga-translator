@@ -1310,6 +1310,14 @@ and after focus, at 280, 300, 380 and 560px, on `offscreen` and with real
 fonts under the `windows11` style; a window on a real screen was not
 measured). It moves nothing else either: not the editor, not the other
 button, not the row's height. Every target is at least 28 by 55.
+A button that takes focus by Tab or by a press is scrolled into the list's
+view by the least amount that shows all of it, and not at all when it
+already is (MT-197 R-1). When its own row's caption comes or goes, a
+focused button that was at least partly in view is kept in view, and one
+the user had scrolled wholly out of view is left where it is (R-4, R-8).
+A click is judged by where the button was when the press was aimed: a
+release there acts even if the button has since moved, and a release only
+on the button's new place does nothing (R-3).
 
 **Every caption and state, placed.**
 
