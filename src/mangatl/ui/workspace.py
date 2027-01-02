@@ -20,7 +20,7 @@ it never pans the canvas and never scrolls the list (§4.4). Up/Down/Home/End on
 the canvas (MT-050, §4.7) step the selection through the same controller,
 without wrapping and without moving focus.
 
-**Review** (MT-017, `components.md` §5-§7). Each row is a `LineEditor` under a
+**Review** (MT-017, `components.md` §5-§7). Each row is a `LineEditor` beside a
 status gutter - a glyph *and* a colour per status, never colour alone - with
 its Revert / Accept / Retry line controls always visible when they apply, never
 revealed by hover. A row built from a stored line saves through
@@ -102,6 +102,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
     QDialog,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -170,6 +171,7 @@ __all__ = [
     "HEADER_HEIGHT",
     "PAGE_STATUS_COLOR_TOKENS",
     "PAGE_STATUS_GLYPHS",
+    "ROW_ACTION_HEIGHT",
     "STATUS_COLOR_TOKENS",
     "STATUS_GLYPHS",
     "STRIP_RAIL_WIDTH",
@@ -203,9 +205,12 @@ COLUMN_DEFAULT_NARROW = 300
 COLUMN_DEFAULT_WIDE = 380
 COLUMN_MIN_WIDTH = 280
 COLUMN_MAX_WIDTH = 560
-#: What one scroll step of the column moves, in px: about one short row, so a
-#: wheel notch moves three of them (MT-196).
+#: What one scroll step of the column moves, in px (MT-196). A wheel notch is
+#: three steps: about two short rows.
 _LIST_STEP = 50
+#: A translation row's buttons, in px: accessibility.md A-05's minimum target,
+#: fixed by the layout and not by the sheet (MT-197 C-3).
+ROW_ACTION_HEIGHT: int = 28
 CANVAS_MIN_WIDTH = 520
 HEADER_HEIGHT = 48
 FOOTER_HEIGHT = 44
@@ -702,7 +707,13 @@ def _unsaved_line(reading_index: int, japanese: str | None, english: str | None)
 
 
 class TranslationRow(QWidget):
-    """One line: `[status gutter][ordinal badge][editor][actions]` (§5 anatomy).
+    """One line, in three strips (§5 "The stacked row"): the status gutter and
+    the ordinal badge beside the editor; the caption, when there is one, across
+    the row; the actions under the editor.
+
+    The status action is at the editor's left edge and Remove or Restore at its
+    right edge: on one line while both fit, else on two. The gutter and the
+    badge have one width on every row of a page, so every text starts at one x.
 
     The gutter, the controls and the caption are the row's and follow the
     editor's state: re-rendered on every commit and on every save outcome.
@@ -723,6 +734,10 @@ class TranslationRow(QWidget):
     exclusionToggled = Signal(int, bool)
     #: The row re-rendered after a commit or a save outcome.
     rendered = Signal()
+    #: The actions went from one line to two or back, so the row needs another
+    #: height. May be emitted from the row's own resize: do not lay it out from
+    #: the slot.
+    actionsRearranged = Signal()
 
     def __init__(
         self, region_id: int, line: Line, save: SaveFn | None, parent: QWidget | None = None
@@ -735,6 +750,7 @@ class TranslationRow(QWidget):
         self.setProperty("hovered", False)
         self.setProperty("selected", False)
         self._save_error: str | None = None
+        self._ordinal_count = region_id + 1
 
         self.gutter = QLabel()
         self.gutter.setObjectName("rowGutter")
@@ -758,37 +774,53 @@ class TranslationRow(QWidget):
         )
         self.restore_button = self._action("Restore", self.toggle_exclusion)
         self.restore_button.setToolTip("Put this bubble back into translation.")
+        self._actions = (
+            self.revert_button,
+            self.accept_button,
+            self.retry_button,
+            self.exclude_button,
+            self.restore_button,
+        )
 
         # The row must hint no wider than the column (C-8's RED amendment): the
         # editor takes whatever width is left and claims none, and the caption
-        # sits under the line at the row's full width, clipped rather than
-        # widening the row. The editor's height is its hint, which follows its
-        # text (MT-196 C-5); everything beside it stays at the top (D-4).
+        # spans the row under it, clipped rather than widening the row. The
+        # editor's height is its hint, which follows its text (MT-196 C-5); the
+        # cells beside it stay at the top (D-4).
         self.editor.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.error_caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        line_layout = QHBoxLayout()
-        line_layout.setContentsMargins(0, 0, 0, 0)
-        line_layout.addWidget(self.gutter)
-        line_layout.addWidget(self.badge)
-        line_layout.addWidget(self.editor, 1)
-        line_layout.addWidget(self.revert_button)
-        line_layout.addWidget(self.accept_button)
-        line_layout.addWidget(self.retry_button)
-        line_layout.addWidget(self.exclude_button)
-        line_layout.addWidget(self.restore_button)
-        for index in range(line_layout.count()):
-            line_layout.itemAt(index).setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout = QVBoxLayout(self)
-        layout.setSpacing(2)
-        layout.addLayout(line_layout)
-        layout.addWidget(self.error_caption)
+        top = Qt.AlignmentFlag.AlignTop
+        left = top | Qt.AlignmentFlag.AlignLeft
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(
+            tokens_gen.SPACE_S2, tokens_gen.SPACE_S2, tokens_gen.SPACE_S2, tokens_gen.SPACE_S1
+        )
+        self._grid.setSpacing(tokens_gen.SPACE_S1)
+        self._grid.setColumnStretch(2, 1)
+        self._grid.addWidget(self.gutter, 0, 0, top)
+        self._grid.addWidget(self.badge, 0, 1, top)
+        self._grid.addWidget(self.editor, 0, 2, top)
+        self._grid.addWidget(self.error_caption, 1, 0, 1, 3)
+        # Two actions on one line share one cell, each at its own side. So the
+        # row hints the width of the wider one whether they are on one line or
+        # two: a hint of both would widen the list's items to fit them, and the
+        # second line would never be reached (MT-197 C-3).
+        for button in (self.revert_button, self.accept_button, self.retry_button):
+            self._grid.addWidget(button, 2, 2, left)
+        self._two_lines = False
+        self._place_end_actions()
 
         self.editor.statusChanged.connect(self._render)
         self.editor.saveFailed.connect(self._on_save_failed)
         self.editor.saveSucceeded.connect(self._on_save_succeeded)
         self.editor.heightChanged.connect(self._fit_cells)
-        self._fit_cells()
         self._render()
+
+    def set_ordinal_count(self, total: int) -> None:
+        """Take the number of rows on the page: the badge is as wide as the
+        largest ordinal, on every row. A row by itself knows only its own."""
+        self._ordinal_count = total
+        self._fit_width()
 
     def _fit_cells(self) -> None:
         """Keep the glyph and the ordinal beside the first visual line: each is
@@ -797,11 +829,38 @@ class TranslationRow(QWidget):
         self.gutter.setFixedHeight(height)
         self.badge.setFixedHeight(height)
 
+    def _fit_width(self) -> None:
+        """Size the glyph's and the ordinal's cells from their fonts, then put
+        the actions on one line if they fit under the editor, else on two."""
+        glyph = self.gutter.fontMetrics().horizontalAdvance
+        self.gutter.setFixedWidth(max(glyph(text) for text in STATUS_GLYPHS.values()))
+        ordinal = self.badge.fontMetrics().horizontalAdvance
+        self.badge.setFixedWidth(ordinal(str(self._ordinal_count)))
+        lead = self.gutter.minimumWidth() + self.badge.minimumWidth() + 2 * tokens_gen.SPACE_S1
+        strip = self.width() - 2 * tokens_gen.SPACE_S2 - lead
+        hints = [button.sizeHint().width() for button in self._actions if not button.isHidden()]
+        two_lines = len(hints) > 1 and sum(hints) + tokens_gen.SPACE_S2 > strip
+        if two_lines != self._two_lines:
+            self._two_lines = two_lines
+            self._place_end_actions()
+            self.actionsRearranged.emit()
+
+    def _place_end_actions(self) -> None:
+        """Remove and Restore at the right, on the status action's line or under
+        it. Neither leaves the row, so focus and the tab order stay."""
+        line = 3 if self._two_lines else 2
+        for button in (self.exclude_button, self.restore_button):
+            self._grid.removeWidget(button)
+            self._grid.addWidget(
+                button, line, 2, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight
+            )
+
     def _action(self, label: str, act: Callable[[], None]) -> QPushButton:
         button = QPushButton(label)
         button.setAccessibleName(label)
-        # The editor takes the whole of any spare width; a control never grows.
+        # As wide as its hint and no wider; the height is not the sheet's.
         button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        button.setFixedHeight(ROW_ACTION_HEIGHT)
         button.clicked.connect(act)
         return button
 
@@ -870,6 +929,8 @@ class TranslationRow(QWidget):
         )
         self.error_caption.setText(caption or "")
         self.error_caption.setVisible(caption is not None)
+        self._fit_cells()
+        self._fit_width()
         self.rendered.emit()
 
     def set_hovered(self, hovered: bool) -> None:
@@ -891,6 +952,18 @@ class TranslationRow(QWidget):
         for widget in (self, self.gutter, self.badge):
             widget.style().unpolish(widget)
             widget.style().polish(widget)
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        # A font or a sheet that changed reaches the row's parts one by one; each
+        # then asks the row for a new layout, which comes once, after them all.
+        if event.type() == QEvent.Type.LayoutRequest:
+            self._fit_width()
+        return handled
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit_width()
 
     def enterEvent(self, event: QEnterEvent) -> None:
         self.entered.emit(self.region_id)
@@ -937,9 +1010,9 @@ class TranslationColumn(QWidget):
         layout.addWidget(self.header)
         layout.addWidget(self.list)
         self._rows: list[TranslationRow] = []
-        # A row whose text or width changed needs another height. Never fitted
-        # from the editor's own resize, which leaves its text area at the old
-        # size (MT-196 C-5): once, when the event loop is next idle.
+        # A row whose text, width or action strip changed needs another height.
+        # Never fitted from the editor's own resize, which leaves its text area
+        # at the old size (MT-196 C-5): once, when the event loop is next idle.
         self._refit = QTimer(self)
         self._refit.setInterval(0)
         self._refit.setSingleShot(True)
@@ -994,6 +1067,7 @@ class TranslationColumn(QWidget):
             ):
                 shown = line if line is not None else _unsaved_line(region.region_id, ja, en)
                 row = TranslationRow(region.region_id, shown, save)
+                row.set_ordinal_count(total)
                 row.entered.connect(self.rowEntered.emit)
                 row.left.connect(self.rowLeft.emit)
                 row.exclusionToggled.connect(self.exclusionToggled.emit)
@@ -1004,6 +1078,7 @@ class TranslationColumn(QWidget):
                 self._describe(item, row, region.ordinal, total, ja)
                 for changed in (row.editor.heightChanged, row.editor.cursorPositionChanged):
                     changed.connect(partial(self._on_editor_changed, row.editor))
+                row.actionsRearranged.connect(self._refit.start)
                 row.rendered.connect(
                     lambda item=item, row=row, ordinal=region.ordinal, ja=ja: self._on_rendered(
                         item, row, ordinal, total, ja
@@ -1011,6 +1086,9 @@ class TranslationColumn(QWidget):
                 )
         # The rebuild ran under the blocker, so the rows are told now.
         self._show_selected(self.list.currentRow())
+        # Each row was described before its editor's first height at the list's
+        # width had reached the row's hint (MT-197 C-4).
+        self._refit.start()
 
     def _show_selected(self, row: int) -> None:
         """Mark row `row` selected and every other row not (MT-135)."""
