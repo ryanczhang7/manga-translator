@@ -500,6 +500,12 @@ QPlainTextEdit#rowEditor {
     background-color: transparent;
 }
 
+/* The row's actions: their 28px height is the layout's (MT-197). */
+
+#translationRow QPushButton {
+    padding: 0px 8px;
+}
+
 /* ====================================================================== */
 /* components.md PageStrip - each page's status glyph (MT-086)            */
 /* ====================================================================== */

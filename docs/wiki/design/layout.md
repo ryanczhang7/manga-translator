@@ -179,13 +179,14 @@ One density. `space.2` (8px) vertical padding inside a `TranslationRow`,
 `minimumHeight` of 36px. No compact mode: a second density doubles the states to
 check and the brief gives no reason for one.
 
-**As built, and as decided for the stacked row** *(Lead Designer 2026-12-30)*.
-The built row takes the style's default 9px on all four sides, not the 8 and
-12 above (measured 2026-12-30). The stacked row (`components.md` §5, "The
-stacked row", decided and **not yet built**) sets them: `space.2` (8) top,
-left and right, `space.1` (4) at the bottom under the action strip, `space.1`
-between the row's strips. A short line is then 74px tall against 53 today
-(measured on a mock; the arithmetic is in that subsection), which is the cost
+**As built** *(Lead Designer 2026-12-30; the stacked row, built by MT-197,
+2027-01-01)*. The row's padding is not the 8 and 12 above. The stacked row
+(`components.md` §5, "The stacked row") sets it: `space.2` (8) top, left and
+right, `space.1` (4) at the bottom under the action strip, `space.1` between
+the row's strips. Before it the row took the style's default 9px on all four
+sides (measured 2026-12-30). A short line is 74px tall against 53 before
+(measured on a mock, and again on the built row with real fonts: MT-197
+`## Notes`, GREEN; the arithmetic is in that subsection), which is the cost
 of giving the text the row's width. The 36px minimum stands and no row
 reaches it. One density still.
 

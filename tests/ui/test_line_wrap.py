@@ -1324,9 +1324,10 @@ def test_a_wheel_notch_over_a_first_row_taller_than_the_list_moves_less_than_a_v
     qtbot, base_sheet: None
 ) -> None:
     """Qt's own scroll step is the first row's height, so a long first line
-    would make every notch a whole view."""
+    would make every notch a whole view. The column is lower than `LOW`: under
+    the stacked row's wide text (MT-197) that one leaves too little to scroll."""
     column, saves = _fill([_line(LONG), _line(SHORT, index=1), _line(SHORT, index=2)])
-    column.resize(COLUMN_NARROW, LOW)
+    column.resize(COLUMN_NARROW, 180)
     _show(qtbot, column)
     rig = _Rig(column, column, saves, [])
     _assert_taller_than_the_list(rig, 0)
@@ -1693,17 +1694,21 @@ def test_page_up_and_page_down_do_not_move_the_caret(
 
 
 def _beside(row: TranslationRow) -> dict[str, tuple[int, int, int]]:
-    """(top, width, height), in the row, of all that stands beside the editor:
-    the gutter, the badge and the buttons that show."""
-    parts: dict[str, QWidget] = {"gutter": row.gutter, "badge": row.badge}
-    parts |= {b.text(): b for b in row.findChildren(QPushButton) if b.isVisible()}
-    return {name: (w.y(), w.width(), w.height()) for name, w in parts.items()}
+    """(top, width, height) of all that stands beside the editor - the gutter and
+    the badge, from the row's top - and of the buttons that show, which stand
+    under it and are measured from its bottom (MT-197)."""
+    cells: dict[str, QWidget] = {"gutter": row.gutter, "badge": row.badge}
+    under = row.editor.y() + row.editor.height()
+    beside = {name: (w.y(), w.width(), w.height()) for name, w in cells.items()}
+    buttons = [b for b in row.findChildren(QPushButton) if b.isVisible()]
+    return beside | {b.text(): (b.y() - under, b.width(), b.height()) for b in buttons}
 
 
 def test_everything_beside_a_long_line_stays_at_the_top_as_beside_a_short_one(  # type: ignore[no-untyped-def]
     qtbot, base_sheet: None
 ) -> None:
-    """D-4."""
+    """D-4, in the stacked row: the cells stay at the editor's top, and the
+    actions as far under its bottom as under a short line's."""
     lines = [
         _line(SHORT),
         _line(SHORT, "edited", index=1, final_en=LONG),
@@ -1721,8 +1726,8 @@ def test_everything_beside_a_long_line_stays_at_the_top_as_beside_a_short_one(  
 
     def assert_at_the_top() -> None:
         beside = _beside(rig.row(1))
-        tops = {name: top for name, (top, _, _) in beside.items()}
-        assert tops == dict.fromkeys(beside, editor.y()), "not level with the editor's top"
+        tops = {name: beside[name][0] for name in ("gutter", "badge")}
+        assert tops == dict.fromkeys(tops, editor.y()), "not level with the editor's top"
         cells = (rig.row(1).gutter.height(), rig.row(1).badge.height())
         assert cells == (short.height(), short.height()), "a cell is not one line tall"
         assert beside == _beside(rig.row(2)), "not as beside a short line"
@@ -1731,26 +1736,27 @@ def test_everything_beside_a_long_line_stays_at_the_top_as_beside_a_short_one(  
     before = _visual_lines(editor)
     _focus(qtbot, editor)
     _put_caret(editor, len(LONG))
-    QTest.keyClicks(editor, " Do hurry, or it will sail.")
+    QTest.keyClicks(editor, " Do hurry, or it will sail." * 2)
     _settle()
     assert _visual_lines(editor) > before, "fixture: no visual line was added"
     assert_at_the_top()
 
 
 def test_a_row_with_no_room_for_any_text_comes_to_rest(qtbot, base_sheet: None) -> None:  # type: ignore[no-untyped-def]
-    """C-5: a height taken from a text area of no width drops the list's scroll
-    bar, which makes room again, which brings the bar back, for ever."""
-    texts = (SHORT, LONG, SHORT)
-    column, saves = _fill([_line(text, "proposed", index=i) for i, text in enumerate(texts)])
-    column.resize(COLUMN_MIN, 700)
-    _show(qtbot, column)
-    rig = _Rig(column, column, saves, [])
-    editor = rig.editor()
-    for _ in range(3):
-        _settle()
+    """C-5: a height taken from a text area of no width is one line's, and a
+    row given it would drop the list's scroll bar, which makes room again, which
+    brings the bar back, for ever. On the editor alone: in the stacked row
+    (MT-197) the text is never narrower than a button."""
+    window = QWidget()
+    editor = LineEditor(_line(LONG, "proposed"), None, window)
+    editor.setGeometry(0, 0, COLUMN_NARROW, 400)
+    window.resize(COLUMN_NARROW, 400)
+    _show(qtbot, window)
+    _assert_lines(editor, 3)
+    wrapped = editor.sizeHint().height()
     changes: list[int] = []
-    for i in range(len(texts)):
-        rig.editor(i).heightChanged.connect(lambda i=i: changes.append(i))
+    editor.heightChanged.connect(lambda: changes.append(editor.sizeHint().height()))
+    editor.resize(8, 400)
     narrowest = editor.viewport().width()
     for _ in range(12):
         QApplication.processEvents()
@@ -1759,8 +1765,7 @@ def test_a_row_with_no_room_for_any_text_comes_to_rest(qtbot, base_sheet: None) 
     assert narrowest <= 2 * editor.document().documentMargin(), (
         f"precondition: the text area has room, {narrowest} px"
     )
-    assert changes == [], f"{len(changes)} changes of height in 12 event passes"
-    assert rig.row().height() == rig.rect().height()
+    assert changes == [], f"the height went from {wrapped} px to {changes}"
 
 
 # -- the selection when focus leaves -------------------------------------------------
